@@ -982,6 +982,7 @@ func (p *Proxy) Shutdown() {
 	p.summariesHub.StopAll()
 	p.cancelAllCloneJobs()
 	p.cancelAllRemoteJobs()
+	_ = defaultProjectActivity.Flush()
 
 	p.wsConnsMu.Lock()
 	conns := make([]*websocket.Conn, 0, len(p.wsConns))
@@ -1423,6 +1424,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.URL.Path == "/gateway/memories":
 		p.HandleMemories(w, r)
+		return
+	case r.URL.Path == "/gateway/hooks",
+		r.URL.Path == "/gateway/hooks/toggle":
+		p.HandleLifecycleHooks(w, r)
 		return
 	case r.URL.Path == "/gateway/terminals",
 		r.URL.Path == "/gateway/terminal/create",

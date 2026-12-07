@@ -1610,6 +1610,8 @@ function initApp() {
       swarmTranslateEnabled: false,
       nextPromptEnabled: false,
       postCompactRehydrateEnabled: false,
+      postCompactRehydrateScope: "",
+      postCompactRehydratePaths: [],
       engineMode: "openai",
       customBaseUrl: "",
       customModel: "",
@@ -1618,6 +1620,12 @@ function initApp() {
     resolvedLangName: "",
     available: false,
     rehydrateHookInstalled: false,
+    rehydrateProjectsCache: null,
+    rehydrateProjectsLoading: false,
+    rehydrateProjectsError: false,
+    rehydrateScopeFlushing: false,
+    rehydrateScopePending: null,
+    rehydrateScopeCommitted: null,
     hasCustomApiKey: false,
     maskedApiKey: "",
     savedKeySlots: {},
@@ -2379,7 +2387,18 @@ function initApp() {
   function applyAIAssistStatusResponse(data) {
     if (!data || typeof data !== "object") return;
     if (data.prefs && typeof data.prefs === "object") {
-      aiAssistState.prefs = { ...aiAssistState.prefs, ...data.prefs };
+      aiAssistState.prefs = {
+        ...aiAssistState.prefs,
+        ...data.prefs,
+        // Explicitly default omitempty scope/paths fields when absent so cross-device resets
+        // (e.g. from iOS back to "all" or empty list) always clear stale client state.
+        postCompactRehydrateScope: typeof data.prefs.postCompactRehydrateScope === "string"
+          ? data.prefs.postCompactRehydrateScope
+          : "",
+        postCompactRehydratePaths: Array.isArray(data.prefs.postCompactRehydratePaths)
+          ? data.prefs.postCompactRehydratePaths
+          : [],
+      };
     }
     if (data.modelName) aiAssistState.modelName = data.modelName;
     aiAssistState.resolvedLangName = data.resolvedLangName || "";
@@ -2717,6 +2736,8 @@ function initApp() {
         );
       }
     }
+
+    renderRehydrateScopeWeb(p);
 
     const modelEl = document.getElementById("settings-ai-model-name");
     if (modelEl) {
@@ -3498,6 +3519,241 @@ function initApp() {
   document.getElementById("settings-ai-rehydrate")?.addEventListener("change", (e) => {
     window.AIAssist.patch({ postCompactRehydrateEnabled: Boolean(e.target.checked) });
   });
+  document.getElementById("settings-ai-rehydrate-scope")?.addEventListener("change", (e) => {
+    const scope = String(e.target.value || "all").trim().toLowerCase();
+    const paths = Array.isArray(aiAssistState.prefs.postCompactRehydratePaths)
+      ? aiAssistState.prefs.postCompactRehydratePaths
+      : [];
+    queueRehydrateScopePatchWeb(scope, paths);
+  });
+
+  function webI18nT(s) {
+    return window.I18n && typeof window.I18n.t === "function" ? window.I18n.t(s) : s;
+  }
+
+  function isRemoteHubProjectWeb(it) {
+    if (!it || typeof it !== "object") return false;
+    if (typeof it.id === "string" && it.id.startsWith("mgy-node:")) return true;
+    if (typeof it.uri === "string" && /[?&]mgy_node=[^&]+/.test(it.uri)) return true;
+    return false;
+  }
+
+  function renderRehydrateLoadingNoticeWeb(list) {
+    list.textContent = "";
+    const loadingEl = document.createElement("div");
+    loadingEl.className = "compact-subdesc";
+    loadingEl.textContent = webI18nT("正在加载项目列表…");
+    list.appendChild(loadingEl);
+  }
+
+  async function queueRehydrateScopePatchWeb(rawScope, rawPaths) {
+    const scope = rawScope === "include" || rawScope === "exclude" ? rawScope : "all";
+    const paths = Array.isArray(rawPaths) ? Array.from(rawPaths) : [];
+    if (!aiAssistState.rehydrateScopeFlushing) {
+      aiAssistState.rehydrateScopeCommitted = {
+        postCompactRehydrateScope: typeof aiAssistState.prefs.postCompactRehydrateScope === "string"
+          ? aiAssistState.prefs.postCompactRehydrateScope
+          : "",
+        postCompactRehydratePaths: Array.isArray(aiAssistState.prefs.postCompactRehydratePaths)
+          ? [...aiAssistState.prefs.postCompactRehydratePaths]
+          : [],
+      };
+    }
+    aiAssistState.prefs = {
+      ...aiAssistState.prefs,
+      postCompactRehydrateScope: scope === "all" ? "" : scope,
+      postCompactRehydratePaths: paths,
+    };
+    syncAIAssistUI();
+    aiAssistState.rehydrateScopePending = {
+      postCompactRehydrateScope: scope,
+      postCompactRehydratePaths: paths,
+    };
+    if (aiAssistState.rehydrateScopeFlushing) return;
+    aiAssistState.rehydrateScopeFlushing = true;
+    try {
+      while (aiAssistState.rehydrateScopePending) {
+        const payload = aiAssistState.rehydrateScopePending;
+        aiAssistState.rehydrateScopePending = null;
+        const res = await window.AIAssist.patch(payload, { optimistic: false });
+        if (!res || !res.ok) {
+          if (!aiAssistState.rehydrateScopePending && aiAssistState.rehydrateScopeCommitted) {
+            aiAssistState.prefs = {
+              ...aiAssistState.prefs,
+              ...aiAssistState.rehydrateScopeCommitted,
+            };
+            syncAIAssistUI(res?.error || webI18nT("同步失败，请稍后重试"));
+          }
+          if (!aiAssistState.rehydrateScopePending) break;
+          continue;
+        }
+        aiAssistState.rehydrateScopeCommitted = {
+          postCompactRehydrateScope: typeof aiAssistState.prefs.postCompactRehydrateScope === "string"
+            ? aiAssistState.prefs.postCompactRehydrateScope
+            : "",
+          postCompactRehydratePaths: Array.isArray(aiAssistState.prefs.postCompactRehydratePaths)
+            ? [...aiAssistState.prefs.postCompactRehydratePaths]
+            : [],
+        };
+        if (aiAssistState.rehydrateScopePending) {
+          const queued = aiAssistState.rehydrateScopePending;
+          aiAssistState.prefs = {
+            ...aiAssistState.prefs,
+            postCompactRehydrateScope: queued.postCompactRehydrateScope === "all" ? "" : queued.postCompactRehydrateScope,
+            postCompactRehydratePaths: queued.postCompactRehydratePaths,
+          };
+          syncAIAssistUI();
+        }
+      }
+    } finally {
+      aiAssistState.rehydrateScopeFlushing = false;
+      aiAssistState.rehydrateScopeCommitted = null;
+    }
+  }
+
+  async function ensureRehydrateProjectsLoadedWeb(force) {
+    if (aiAssistState.rehydrateProjectsLoading) return;
+    if (!force && aiAssistState.rehydrateProjectsCache !== null) return;
+    aiAssistState.rehydrateProjectsLoading = true;
+    aiAssistState.rehydrateProjectsError = false;
+    try {
+      const res = await fetch("/gateway/projects", { credentials: "same-origin" });
+      if (!res.ok) {
+        // Leave cache null on transient failures so reopening or clicking retry refetches.
+        aiAssistState.rehydrateProjectsError = true;
+        return;
+      }
+      const data = await res.json();
+      const arr = Array.isArray(data) ? data : (Array.isArray(data?.projects) ? data.projects : []);
+      const seen = new Set();
+      aiAssistState.rehydrateProjectsCache = arr.filter((it) => {
+        if (!it || it.isCloud || it.isVirtual || isRemoteHubProjectWeb(it) || typeof it.path !== "string" || !it.path.trim()) return false;
+        if (seen.has(it.path)) return false;
+        seen.add(it.path);
+        return true;
+      });
+    } catch (_) {
+      aiAssistState.rehydrateProjectsError = true;
+    } finally {
+      aiAssistState.rehydrateProjectsLoading = false;
+      renderRehydrateScopeWeb(aiAssistState.prefs);
+    }
+  }
+
+  function renderRehydrateScopeWeb(p) {
+    const scopeRow = document.getElementById("settings-ai-rehydrate-scope-row");
+    const scopeSel = document.getElementById("settings-ai-rehydrate-scope");
+    const wrap = document.getElementById("settings-ai-rehydrate-projects-wrap");
+    const hint = document.getElementById("settings-ai-rehydrate-projects-hint");
+    const list = document.getElementById("settings-ai-rehydrate-projects-list");
+    if (!scopeRow || !scopeSel || !wrap || !list) return;
+
+    const enabled = Boolean(p?.postCompactRehydrateEnabled);
+    scopeRow.classList.toggle("hidden", !enabled);
+    const rawScope = String(p?.postCompactRehydrateScope || "").trim().toLowerCase();
+    const scope = rawScope === "include" || rawScope === "exclude" ? rawScope : "all";
+    scopeSel.value = scope;
+
+    if (!enabled || scope === "all") {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+    if (hint) {
+      hint.textContent = webI18nT(
+        scope === "include"
+          ? "未勾选任何项目时将暂停所有会话的压缩回灌。"
+          : "未勾选任何项目时对所有本地项目生效。"
+      );
+    }
+    const selected = Array.isArray(p?.postCompactRehydratePaths) ? p.postCompactRehydratePaths : [];
+    const selectedSet = new Set(selected);
+
+    if (aiAssistState.rehydrateProjectsCache === null) {
+      list.textContent = "";
+      if (aiAssistState.rehydrateProjectsError) {
+        const errWrap = document.createElement("div");
+        errWrap.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 2px;";
+        const errText = document.createElement("span");
+        errText.className = "compact-subdesc";
+        errText.textContent = webI18nT("加载项目列表失败");
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.style.cssText = "font-size:12px;color:var(--accent-color, #2563eb);background:none;border:none;cursor:pointer;padding:2px 6px;";
+        retryBtn.textContent = webI18nT("重试加载");
+        retryBtn.addEventListener("click", () => {
+          renderRehydrateLoadingNoticeWeb(list);
+          ensureRehydrateProjectsLoadedWeb(true);
+        });
+        errWrap.appendChild(errText);
+        errWrap.appendChild(retryBtn);
+        list.appendChild(errWrap);
+      } else {
+        renderRehydrateLoadingNoticeWeb(list);
+        ensureRehydrateProjectsLoadedWeb(false);
+      }
+      return;
+    }
+
+    const prevScrollTop = list.scrollTop;
+    const items = aiAssistState.rehydrateProjectsCache.map((it) => ({
+      name: (it.alias && String(it.alias).trim()) || it.name || it.path,
+      path: it.path,
+    }));
+    const known = new Set(items.map((it) => it.path));
+    selected.forEach((sp) => {
+      if (!known.has(sp)) {
+        const base = sp.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || sp;
+        items.push({ name: base, path: sp });
+      }
+    });
+
+    list.textContent = "";
+    if (items.length === 0) {
+      const emptyEl = document.createElement("div");
+      emptyEl.className = "compact-subdesc";
+      emptyEl.textContent = webI18nT("暂无本地工作区项目");
+      list.appendChild(emptyEl);
+      return;
+    }
+
+    items.forEach((it) => {
+      const row = document.createElement("label");
+      row.style.cssText = "display:flex;align-items:center;gap:10px;padding:6px 0;cursor:pointer;";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = selectedSet.has(it.path);
+      cb.addEventListener("change", () => {
+        const nextSet = new Set(
+          Array.isArray(aiAssistState.prefs.postCompactRehydratePaths)
+            ? aiAssistState.prefs.postCompactRehydratePaths
+            : []
+        );
+        if (cb.checked) nextSet.add(it.path);
+        else nextSet.delete(it.path);
+        const rawCur = String(aiAssistState.prefs.postCompactRehydrateScope || "").trim().toLowerCase();
+        const activeScope = rawCur === "include" || rawCur === "exclude" ? rawCur : scope;
+        queueRehydrateScopePatchWeb(activeScope, Array.from(nextSet));
+      });
+      const textWrap = document.createElement("div");
+      textWrap.style.cssText = "display:flex;flex-direction:column;min-width:0;flex:1;";
+      const nameEl = document.createElement("span");
+      nameEl.setAttribute("data-i18n-skip", "1");
+      nameEl.style.cssText = "font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+      nameEl.textContent = it.name;
+      const pathEl = document.createElement("span");
+      pathEl.className = "compact-subdesc";
+      pathEl.setAttribute("data-i18n-skip", "1");
+      pathEl.style.cssText = "font-family:monospace;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+      pathEl.textContent = it.path;
+      textWrap.appendChild(nameEl);
+      textWrap.appendChild(pathEl);
+      row.appendChild(cb);
+      row.appendChild(textWrap);
+      list.appendChild(row);
+    });
+    list.scrollTop = prevScrollTop;
+  }
 
   // --- AI Assist Custom Inference Channel Subpage Event Wiring (draft-only provider switch) ---
   document.getElementById("settings-ai-engine-mode")?.addEventListener("change", (e) => {
