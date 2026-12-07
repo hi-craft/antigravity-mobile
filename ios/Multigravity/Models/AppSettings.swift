@@ -138,6 +138,7 @@ public final class AppSettings {
     private let defaultOrchestratorModelKey = "antigravity.default_orchestrator_model"
     private let defaultNewSessionProviderKey = "antigravity.default_new_session_provider"
     private let enableVoiceModeKey = "antigravity.enable_voice_mode"
+    private let composerWinterFrostKey = "antigravity.composer_winter_frost"
     private let voiceTroubleshootBubbleShownKey = "antigravity.voice_troubleshoot_bubble_shown"
     private let weeklyPaceCursorKey = "antigravity.weekly_pace_cursor"
     private let selectedQuotaBucketKey = "antigravity.selected_quota_bucket"
@@ -575,6 +576,13 @@ public final class AppSettings {
     public var enableVoiceMode: Bool {
         didSet {
             UserDefaults.standard.set(enableVoiceMode, forKey: enableVoiceModeKey)
+        }
+    }
+
+    /// 聊天输入框冬季飘雪与边缘结霜彩蛋（本地可随时开关）
+    public var composerWinterFrostEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(composerWinterFrostEnabled, forKey: composerWinterFrostKey)
         }
     }
 
@@ -1736,6 +1744,11 @@ public final class AppSettings {
         self.activeModel = savedModel
         
         self.enableVoiceMode = UserDefaults.standard.bool(forKey: enableVoiceModeKey)
+        if UserDefaults.standard.object(forKey: composerWinterFrostKey) == nil {
+            self.composerWinterFrostEnabled = true
+        } else {
+            self.composerWinterFrostEnabled = UserDefaults.standard.bool(forKey: composerWinterFrostKey)
+        }
         self.hasShownVoiceTroubleshootBubble = UserDefaults.standard.bool(forKey: voiceTroubleshootBubbleShownKey)
         if UserDefaults.standard.object(forKey: weeklyPaceCursorKey) == nil {
             self.weeklyPaceCursorEnabled = true

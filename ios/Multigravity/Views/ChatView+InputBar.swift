@@ -523,6 +523,18 @@ extension ChatView {
         }
         .readableChatWidth(horizontalSizeClass == .regular)
         .background(Color(uiColor: .systemBackground))
+        .overlay {
+            if AppSettings.shared.composerWinterFrostEnabled {
+                ComposerWinterFrostBorderOverlay(cornerRadius: 0)
+            }
+        }
+        .overlay(alignment: .top) {
+            if AppSettings.shared.composerWinterFrostEnabled {
+                ComposerWinterSnowfallOverlay()
+                    .frame(height: 112)
+                    .offset(y: -112)
+            }
+        }
         .overlay(
             Divider(), alignment: .top
         )
@@ -883,6 +895,19 @@ extension ChatView {
             .background {
                 ComposerGlassCardBackground(shape: composerShape)
                     .shadow(color: Color.black.opacity(0.22), radius: 16, x: 0, y: 5)
+            }
+            .overlay {
+                if AppSettings.shared.composerWinterFrostEnabled {
+                    ComposerWinterFrostBorderOverlay(cornerRadius: 24)
+                        .clipShape(composerShape)
+                }
+            }
+            .overlay(alignment: .top) {
+                if AppSettings.shared.composerWinterFrostEnabled {
+                    ComposerWinterSnowfallOverlay()
+                        .frame(height: 112)
+                        .offset(y: -112)
+                }
             }
             .overlay(alignment: .top) {
                 ComposerGlassCardBorder(shape: composerShape)

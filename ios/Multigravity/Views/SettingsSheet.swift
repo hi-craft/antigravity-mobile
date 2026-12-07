@@ -468,6 +468,18 @@ public struct SettingsSheet: View {
                                 .minimumScaleFactor(0.85)
                         }
                     }
+
+                    Toggle(isOn: $settings.composerWinterFrostEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("冬季飘雪与冰霜彩蛋")
+                            Text("在聊天输入框上方飘雪，并在边缘凝结冰霜纹理")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .onChange(of: settings.composerWinterFrostEnabled) { _, _ in
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    }
                 }
 
                 // MARK: - 5a. 实时语音对话
