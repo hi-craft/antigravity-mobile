@@ -1,0 +1,128 @@
+name: Sync Upstream to Personal Fork
+
+on:
+  schedule:
+    # Twice daily at 10:00 and 22:00 Asia/Shanghai (02:00 and 14:00 UTC)
+    - cron: "0 2,14 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: sync-upstream-personal
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    # Only run on the personal fork, never if accidentally triggered elsewhere
+    if: github.repository == 'hi-craft/antigravity-mobile'
+    steps:
+      - name: Sync fork main branch with upstream
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          OUT=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch=main 2>&1)
+          RC=$?
+          echo "$OUT"
+          if [ $RC -ne 0 ] && ! echo "$OUT" | grep -qi "already up-to-date\|already up to date"; then
+            echo "Warning: merge-upstream returned $RC; will continue with git fetch upstream"
+          fi
+
+      - name: Checkout personal branch
+        uses: actions/checkout@v4
+        with:
+          ref: personal
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Merge latest main into personal
+        id: merge
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "hi-craft"
+          git config user.email "29351410+hi-craft@users.noreply.github.com"
+
+          git fetch origin main
+
+          if git merge-base --is-ancestor origin/main HEAD; then
+            echo "status=up_to_date" >> "$GITHUB_OUTPUT"
+            echo "personal is already up to date with origin/main ($(git rev-parse --short origin/main))."
+            exit 0
+          fi
+
+          UPSTREAM_SHA=$(git rev-parse --short origin/main)
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+
+          set +e
+          MERGE_OUT=$(git merge --no-edit -m "chore(sync): merge upstream main ($UPSTREAM_SHA) into personal" origin/main 2>&1)
+          MERGE_RC=$?
+          set -e
+
+          if [ $MERGE_RC -ne 0 ]; then
+            CONFLICTS=$(git diff --name-only --diff-filter=U || true)
+            git merge --abort || true
+            echo "status=conflict" >> "$GITHUB_OUTPUT"
+            {
+              echo "reason<<EOF"
+              echo "Merge conflict while syncing upstream main ($UPSTREAM_SHA):"
+              echo "$CONFLICTS"
+              echo ""
+              echo "$MERGE_OUT"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          set +e
+          PUSH_OUT=$(git push origin personal 2>&1)
+          PUSH_RC=$?
+          set -e
+
+          if [ $PUSH_RC -ne 0 ]; then
+            echo "status=push_failed" >> "$GITHUB_OUTPUT"
+            {
+              echo "reason<<EOF"
+              echo "Merged upstream main ($UPSTREAM_SHA) cleanly, but git push failed (often because upstream updated .github/workflows/* and default GITHUB_TOKEN cannot push workflow changes):"
+              echo ""
+              echo "$PUSH_OUT"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "status=synced" >> "$GITHUB_OUTPUT"
+          echo "Successfully synced personal with upstream main ($UPSTREAM_SHA)."
+
+      - name: Notify via fork Issue on conflict or push error
+        if: steps.merge.outputs.status == 'conflict' || steps.merge.outputs.status == 'push_failed'
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+          REASON: ${{ steps.merge.outputs.reason }}
+          UPSTREAM_SHA: ${{ steps.merge.outputs.upstream_sha }}
+        run: |
+          TITLE="[Sync Alert] Manual sync needed for personal branch"
+          BODY=$(cat <<EOF
+          Automatic upstream sync to \`${UPSTREAM_SHA}\` paused safely without altering \`personal\`.
+
+          \`\`\`text
+          ${REASON}
+          \`\`\`
+
+          To resolve locally:
+          \`\`\`bash
+          git fetch origin && git checkout personal && git merge origin/main && git push fork personal
+          \`\`\`
+          EOF
+          )
+          EXISTING=$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --search "$TITLE in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "${GITHUB_REPOSITORY}" --body "$BODY"
+          else
+            gh issue create --repo "${GITHUB_REPOSITORY}" --title "$TITLE" --body "$BODY"
+          fi
