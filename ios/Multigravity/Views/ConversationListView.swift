@@ -1623,6 +1623,95 @@ public struct ConversationListView: View {
         )
     }
 
+    private var homeLeadingLogoControl: some View {
+        let isMultiHost = shouldUseCollapsedHostHeader
+        let hostTitle = gatewayStore.activeProfile?.resolvedDisplayName ?? "Multigravity"
+        let hasPendingAction = isMultiHost && gatewayStore.hasInactivePendingAction
+        let showStatusDot = settings.isPaired && !settings.isDemoMode
+        return HomeLeadingLogoHeaderView(
+            linkMonitor: viewModel.linkMonitor,
+            showStatusDot: showStatusDot,
+            isMultiHost: isMultiHost,
+            hostTitle: hostTitle,
+            hasPendingAction: hasPendingAction,
+            gatewayPickerState: gatewayPickerState,
+            onTap: { anchorRectInWindow, windowSize in
+                dismissHomeDiscoveryTooltips()
+                if shouldUseCollapsedHostHeader {
+                    if gatewayPickerState.isPresented {
+                        gatewayPickerState.dismiss()
+                        return
+                    }
+                    GatewayProfileStore.shared.updateActiveSummary(from: viewModel.conversations)
+                    let columnRect: CGRect? = usesSplitLayout
+                        ? CGRect(x: 0, y: 0, width: splitColumnMetrics.sidebarWidth, height: windowSize.height)
+                        : nil
+                    gatewayPickerState.openInteractive(
+                        anchorRect: anchorRectInWindow,
+                        containerSize: windowSize,
+                        centered: true,
+                        columnRect: columnRect
+                    )
+                } else {
+                    handleEasterEggTap()
+                }
+            },
+            canBeginLongPress: {
+                AppSettings.shared.isPaired && !AppSettings.shared.isDemoMode
+            },
+            onLongPressBegan: { anchorRectInWindow, windowSize in
+                gatewayPickerState.containerSize = windowSize
+                GatewayProfileStore.shared.updateActiveSummary(from: viewModel.conversations)
+                let columnRect: CGRect? = usesSplitLayout
+                    ? CGRect(x: 0, y: 0, width: splitColumnMetrics.sidebarWidth, height: windowSize.height)
+                    : nil
+                gatewayPickerState.open(
+                    anchorRect: anchorRectInWindow,
+                    centered: true,
+                    columnRect: columnRect
+                )
+            },
+            onLongPressChanged: { pointInWindow in
+                gatewayPickerState.updateDrag(
+                    at: pointInWindow,
+                    profileCount: GatewayProfileStore.shared.profiles.count
+                )
+            },
+            onLongPressEnded: {
+                gatewayPickerState.endDrag(
+                    profiles: GatewayProfileStore.shared.profiles,
+                    onSelectProfile: { profile in
+                        _ = GatewaySwitcher.shared.switchTo(
+                            profileId: profile.id,
+                            currentConversations: viewModel.conversations,
+                            showToast: true
+                        )
+                    },
+                    onAddGateway: {
+                        openAddGatewayFlow()
+                    }
+                )
+            },
+            onLongPressCancelled: {
+                gatewayPickerState.dismiss()
+            },
+            canHorizontalSwipe: {
+                AppSettings.shared.isPaired
+                    && !AppSettings.shared.isDemoMode
+                    && GatewayProfileStore.shared.hasMultipleGateways
+                    && !gatewayPickerState.isPresented
+            },
+            onHorizontalSwipe: { step in
+                UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                _ = GatewaySwitcher.shared.cycle(
+                    step: step,
+                    currentConversations: viewModel.conversations,
+                    showToast: true
+                )
+            }
+        )
+    }
+
     /// The conversation list with its navigation chrome (title, search, toolbar).
     private var listWithChrome: some View {
         pairedContentView
@@ -1632,7 +1721,8 @@ public struct ConversationListView: View {
                     compatBanner(GatewayCompatStore.shared.compat.bannerText)
                 }
             }
-            .navigationTitle("Multigravity")
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .modifier(ConversationSearch(
                 text: $viewModel.searchQuery,
                 usesBottomCapsule: usesSplitLayout,
@@ -1660,6 +1750,18 @@ public struct ConversationListView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
+                    homeLeadingLogoControl
+                }
+                .mgyHideSharedBackgroundIfAvailable()
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    ToolbarNewChatControl(
+                        accessibilityLabel: viewModel.selectedWorkspaceFilter.map { String(localized: "在 \($0.displayName) 新建会话") } ?? String(localized: "新建会话"),
+                        onTap: handleNewConversationTapped,
+                        onLongPress: handleDirectPureChatLongPress
+                    )
+                    .frame(width: 36, height: 36)
+                    .help(viewModel.selectedWorkspaceFilter.map { String(localized: "在 \($0.displayName) 新建会话（长按直接发起纯对话）") } ?? String(localized: "新建会话（长按直接发起纯对话）"))
+
                     ToolbarSettingsControl(
                         accessibilityLabel: String(localized: "设置"),
                         onTap: {
@@ -1671,21 +1773,6 @@ public struct ConversationListView: View {
                     )
                     .frame(width: 36, height: 36)
                     .help(String(localized: "设置（长按一键导出诊断报告 .md）"))
-                }
-                // Always keep `.principal` mounted so switching between multi-host and single-host
-                // never sets `navigationItem.titleView = nil` on an expanded large-title navigation bar
-                // (which causes UIKit to reinstate its inline "Multigravity" label at alpha 1.0).
-                ToolbarItem(placement: .principal) {
-                    collapsedNavigationTitleView
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    ToolbarNewChatControl(
-                        accessibilityLabel: viewModel.selectedWorkspaceFilter.map { String(localized: "在 \($0.displayName) 新建会话") } ?? String(localized: "新建会话"),
-                        onTap: handleNewConversationTapped,
-                        onLongPress: handleDirectPureChatLongPress
-                    )
-                    .frame(width: 36, height: 36)
-                    .help(viewModel.selectedWorkspaceFilter.map { String(localized: "在 \($0.displayName) 新建会话（长按直接发起纯对话）") } ?? String(localized: "新建会话（长按直接发起纯对话）"))
                 }
             }
             .background {
@@ -8311,6 +8398,124 @@ private struct ToolbarNewChatControl: View {
             onTap: onTap,
             onLongPress: onLongPress
         )
+    }
+}
+
+/// 首页左上角极简品牌 Logo 头部：
+/// - 单主机：仅展示透明渐变 `M` Logo + 右下角微型连接状态点（绿=在线、橙=重连中、红=离线）；
+/// - 多主机：在 Logo 旁自动展开当前主机名与下拉箭头，支持轻点切主机、长按滑选和左右轻扫切机。
+private struct HomeLeadingLogoHeaderView: View {
+    let linkMonitor: ConversationEventsClient
+    let showStatusDot: Bool
+    let isMultiHost: Bool
+    let hostTitle: String
+    let hasPendingAction: Bool
+    let gatewayPickerState: GatewaySlidePickerState
+    let onTap: (CGRect, CGSize) -> Void
+    let canBeginLongPress: () -> Bool
+    let onLongPressBegan: (CGRect, CGSize) -> Void
+    let onLongPressChanged: (CGPoint) -> Void
+    let onLongPressEnded: () -> Void
+    let onLongPressCancelled: () -> Void
+    let canHorizontalSwipe: () -> Bool
+    let onHorizontalSwipe: (Int) -> Void
+
+    @State private var isPressed: Bool = false
+
+    private var statusDotColor: Color? {
+        guard showStatusDot else { return nil }
+        switch linkMonitor.linkState() {
+        case .connected:
+            return .green
+        case .attention:
+            return .orange
+        case .disconnected:
+            return .red
+        case .unknown:
+            return nil
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            ZStack(alignment: .bottomTrailing) {
+                Image("AppLogoTransparent")
+                    .resizable()
+                    .renderingMode(.original)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 30, height: 22)
+
+                if let dotColor = statusDotColor {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7, height: 7)
+                        .overlay(
+                            Circle()
+                                .stroke(Color(uiColor: .systemBackground), lineWidth: 1.5)
+                        )
+                        .offset(x: 3, y: 1.5)
+                }
+            }
+
+            if isMultiHost {
+                HStack(spacing: 4) {
+                    Text(hostTitle)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(gatewayPickerState.isPresented ? 180 : 0))
+                        .animation(.spring(response: 0.25, dampingFraction: 0.82), value: gatewayPickerState.isPresented)
+                        .fixedSize()
+                    if hasPendingAction {
+                        Circle()
+                            .fill(Color.orange)
+                            .frame(width: 5.5, height: 5.5)
+                            .fixedSize()
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(minHeight: 36)
+        .contentShape(Rectangle())
+        .opacity(isPressed ? 0.55 : 1)
+        .animation(.easeOut(duration: 0.10), value: isPressed)
+        .overlay {
+            CollapsedHostTitleGestureOverlay(
+                isEnabled: true,
+                onPressChanged: { pressed in
+                    if isPressed != pressed {
+                        isPressed = pressed
+                    }
+                },
+                onTap: onTap,
+                canBeginLongPress: canBeginLongPress,
+                onLongPressBegan: onLongPressBegan,
+                onLongPressChanged: onLongPressChanged,
+                onLongPressEnded: onLongPressEnded,
+                onLongPressCancelled: onLongPressCancelled,
+                canHorizontalSwipe: canHorizontalSwipe,
+                onHorizontalSwipe: onHorizontalSwipe
+            )
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isMultiHost ? hostTitle : "Multigravity")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+private extension ToolbarContent {
+    @ToolbarContentBuilder
+    func mgyHideSharedBackgroundIfAvailable() -> some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            self.sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
     }
 }
 
