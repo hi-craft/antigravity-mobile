@@ -15,6 +15,8 @@ import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class AntigravityMessagingService : FirebaseMessagingService() {
@@ -22,13 +24,13 @@ class AntigravityMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        val prefs = PreferencesManager(applicationContext)
+        val prefs = PreferencesManager.shared(applicationContext)
         prefs.fcmPushToken = token
 
         val store = GatewayProfileStore.getOrCreate(applicationContext, prefs)
         if (prefs.isPaired() || store.profiles.isNotEmpty()) {
-            val connectionManager = ConnectionManager(applicationContext)
-            val apiClient = ApiClient(applicationContext, prefs, connectionManager)
+            val apiClient = ApiClient.defaultInstance
+                ?: ApiClient(applicationContext, prefs, ConnectionManager(applicationContext))
             scope.launch {
                 apiClient.syncPushTokenToAllGateways(token)
             }
@@ -60,7 +62,7 @@ class AntigravityMessagingService : FirebaseMessagingService() {
             return
         }
 
-        val prefs = PreferencesManager(applicationContext)
+        val prefs = PreferencesManager.shared(applicationContext)
         if (!prefs.enableLiveNotifications) return
 
         NotificationChannelManager.syncSoundChannels(applicationContext, prefs)
@@ -220,6 +222,13 @@ class AntigravityMessagingService : FirebaseMessagingService() {
             Log.w("FCM", "Cannot post notification: permission not granted: ${e.message}")
         }
     }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    internal fun isScopeActiveForTest(): Boolean = scope.isActive
 
     companion object {
         fun alertNotificationIdForCascade(cascadeId: String, gatewayId: String? = null): Int {

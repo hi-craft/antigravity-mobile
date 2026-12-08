@@ -17,16 +17,68 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+
+	"antigravity-mobile/internal/securefile"
 )
 
 const (
 	// NonceSize is the standard 96-bit AES-GCM nonce length.
 	NonceSize = 12
-	// KeySize is the 256-bit AES-GCM key length.
+	// KeySize is the 256-bit AES-256-GCM key length.
 	KeySize = 32
 	// PairSalt is the domain-separation salt for pairing handshake key derivation.
 	PairSalt = "mgy-e2ee-pair-v1"
+
+	e2eePoolSmallCap  = 4 << 10   // 4 KiB
+	e2eePoolMediumCap = 32 << 10  // 32 KiB
+	e2eePoolLargeCap  = 256 << 10 // 256 KiB
 )
+
+var (
+	e2eeSmallBufPool = sync.Pool{
+		New: func() any { b := make([]byte, 0, e2eePoolSmallCap); return &b },
+	}
+	e2eeMediumBufPool = sync.Pool{
+		New: func() any { b := make([]byte, 0, e2eePoolMediumCap); return &b },
+	}
+	e2eeLargeBufPool = sync.Pool{
+		New: func() any { b := make([]byte, 0, e2eePoolLargeCap); return &b },
+	}
+)
+
+// getE2EEBuf rents a zero-length byte slice with at least minCap capacity from a tiered sync.Pool.
+// Callers must invoke the returned release function once finished using the slice.
+func getE2EEBuf(minCap int) ([]byte, func()) {
+	switch {
+	case minCap <= e2eePoolSmallCap:
+		bp := e2eeSmallBufPool.Get().(*[]byte)
+		return (*bp)[:0], func() {
+			if cap(*bp) == e2eePoolSmallCap {
+				*bp = (*bp)[:0]
+				e2eeSmallBufPool.Put(bp)
+			}
+		}
+	case minCap <= e2eePoolMediumCap:
+		bp := e2eeMediumBufPool.Get().(*[]byte)
+		return (*bp)[:0], func() {
+			if cap(*bp) == e2eePoolMediumCap {
+				*bp = (*bp)[:0]
+				e2eeMediumBufPool.Put(bp)
+			}
+		}
+	case minCap <= e2eePoolLargeCap:
+		bp := e2eeLargeBufPool.Get().(*[]byte)
+		return (*bp)[:0], func() {
+			if cap(*bp) == e2eePoolLargeCap {
+				*bp = (*bp)[:0]
+				e2eeLargeBufPool.Put(bp)
+			}
+		}
+	default:
+		return make([]byte, 0, minCap), func() {}
+	}
+}
 
 type relayContextKey struct{}
 type e2eeDecryptedContextKey struct{}
@@ -81,44 +133,6 @@ func GenerateIdentity() (*Identity, error) {
 	return &Identity{priv: priv, pub: priv.PublicKey()}, nil
 }
 
-func writeSecretFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := f.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
-}
-
 // LoadOrCreateIdentity loads ~/.multigravity/e2ee_identity.json or generates and persists a new P-256 keypair.
 // Fails closed if an existing identity file is unreadable or corrupt instead of silently regenerating and overwriting it.
 func LoadOrCreateIdentity(dataDir string) (*Identity, error) {
@@ -140,7 +154,7 @@ func LoadOrCreateIdentity(dataDir string) (*Identity, error) {
 		if err != nil {
 			return nil, fmt.Errorf("corrupt e2ee identity file %s: invalid P-256 key: %w", path, err)
 		}
-		_ = os.Chmod(path, 0o600)
+		_ = securefile.Restrict(path)
 		return &Identity{priv: priv, pub: priv.PublicKey()}, nil
 	}
 	if !os.IsNotExist(readErr) {
@@ -160,7 +174,7 @@ func LoadOrCreateIdentity(dataDir string) (*Identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := writeSecretFileAtomic(path, payload); err != nil {
+	if err := securefile.WriteFileAtomic(path, payload); err != nil {
 		return nil, fmt.Errorf("persist e2ee identity %s: %w", path, err)
 	}
 	return id, nil
@@ -204,7 +218,7 @@ func LoadOrCreateFallbackGatewayID(dataDir string) string {
 		return ""
 	}
 	id := "gw_" + hex.EncodeToString(raw)
-	_ = writeSecretFileAtomic(path, []byte(id+"\n"))
+	_ = securefile.WriteFileAtomic(path, []byte(id+"\n"))
 	return id
 }
 
@@ -280,8 +294,8 @@ func RandomBytes(n int) ([]byte, error) {
 	return b, nil
 }
 
-// Encrypt encrypts plaintext with AES-256-GCM, returning `nonce(12B) || ciphertext || tag(16B)`.
-func Encrypt(key, plaintext, aad []byte) ([]byte, error) {
+// NewAEAD constructs a goroutine-safe AES-256-GCM AEAD cipher from a 32-byte key.
+func NewAEAD(key []byte) (cipher.AEAD, error) {
 	if len(key) != KeySize {
 		return nil, fmt.Errorf("invalid AES-256 key size %d", len(key))
 	}
@@ -289,31 +303,74 @@ func Encrypt(key, plaintext, aad []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	nonce := make([]byte, NonceSize)
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
-	}
-	out := make([]byte, NonceSize, NonceSize+len(plaintext)+gcm.Overhead())
-	copy(out, nonce)
-	return gcm.Seal(out, nonce, plaintext, aad), nil
+	return cipher.NewGCM(block)
 }
 
-// Decrypt decrypts `nonce(12B) || ciphertext || tag(16B)` using AES-256-GCM.
-func Decrypt(key, frame, aad []byte) ([]byte, error) {
-	if len(key) != KeySize {
-		return nil, fmt.Errorf("invalid AES-256 key size %d", len(key))
+// EncryptWithAEAD encrypts plaintext with a pre-built AES-256-GCM AEAD, returning
+// `nonce(12B) || ciphertext || tag(16B)` in a single allocation.
+func EncryptWithAEAD(gcm cipher.AEAD, plaintext, aad []byte) ([]byte, error) {
+	if gcm == nil {
+		return nil, errors.New("nil e2ee aead")
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
+	out := make([]byte, NonceSize, NonceSize+len(plaintext)+gcm.Overhead())
+	if _, err := rand.Read(out[:NonceSize]); err != nil {
 		return nil, err
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
+	return gcm.Seal(out, out[:NonceSize], plaintext, aad), nil
+}
+
+// EncryptWithAEADPooled encrypts plaintext into a pooled buffer returning `nonce(12B) || ciphertext || tag(16B)`.
+// The caller MUST invoke release once the returned slice is no longer used.
+func EncryptWithAEADPooled(gcm cipher.AEAD, plaintext, aad []byte) ([]byte, func(), error) {
+	if gcm == nil {
+		return nil, func() {}, errors.New("nil e2ee aead")
+	}
+	need := NonceSize + len(plaintext) + gcm.Overhead()
+	buf, release := getE2EEBuf(need)
+	out := buf[:NonceSize]
+	if _, err := rand.Read(out[:NonceSize]); err != nil {
+		release()
+		return nil, func() {}, err
+	}
+	sealed := gcm.Seal(out, out[:NonceSize], plaintext, aad)
+	return sealed, release, nil
+}
+
+// sealInPlaceWithNoncePrefix encrypts buf[NonceSize:] in-place using a freshly generated random
+// 12-byte nonce stored in buf[:NonceSize]. Caller MUST ensure len(buf) >= NonceSize and
+// cap(buf) >= len(buf)+gcm.Overhead() to avoid reallocation.
+func sealInPlaceWithNoncePrefix(gcm cipher.AEAD, buf, aad []byte) ([]byte, error) {
+	if gcm == nil {
+		return nil, errors.New("nil e2ee aead")
+	}
+	if len(buf) < NonceSize {
+		return nil, errors.New("e2ee buffer missing nonce prefix")
+	}
+	if _, err := rand.Read(buf[:NonceSize]); err != nil {
 		return nil, err
+	}
+	return gcm.Seal(buf[:NonceSize], buf[:NonceSize], buf[NonceSize:], aad), nil
+}
+
+// DecryptWithAEADInPlace decrypts `nonce(12B) || ciphertext || tag(16B)` in-place,
+// reusing frame[NonceSize:] storage for plaintext with zero heap allocation.
+// Caller must NOT retain or read frame after calling this function.
+func DecryptWithAEADInPlace(gcm cipher.AEAD, frame, aad []byte) ([]byte, error) {
+	if gcm == nil {
+		return nil, errors.New("nil e2ee aead")
+	}
+	if len(frame) < NonceSize+gcm.Overhead() {
+		return nil, errors.New("e2ee frame too short")
+	}
+	nonce := frame[:NonceSize]
+	ciphertext := frame[NonceSize:]
+	return gcm.Open(ciphertext[:0], nonce, ciphertext, aad)
+}
+
+// DecryptWithAEAD decrypts `nonce(12B) || ciphertext || tag(16B)` using a pre-built AES-256-GCM AEAD.
+func DecryptWithAEAD(gcm cipher.AEAD, frame, aad []byte) ([]byte, error) {
+	if gcm == nil {
+		return nil, errors.New("nil e2ee aead")
 	}
 	if len(frame) < NonceSize+gcm.Overhead() {
 		return nil, errors.New("e2ee frame too short")
@@ -321,6 +378,24 @@ func Decrypt(key, frame, aad []byte) ([]byte, error) {
 	nonce := frame[:NonceSize]
 	ciphertext := frame[NonceSize:]
 	return gcm.Open(nil, nonce, ciphertext, aad)
+}
+
+// Encrypt encrypts plaintext with AES-256-GCM, returning `nonce(12B) || ciphertext || tag(16B)`.
+func Encrypt(key, plaintext, aad []byte) ([]byte, error) {
+	gcm, err := NewAEAD(key)
+	if err != nil {
+		return nil, err
+	}
+	return EncryptWithAEAD(gcm, plaintext, aad)
+}
+
+// Decrypt decrypts `nonce(12B) || ciphertext || tag(16B)` using AES-256-GCM.
+func Decrypt(key, frame, aad []byte) ([]byte, error) {
+	gcm, err := NewAEAD(key)
+	if err != nil {
+		return nil, err
+	}
+	return DecryptWithAEAD(gcm, frame, aad)
 }
 
 // FrameAAD builds canonical AAD binding device ID and direction ("c2s", "s2c", "ws-open", "ws-c2s", "ws-s2c").
@@ -331,7 +406,18 @@ func FrameAAD(deviceID, direction string) []byte {
 // FrameSeqAAD builds canonical AAD binding device ID, direction ("ws-c2s", "ws-s2c"),
 // and a monotonic per-connection frame sequence number to block replay, drop, and reordering.
 func FrameSeqAAD(deviceID, direction string, seq uint64) []byte {
-	return []byte("mgy-e2ee-v1:" + strings.TrimSpace(deviceID) + ":" + direction + ":" + strconv.FormatUint(seq, 10))
+	return appendFrameSeqAAD(nil, strings.TrimSpace(deviceID), direction, seq)
+}
+
+// appendFrameSeqAAD appends canonical sequenced AAD into dst (e.g. a stack-allocated scratch array)
+// so hot WebSocket frame loops allocate 0 bytes per frame.
+func appendFrameSeqAAD(dst []byte, trimmedDeviceID, direction string, seq uint64) []byte {
+	dst = append(dst, "mgy-e2ee-v1:"...)
+	dst = append(dst, trimmedDeviceID...)
+	dst = append(dst, ':')
+	dst = append(dst, direction...)
+	dst = append(dst, ':')
+	return strconv.AppendUint(dst, seq, 10)
 }
 
 // PairFrameAAD builds canonical AAD for pairing handshake frames.

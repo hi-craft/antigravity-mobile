@@ -37,8 +37,9 @@ const (
 	relayWSReadBufferSize    = 16 << 10 // TLS records cap at 16 KiB; avoids 64 KiB idle per-conn bloat
 	relayWSWriteBufferSize   = 32 << 10 // pooled via WriteBufferPool so idle conns hold 0 B write buffer
 	relayProxyCopyBufferSize        = 32 << 10 // shared across ReverseProxy instances via httputil.BufferPool
-	maxIPRateEntries                = 8192     // hard cap on per-IP register rate table entries
-	ipRateSweepInterval             = 15 * time.Second
+	maxIPRateEntries                 = 8192 // hard cap on per-IP register rate table entries
+	ipRateSweepInterval              = 15 * time.Second
+	defaultSIDStatsSweepInterval     = 10 * time.Minute
 	defaultMaxStreamsPerIPPerTunnel  = 32
 	largeProxyUploadThreshold        = int64(1 << 20) // 1 MiB threshold for slow-network large upload read deadline
 	nonWSProxyReadTimeout            = 60 * time.Second
@@ -94,8 +95,9 @@ type ServerConfig struct {
 	PerTunnelDailySoftBytes       int64   // rolling 24h bytes triggering automatic soft-throttle (default 2 GiB)
 	PerTunnelDailyHardBytes       int64   // rolling 24h bytes triggering hard 429 cutoff (default 10 GiB)
 	PerTunnelThrottledBytesPerSec int64   // downgraded bandwidth when soft-throttled (default 256 KiB/s)
-	PerTunnelRPS                  float64 // sustained per-SID HTTP request rate limit (default 30 req/s)
-	PerTunnelRPSBurst             int     // per-SID request burst allowance (default 60)
+	PerTunnelRPS                  float64       // sustained per-SID HTTP request rate limit (default 30 req/s)
+	PerTunnelRPSBurst             int           // per-SID request burst allowance (default 60)
+	SIDStatsSweepInterval         time.Duration // optional background idle sidStats eviction cadence (default 10m; <0 disables background ticker)
 }
 
 var errGatewayOffline = errors.New("gateway_offline")
@@ -115,45 +117,50 @@ type trackedStreamConn struct {
 	closed    chan struct{}
 	closeOnce sync.Once
 
-	deadlineMu    sync.Mutex
-	readDeadline  time.Time
-	writeDeadline time.Time
+	readDeadlineUnixNano  atomic.Int64
+	writeDeadlineUnixNano atomic.Int64
+
+	pendingBytes      atomic.Int64
+	lastFlushUnixNano atomic.Int64
+}
+
+func deadlineToUnixNano(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixNano()
+}
+
+func unixNanoToDeadline(ns int64) time.Time {
+	if ns == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns)
 }
 
 func (c *trackedStreamConn) SetDeadline(t time.Time) error {
-	c.deadlineMu.Lock()
-	c.readDeadline = t
-	c.writeDeadline = t
-	c.deadlineMu.Unlock()
+	ns := deadlineToUnixNano(t)
+	c.readDeadlineUnixNano.Store(ns)
+	c.writeDeadlineUnixNano.Store(ns)
 	return c.Conn.SetDeadline(t)
 }
 
 func (c *trackedStreamConn) SetReadDeadline(t time.Time) error {
-	c.deadlineMu.Lock()
-	c.readDeadline = t
-	c.deadlineMu.Unlock()
+	c.readDeadlineUnixNano.Store(deadlineToUnixNano(t))
 	return c.Conn.SetReadDeadline(t)
 }
 
 func (c *trackedStreamConn) SetWriteDeadline(t time.Time) error {
-	c.deadlineMu.Lock()
-	c.writeDeadline = t
-	c.deadlineMu.Unlock()
+	c.writeDeadlineUnixNano.Store(deadlineToUnixNano(t))
 	return c.Conn.SetWriteDeadline(t)
 }
 
 func (c *trackedStreamConn) getReadDeadline() time.Time {
-	c.deadlineMu.Lock()
-	t := c.readDeadline
-	c.deadlineMu.Unlock()
-	return t
+	return unixNanoToDeadline(c.readDeadlineUnixNano.Load())
 }
 
 func (c *trackedStreamConn) getWriteDeadline() time.Time {
-	c.deadlineMu.Lock()
-	t := c.writeDeadline
-	c.deadlineMu.Unlock()
-	return t
+	return unixNanoToDeadline(c.writeDeadlineUnixNano.Load())
 }
 
 func (c *trackedStreamConn) paceBytes(total int64, dl time.Time) error {
@@ -171,11 +178,60 @@ func (c *trackedStreamConn) paceBytes(total int64, dl time.Time) error {
 	return nil
 }
 
+// accountStreamBytes batches per-stream accounting updates to avoid taking shared
+// SID daily/bandwidth mutexes on every tiny Read/Write chunk, flushing whenever
+// accumulated bytes reach >= threshold (16 KiB default) or idle >= 250ms.
+func (c *trackedStreamConn) accountStreamBytes(n int64, dl time.Time, force bool) error {
+	if c.quota == nil {
+		return nil
+	}
+	if n > 0 {
+		c.pendingBytes.Add(n)
+	}
+	if !force {
+		pending := c.pendingBytes.Load()
+		if pending <= 0 {
+			return nil
+		}
+		if !c.quota.hardCapped.Load() && pending < c.quota.batchThresholdBytes() {
+			nowNs := time.Now().UnixNano()
+			lastNs := c.lastFlushUnixNano.Load()
+			if lastNs == 0 {
+				c.lastFlushUnixNano.CompareAndSwap(0, nowNs)
+				return nil
+			}
+			if nowNs-lastNs < int64(streamAccountFlushInterval) {
+				return nil
+			}
+		}
+	}
+	flushed := c.pendingBytes.Swap(0)
+	if flushed <= 0 {
+		return nil
+	}
+	c.lastFlushUnixNano.Store(time.Now().UnixNano())
+	return c.paceBytes(flushed, dl)
+}
+
+func (c *trackedStreamConn) flushPendingAccountingOnly() {
+	if c.quota == nil {
+		return
+	}
+	if rem := c.pendingBytes.Swap(0); rem > 0 {
+		c.quota.accountOnly(rem)
+	}
+}
+
 func (c *trackedStreamConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
-	if n > 0 && c.quota != nil {
-		if qerr := c.paceBytes(int64(n), c.getReadDeadline()); qerr != nil {
-			return n, qerr
+	if c.quota != nil {
+		if n > 0 {
+			if qerr := c.accountStreamBytes(int64(n), c.getReadDeadline(), false); qerr != nil {
+				return n, qerr
+			}
+		}
+		if err != nil {
+			c.flushPendingAccountingOnly()
 		}
 	}
 	return n, err
@@ -185,15 +241,30 @@ func (c *trackedStreamConn) Write(p []byte) (int, error) {
 	if c.quota == nil || len(p) == 0 {
 		return c.Conn.Write(p)
 	}
-	written := 0
 	dl := c.getWriteDeadline()
+	thresh := c.quota.batchThresholdBytes()
+	// Fast path for small writes (< threshold) when SID is not hard-capped:
+	// write directly and batch byte accounting until >= threshold or idle flush.
+	if int64(len(p)) < thresh && !c.quota.hardCapped.Load() {
+		n, err := c.Conn.Write(p)
+		if n > 0 {
+			if qerr := c.accountStreamBytes(int64(n), dl, err != nil); qerr != nil {
+				return n, qerr
+			}
+		} else if err != nil {
+			c.flushPendingAccountingOnly()
+		}
+		return n, err
+	}
+
+	written := 0
 	for written < len(p) {
 		end := written + ratePaceChunkSize
 		if end > len(p) {
 			end = len(p)
 		}
 		chunk := p[written:end]
-		if qerr := c.quota.accountAndPace(int64(len(chunk)), c.closed, dl); qerr != nil {
+		if qerr := c.accountStreamBytes(int64(len(chunk)), dl, true); qerr != nil {
 			return written, qerr
 		}
 		n, err := c.Conn.Write(chunk)
@@ -207,6 +278,7 @@ func (c *trackedStreamConn) Write(p []byte) (int, error) {
 
 func (c *trackedStreamConn) Close() error {
 	c.closeOnce.Do(func() {
+		c.flushPendingAccountingOnly()
 		close(c.closed)
 		c.tc.active.Add(-1)
 	})
@@ -357,9 +429,14 @@ type Server struct {
 	ipRates       map[string]*ipBucket
 	lastRateSweep time.Time
 
-	quotaCfg   sidQuotaConfig
-	sidStatsMu sync.Mutex
-	sidStats   map[string]*sidQuotaState
+	quotaCfg         sidQuotaConfig
+	sidStatsMu       sync.Mutex
+	sidStats         map[string]*sidQuotaState
+	lastSIDSweep     time.Time
+	sidSweepInterval time.Duration
+
+	closeOnce sync.Once
+	stopCh    chan struct{}
 }
 
 type ipBucket struct {
@@ -518,7 +595,12 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		}
 	}
 
-	return &Server{
+	sidSweepInterval := cfg.SIDStatsSweepInterval
+	if sidSweepInterval == 0 {
+		sidSweepInterval = defaultSIDStatsSweepInterval
+	}
+
+	srv := &Server{
 		cfg:           cfg,
 		logger:        logger,
 		startedAt:     time.Now(),
@@ -534,12 +616,18 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 				return true
 			},
 		},
-		proxyBufPool: newRelayBufferPool(relayProxyCopyBufferSize),
-		tunnels:      make(map[string]*tunnelGroup),
-		ipRates:      make(map[string]*ipBucket),
-		quotaCfg:     quotaCfg,
-		sidStats:     make(map[string]*sidQuotaState),
-	}, nil
+		proxyBufPool:     newRelayBufferPool(relayProxyCopyBufferSize),
+		tunnels:          make(map[string]*tunnelGroup),
+		ipRates:          make(map[string]*ipBucket),
+		quotaCfg:         quotaCfg,
+		sidStats:         make(map[string]*sidQuotaState),
+		sidSweepInterval: sidSweepInterval,
+		stopCh:           make(chan struct{}),
+	}
+	if sidSweepInterval > 0 {
+		go srv.runSIDStatsSweeper(sidSweepInterval)
+	}
+	return srv, nil
 }
 
 // ActiveTunnels returns the number of currently connected gateways.
@@ -573,6 +661,11 @@ func (s *Server) ActiveConns() int {
 
 // Close terminates all active gateway sessions gracefully.
 func (s *Server) Close() {
+	s.closeOnce.Do(func() {
+		if s.stopCh != nil {
+			close(s.stopCh)
+		}
+	})
 	s.mu.Lock()
 	groups := make([]*tunnelGroup, 0, len(s.tunnels))
 	for _, g := range s.tunnels {
@@ -741,6 +834,42 @@ func (s *Server) LegacyCFTunnels() int {
 	return n
 }
 
+func (s *Server) runSIDStatsSweeper(interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case now := <-ticker.C:
+			s.sweepIdleSIDStats(now)
+		}
+	}
+}
+
+func (s *Server) sweepIdleSIDStatsLocked(now time.Time) int {
+	s.lastSIDSweep = now
+	evicted := 0
+	evictSec := int64(sidQuotaIdleEvictWindow.Seconds())
+	for key, st := range s.sidStats {
+		if now.Unix()-st.lastActiveUnix.Load() <= evictSec {
+			continue
+		}
+		if st.daily.sum(now) == 0 {
+			delete(s.sidStats, key)
+			evicted++
+		}
+	}
+	return evicted
+}
+
+// sweepIdleSIDStats evicts disconnected/idle SID quota entries independently of /healthz scraping.
+func (s *Server) sweepIdleSIDStats(now time.Time) int {
+	s.sidStatsMu.Lock()
+	defer s.sidStatsMu.Unlock()
+	return s.sweepIdleSIDStatsLocked(now)
+}
+
 func (s *Server) getOrCreateSIDQuota(key, sid string) *sidQuotaState {
 	now := time.Now()
 	s.sidStatsMu.Lock()
@@ -748,6 +877,9 @@ func (s *Server) getOrCreateSIDQuota(key, sid string) *sidQuotaState {
 	if st, ok := s.sidStats[key]; ok {
 		st.lastActiveUnix.Store(now.Unix())
 		return st
+	}
+	if len(s.sidStats) > 4096 && now.Sub(s.lastSIDSweep) >= defaultSIDStatsSweepInterval {
+		s.sweepIdleSIDStatsLocked(now)
 	}
 	st := newSIDQuotaState(sid, s.quotaCfg, s.logger, now)
 	s.sidStats[key] = st
@@ -770,6 +902,7 @@ func (s *Server) quotaMetrics(now time.Time) (throttled int, topMB float64) {
 			delete(s.sidStats, key)
 		}
 	}
+	s.lastSIDSweep = now
 	if maxBytes > 0 {
 		topMB = round1(float64(maxBytes) / (1024 * 1024))
 	}
@@ -1382,6 +1515,71 @@ func allowedRelayCORSOrigin(reqHost, rawOrigin string) string {
 	return ""
 }
 
+func isSafeRelayAutoHealSegment(seg string) bool {
+	if len(seg) == 0 || len(seg) > 128 {
+		return false
+	}
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 {
+			if !isAlphaNum {
+				return false
+			}
+			continue
+		}
+		if !isAlphaNum && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func isSafeRelayAutoHealSPARoutePath(path string) bool {
+	switch path {
+	case "/history", "/onboarding", "/settings", "/settings-standalone",
+		"/terminal-standalone", "/feeds", "/artifact", "/s",
+		"/customizations", "/customizations/bundles", "/sidecars", "/chatski-connect":
+		return true
+	}
+	if !strings.HasPrefix(path, "/") || len(path) > 512 {
+		return false
+	}
+	parts := strings.Split(path[1:], "/")
+	switch parts[0] {
+	case "c", "battle":
+		return len(parts) == 2 && isSafeRelayAutoHealSegment(parts[1])
+	case "forked":
+		return len(parts) == 3 && isSafeRelayAutoHealSegment(parts[1]) && isSafeRelayAutoHealSegment(parts[2])
+	case "view":
+		if len(parts) < 2 || len(parts) > 5 {
+			return false
+		}
+		for _, seg := range parts[1:] {
+			if !isSafeRelayAutoHealSegment(seg) {
+				return false
+			}
+		}
+		return true
+	case "sidecars":
+		if len(parts) == 2 {
+			return isSafeRelayAutoHealSegment(parts[1])
+		}
+		return len(parts) == 3 && parts[1] == "triggers" && isSafeRelayAutoHealSegment(parts[2])
+	case "customizations":
+		if len(parts) == 3 && (parts[1] == "plugins" || parts[1] == "sidecars") {
+			return isSafeRelayAutoHealSegment(parts[2])
+		}
+		if len(parts) == 5 && parts[1] == "marketplaces" &&
+			isSafeRelayAutoHealSegment(parts[2]) &&
+			(parts[3] == "bundles" || parts[3] == "plugins" || parts[3] == "skills") &&
+			isSafeRelayAutoHealSegment(parts[4]) {
+			return true
+		}
+	}
+	return false
+}
+
 func shouldServeOfflineAutoHealHTML(r *http.Request) bool {
 	if r == nil || r.Method != http.MethodGet {
 		return false
@@ -1389,7 +1587,9 @@ func shouldServeOfflineAutoHealHTML(r *http.Request) bool {
 	switch r.URL.Path {
 	case "/", "/index.html", "/desktop", "/pwa":
 	default:
-		return false
+		if !isSafeRelayAutoHealSPARoutePath(r.URL.Path) {
+			return false
+		}
 	}
 	accept := strings.ToLower(r.Header.Get("Accept"))
 	return strings.Contains(accept, "text/html")
@@ -1451,7 +1651,7 @@ func writeOfflineAutoHealHTML(w http.ResponseWriter, sid, currentHost string) {
   const CURRENT_HOST = %q;
   const PORTAL_URL = %q;
   const nav = String(navigator.language || "en").toLowerCase().replace(/_/g, "-");
-  const isZhHant = nav.startsWith("zh-tw") || nav.startsWith("zh-hk") || nav.startsWith("zh-hant");
+  const isZhHant = nav.startsWith("zh-tw") || nav.startsWith("zh-hk") || nav.startsWith("zh-mo") || nav.startsWith("zh-hant");
   const isZh = !isZhHant && nav.startsWith("zh");
   const isJa = nav.startsWith("ja");
   const isTr = nav.startsWith("tr");
@@ -1710,21 +1910,76 @@ func writeSelfHostedOfflineHTML(w http.ResponseWriter, currentHost string) {
 (function () {
   "use strict";
   const nav = String(navigator.language || "en").toLowerCase().replace(/_/g, "-");
-  const isZhHant = nav.startsWith("zh-tw") || nav.startsWith("zh-hk") || nav.startsWith("zh-hant");
+  const isZhHant = nav.startsWith("zh-tw") || nav.startsWith("zh-hk") || nav.startsWith("zh-mo") || nav.startsWith("zh-hant");
   const isZh = !isZhHant && nav.startsWith("zh");
   const isJa = nav.startsWith("ja");
-  if (isZh) {
-    document.getElementById("title").textContent = "网关暂未在线";
-    document.getElementById("desc").textContent = "未检测到当前自建中继下的在线网关，请确认电脑上的 mgy 正在运行后重试。";
-    document.getElementById("retryBtn").textContent = "重新连接";
-  } else if (isZhHant) {
-    document.getElementById("title").textContent = "閘道暫未上線";
-    document.getElementById("desc").textContent = "未偵測到目前自建中繼下的線上閘道，請確認電腦上的 mgy 正在執行後重試。";
-    document.getElementById("retryBtn").textContent = "重新連線";
-  } else if (isJa) {
-    document.getElementById("title").textContent = "ゲートウェイがオフラインです";
-    document.getElementById("desc").textContent = "このセルフホストリレーに接続中のゲートウェイが見つかりません。PC で mgy が起動しているか確認して再試行してください。";
-    document.getElementById("retryBtn").textContent = "再試行";
+  const isTr = nav.startsWith("tr");
+  const isVi = nav.startsWith("vi");
+  const isKo = nav.startsWith("ko");
+  const isPt = nav.startsWith("pt");
+  const isRu = nav.startsWith("ru");
+  const isEs = nav.startsWith("es");
+  const isDe = nav.startsWith("de");
+  const isFr = nav.startsWith("fr");
+  const isId = nav === "id" || nav.startsWith("id-") || nav === "in" || nav.startsWith("in-");
+  const isTh = nav.startsWith("th");
+  const copy = isZh ? {
+    title: "网关暂未在线",
+    desc: "未检测到当前自建中继下的在线网关，请确认电脑上的 mgy 正在运行后重试。",
+    retry: "重新连接",
+  } : isZhHant ? {
+    title: "閘道暫未上線",
+    desc: "未偵測到目前自建中繼下的線上閘道，請確認電腦上的 mgy 正在執行後重試。",
+    retry: "重新連線",
+  } : isJa ? {
+    title: "ゲートウェイがオフラインです",
+    desc: "このセルフホストリレーに接続中のゲートウェイが見つかりません。PC で mgy が起動しているか確認して再試行してください。",
+    retry: "再試行",
+  } : isTr ? {
+    title: "Gateway Çevrimdışı",
+    desc: "Bu kendi barındırılan aktarım sunucusuna bağlı çevrimiçi bir Gateway bulunamadı. Bilgisayarınızda mgy'nin çalıştığını doğrulayıp tekrar deneyin.",
+    retry: "Tekrar Dene",
+  } : isVi ? {
+    title: "Gateway ngoại tuyến",
+    desc: "Không tìm thấy Gateway đang trực tuyến trên máy chủ Relay tự lưu trữ này. Hãy kiểm tra mgy đang chạy trên máy tính rồi thử lại.",
+    retry: "Thử lại",
+  } : isKo ? {
+    title: "게이트웨이 오프라인",
+    desc: "이 자체 호스팅 릴레이에 연결된 온라인 게이트웨이를 찾을 수 없습니다. 컴퓨터에서 mgy가 실행 중인지 확인한 뒤 다시 시도해 주세요.",
+    retry: "다시 시도",
+  } : isPt ? {
+    title: "Gateway offline",
+    desc: "Nenhum gateway online foi encontrado neste relay auto-hospedado. Verifique se o mgy está em execução no computador e tente novamente.",
+    retry: "Tentar novamente",
+  } : isRu ? {
+    title: "Шлюз не в сети",
+    desc: "Не найден активный шлюз на этом собственном релее. Убедитесь, что mgy запущен на компьютере, и повторите попытку.",
+    retry: "Повторить",
+  } : isEs ? {
+    title: "Gateway sin conexión",
+    desc: "Este gateway autoalojado está sin conexión. Comprueba que mgy esté en ejecución en tu equipo e inténtalo de nuevo.",
+    retry: "Reintentar",
+  } : isDe ? {
+    title: "Gateway offline",
+    desc: "Dieses selbst gehostete Gateway ist derzeit offline. Prüfe, ob mgy auf deinem Computer läuft, und versuche es erneut.",
+    retry: "Erneut versuchen",
+  } : isFr ? {
+    title: "Gateway hors ligne",
+    desc: "Cette passerelle auto-hébergée est actuellement hors ligne. Vérifiez que mgy est en cours d'exécution sur votre ordinateur puis réessayez.",
+    retry: "Réessayer",
+  } : isId ? {
+    title: "Gateway Offline",
+    desc: "Gateway self-hosted ini sedang offline. Pastikan mgy sedang berjalan di komputer Anda lalu coba lagi.",
+    retry: "Coba Lagi",
+  } : isTh ? {
+    title: "Gateway ออฟไลน์",
+    desc: "ไม่พบ Gateway ที่ออนไลน์บน Relay ที่โฮสต์เองนี้ โปรดตรวจสอบว่า mgy กำลังทำงานบนคอมพิวเตอร์ของคุณแล้วลองอีกครั้ง",
+    retry: "ลองอีกครั้ง",
+  } : null;
+  if (copy) {
+    document.getElementById("title").textContent = copy.title;
+    document.getElementById("desc").textContent = copy.desc;
+    document.getElementById("retryBtn").textContent = copy.retry;
   }
   document.getElementById("retryBtn").addEventListener("click", function () { location.reload(); });
 })();

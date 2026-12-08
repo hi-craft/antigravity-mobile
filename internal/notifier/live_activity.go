@@ -26,6 +26,7 @@ const (
 	liveActivityStaleTTL             = 30 * time.Minute
 	liveActivityEndDismissDelaySec   = 15
 	maxLiveActivityCoalesceWorkers   = 4
+	maxLiveActivitySendConcurrency   = 8
 	// MaxLiveActivityCards caps concurrent Live Activity cards (WAITING_APPROVAL > most recently active).
 	MaxLiveActivityCards  = 3
 	liveActivityMemberTTL = 90 * time.Second
@@ -114,7 +115,7 @@ type LiveActivityDispatcher struct {
 	pendingLatest       map[string]*proxy.TrajectoryDetails
 	detailsPreprocessor   func(ctx context.Context, details *proxy.TrajectoryDetails, fallbackLang string)
 	activeStreamCheck     func(deviceID, cascadeID string) bool
-	desktopMuteStartCheck func(hasPendingAction bool) (bool, time.Duration, int)
+	desktopMuteStartCheck func(cascadeID string, hasPendingAction bool) (bool, time.Duration, int)
 	desktopMuteLoggedAt   map[string]time.Time
 	coalesceInFlight      map[string]bool
 	coalesceWorkers       int
@@ -123,7 +124,7 @@ type LiveActivityDispatcher struct {
 // SetDesktopMuteStartChecker registers a callback reporting whether Push-to-Start Live Activities
 // should be suppressed because the user is currently active at the desktop. Already-started Live
 // Activities continue receiving update and end events so lock-screen cards never stall.
-func (d *LiveActivityDispatcher) SetDesktopMuteStartChecker(fn func(hasPendingAction bool) (bool, time.Duration, int)) {
+func (d *LiveActivityDispatcher) SetDesktopMuteStartChecker(fn func(cascadeID string, hasPendingAction bool) (bool, time.Duration, int)) {
 	if d == nil {
 		return
 	}
@@ -262,10 +263,14 @@ func (d *LiveActivityDispatcher) SetGatewayIdentity(gatewayID, gatewayName strin
 	d.mu.Unlock()
 }
 
-func (d *LiveActivityDispatcher) lockCascade(cascadeID string) func() {
+func cascadeStripeIndex(cascadeID string) uint32 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(cascadeID))
-	idx := h.Sum32() & 63
+	return h.Sum32() & 63
+}
+
+func (d *LiveActivityDispatcher) lockCascade(cascadeID string) func() {
+	idx := cascadeStripeIndex(cascadeID)
 	d.cascadeStripes[idx].Lock()
 	return d.cascadeStripes[idx].Unlock
 }
@@ -699,7 +704,14 @@ func (d *LiveActivityDispatcher) SyncFromDetails(ctx context.Context, details *p
 	}
 
 	cascadeID := details.CascadeID
-	defer d.lockCascade(cascadeID)()
+	cascadeStripe := cascadeStripeIndex(cascadeID)
+	d.cascadeStripes[cascadeStripe].Lock()
+	cascadeLocked := true
+	defer func() {
+		if cascadeLocked {
+			d.cascadeStripes[cascadeStripe].Unlock()
+		}
+	}()
 
 	now := d.nowFunc()
 	d.mu.Lock()
@@ -738,7 +750,7 @@ func (d *LiveActivityDispatcher) SyncFromDetails(ctx context.Context, details *p
 		muteCheck := d.desktopMuteStartCheck
 		d.mu.Unlock()
 		if muteCheck != nil {
-			if suppressed, idle, thresholdSec := muteCheck(baseState.HasPendingAction); suppressed {
+			if suppressed, idle, thresholdSec := muteCheck(cascadeID, baseState.HasPendingAction); suppressed {
 				filtered := targets[:0]
 				for _, t := range targets {
 					if !t.IsStart {
@@ -766,8 +778,35 @@ func (d *LiveActivityDispatcher) SyncFromDetails(ctx context.Context, details *p
 	}
 	d.mu.Unlock()
 	if victim != "" {
-		d.client.Store().ClearLiveActivityStartedForCascade(victim)
-		d.sendEnd(ctx, victim, vm.title, "COMPLETED", vm.steps, "", now, true)
+		victimStripe := cascadeStripeIndex(victim)
+		if victimStripe == cascadeStripe {
+			// Same stripe is already held: evict victim directly without self-deadlock.
+			d.client.Store().ClearLiveActivityStartedForCascade(victim)
+			d.sendEnd(ctx, victim, vm.title, "COMPLETED", vm.steps, "", now, true)
+		} else {
+			// Hold at most one stripe lock at a time (eliminates AB-BA stripe lock deadlocks):
+			// release cascadeID's stripe while serializing victim's eviction under victim's stripe,
+			// then re-acquire cascadeID's stripe and re-check endedAt before proceeding.
+			d.cascadeStripes[cascadeStripe].Unlock()
+			cascadeLocked = false
+
+			func() {
+				unlockVictim := d.lockCascade(victim)
+				defer unlockVictim()
+				d.client.Store().ClearLiveActivityStartedForCascade(victim)
+				d.sendEnd(ctx, victim, vm.title, "COMPLETED", vm.steps, "", now, true)
+			}()
+
+			d.cascadeStripes[cascadeStripe].Lock()
+			cascadeLocked = true
+
+			d.mu.Lock()
+			if ended, ok := d.endedAt[cascadeID]; ok && d.nowFunc().Sub(ended) < 3*time.Second {
+				d.mu.Unlock()
+				return
+			}
+			d.mu.Unlock()
+		}
 	}
 
 	d.mu.Lock()
@@ -892,8 +931,13 @@ func (d *LiveActivityDispatcher) SyncFromDetails(ctx context.Context, details *p
 		priority = 10
 	}
 
+	d.mu.Lock()
+	gwID := d.gatewayID
+	gwName := d.gatewayName
+	d.mu.Unlock()
+
 	collapseID := liveActivityCollapseID(cascadeID)
-	for _, item := range prepared {
+	sendPrepared := func(item preparedTarget) {
 		target := item.target
 		targetState := item.state
 		req := APNsLiveActivityRequest{
@@ -911,10 +955,6 @@ func (d *LiveActivityDispatcher) SyncFromDetails(ctx context.Context, details *p
 			req.Priority = 10
 			req.CollapseID = ""
 			req.AttributesType = "AgentActivityAttributes"
-			d.mu.Lock()
-			gwID := d.gatewayID
-			gwName := d.gatewayName
-			d.mu.Unlock()
 			gwLabel := ""
 			if target.ShowGatewayLabel && !redact {
 				gwLabel = strings.TrimSpace(target.GatewayLabel)
@@ -983,6 +1023,27 @@ func (d *LiveActivityDispatcher) SyncFromDetails(ctx context.Context, details *p
 			d.mu.Unlock()
 		}
 	}
+
+	if len(prepared) == 1 {
+		sendPrepared(prepared[0])
+		return
+	}
+	sem := make(chan struct{}, maxLiveActivitySendConcurrency)
+	var wg sync.WaitGroup
+	for _, item := range prepared {
+		wg.Add(1)
+		go func(it preparedTarget) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			sendPrepared(it)
+		}(item)
+	}
+	wg.Wait()
 }
 
 // EndSession sends an APNs Live Activity "end" event for all devices holding an active update token for cascadeID.
@@ -1081,7 +1142,8 @@ func (d *LiveActivityDispatcher) sendEndWithDismissDelay(ctx context.Context, ca
 
 	redact := d.Redact()
 	truncatedTitle := truncateString(title, 40)
-	for _, target := range targets {
+	collapseID := liveActivityCollapseID(cascadeID)
+	sendOneEnd := func(target APNsLiveActivityTarget) {
 		convTitle := truncatedTitle
 		if redact {
 			convTitle = msgRedactedSessionTitleFor(target.Lang)
@@ -1101,7 +1163,7 @@ func (d *LiveActivityDispatcher) sendEndWithDismissDelay(ctx context.Context, ca
 			Priority:      10,
 			Timestamp:     now.Unix(),
 			DismissalDate: now.Add(dismissDelay).Unix(),
-			CollapseID:    liveActivityCollapseID(cascadeID),
+			CollapseID:    collapseID,
 			ContentState:  finalState,
 		}
 		if err := d.client.SendLiveActivity(ctx, target, req); err != nil {
@@ -1114,6 +1176,27 @@ func (d *LiveActivityDispatcher) sendEndWithDismissDelay(ctx context.Context, ca
 			d.client.Store().RemoveLiveActivityToken(target.DeviceID, cascadeID)
 		}
 	}
+
+	if len(targets) == 1 {
+		sendOneEnd(targets[0])
+		return
+	}
+	sem := make(chan struct{}, maxLiveActivitySendConcurrency)
+	var wg sync.WaitGroup
+	for _, target := range targets {
+		wg.Add(1)
+		go func(t APNsLiveActivityTarget) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			sendOneEnd(t)
+		}(target)
+	}
+	wg.Wait()
 }
 
 // CleanupStaleTracks evicts old in-memory throttle records.

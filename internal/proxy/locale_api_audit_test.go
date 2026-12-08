@@ -13,9 +13,11 @@ import (
 
 	"antigravity-mobile/internal/i18n"
 	"antigravity-mobile/internal/inspector"
+	"antigravity-mobile/internal/testutil"
 )
 
 func TestFourLocaleAPIResponses_ZeroChineseLeakForEnAndFr(t *testing.T) {
+	home := testutil.TempHome(t)
 	prev := i18n.GetNativeLocale()
 	t.Cleanup(func() { i18n.SetNativeLocale(prev) })
 	// Simulate a Chinese host Mac to prove English and French clients never inherit Chinese chrome.
@@ -262,8 +264,6 @@ func TestFourLocaleAPIResponses_ZeroChineseLeakForEnAndFr(t *testing.T) {
 	}
 
 	// 6. Local sidecar automation event default message across locales
-	home := t.TempDir()
-	t.Setenv("HOME", home)
 	evDir := filepath.Join(home, ".gemini", "antigravity", "sidecar_data", "sched-test", "events")
 	if err := os.MkdirAll(evDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -303,5 +303,35 @@ func TestFourLocaleAPIResponses_ZeroChineseLeakForEnAndFr(t *testing.T) {
 	}
 	if evs := readLocalSidecarEventsForLang("sched-test", "Test", 5, "th-TH"); len(evs) != 1 || evs[0].Message != "การทำงานอัตโนมัติเสร็จสมบูรณ์" {
 		t.Errorf("sidecar event (th-TH) = %+v", evs)
+	}
+
+	// 7. MGY_DISABLE_REMOTE_UPDATE policy reason on GET /gateway/self/update is localized across locales
+	t.Setenv("MGY_DISABLE_REMOTE_UPDATE", "1")
+	for _, tc := range []struct {
+		al        string
+		wantNoHan bool
+		wantSub   string
+	}{
+		{"zh-CN", false, "宿主机策略已禁用远程更新"},
+		{"en-US", true, "Remote update disabled by host policy"},
+		{"fr-FR", true, "Mise à jour à distance désactivée"},
+		{"id-ID", true, "Pembaruan jarak jauh dinonaktifkan"},
+		{"in-ID", true, "Pembaruan jarak jauh dinonaktifkan"},
+		{"th-TH", true, "การอัปเดตระยะไกลถูกปิดใช้งาน"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/gateway/self/update", nil)
+		req.Header.Set("Accept-Language", tc.al)
+		rec := httptest.NewRecorder()
+		p.HandleGatewaySelfUpdate(rec, req)
+		var st GatewaySelfUpdateStatus
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatalf("unmarshal self-update policy (%s): %v", tc.al, err)
+		}
+		if tc.wantNoHan && containsHan([]byte(st.CannotUpdateReason)) {
+			t.Errorf("self-update policy reason leaked Han for %s: %q", tc.al, st.CannotUpdateReason)
+		}
+		if !strings.Contains(st.CannotUpdateReason, tc.wantSub) {
+			t.Errorf("self-update policy reason (%s) = %q, want %q", tc.al, st.CannotUpdateReason, tc.wantSub)
+		}
 	}
 }

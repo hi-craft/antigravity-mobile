@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"antigravity-mobile/internal/inspector"
 	"antigravity-mobile/internal/proxy"
 	"antigravity-mobile/internal/relay"
+	"antigravity-mobile/internal/testutil"
 	"antigravity-mobile/web"
 
 	"github.com/gorilla/websocket"
@@ -1059,15 +1062,15 @@ func TestRenderDesktopPairingHTML_FourLanguages(t *testing.T) {
 		`Tarayıcıyı Yeniden Eşleştir`,
 		`var curLang = "tr";`,
 		`<script>window.__MGY_FORCE_E2EE__ = true;</script>`,
-		`<script src="/js/e2ee.js?v=9"></script>`,
+		`<script src="/js/e2ee.js?v=10"></script>`,
 		`readSavedLangCookie`,
 	} {
 		if !strings.Contains(trShell, want) {
 			t.Errorf("tr relay shell HTML missing %q", want)
 		}
 	}
-	if strings.Index(trShell, `window.__MGY_FORCE_E2EE__ = true;`) > strings.Index(trShell, `/js/e2ee.js?v=9`) {
-		t.Errorf("tr relay shell HTML must inject window.__MGY_FORCE_E2EE__ before e2ee.js?v=9")
+	if strings.Index(trShell, `window.__MGY_FORCE_E2EE__ = true;`) > strings.Index(trShell, `/js/e2ee.js?v=10`) {
+		t.Errorf("tr relay shell HTML must inject window.__MGY_FORCE_E2EE__ before e2ee.js?v=10")
 	}
 
 	// Verify Accept-Language: tr-TR resolves to Turkish desktop pairing page.
@@ -1248,8 +1251,7 @@ func TestFormatCLIConflictBanner(t *testing.T) {
 }
 
 func TestStandaloneHubStatusAndVoiceAndStepsRouting(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
+	tmp := testutil.TempHome(t)
 
 	authStore, err := auth.NewAuthStore(filepath.Join(tmp, "devices.json"))
 	if err != nil {
@@ -1308,5 +1310,220 @@ func TestStandaloneHubStatusAndVoiceAndStepsRouting(t *testing.T) {
 	router.ServeHTTP(stepsRec, stepsReq)
 	if stepsRec.Code != http.StatusBadRequest {
 		t.Fatalf("/gateway/cascade/steps missing cascadeId expected 400, got %d: %s", stepsRec.Code, stepsRec.Body.String())
+	}
+}
+
+func TestCLIHelp_14LangParityAndZeroForbiddenTerms(t *testing.T) {
+	prev := i18n.GetNativeLocale()
+	t.Cleanup(func() { i18n.SetNativeLocale(prev) })
+
+	captureStdout := func(fn func()) string {
+		old := os.Stdout
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatalf("os.Pipe: %v", err)
+		}
+		var (
+			out     []byte
+			readErr error
+		)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			out, readErr = io.ReadAll(r)
+		}()
+		os.Stdout = w
+		func() {
+			defer func() {
+				os.Stdout = old
+				_ = w.Close()
+			}()
+			fn()
+		}()
+		<-done
+		_ = r.Close()
+		if readErr != nil {
+			t.Fatalf("io.ReadAll: %v", readErr)
+		}
+		return string(out)
+	}
+
+	langs := []struct {
+		code        string
+		wantMain    string
+		wantHub     string
+		wantLan     string
+		wantService string
+	}{
+		{i18n.LangZh, "常用子命令", "多机聚合模式", "局域网访问与配对安全策略配置", "开机自动接管与后台守护服务管理"},
+		{i18n.LangZhHant, "常用子指令", "多機聚合模式", "區域網路存取與配對安全策略設定", "開機自動接管與背景守護服務管理"},
+		{i18n.LangEn, "Common Subcommands", "Multi-Host Aggregation", "LAN Access & Pairing Security Policy", "Native Auto-Start Background Service Manager"},
+		{i18n.LangJa, "主なサブコマンド", "マルチホスト集約モード", "LAN アクセス＆ペアリングセキュリティ設定", "自動起動バックグラウンドサービス管理"},
+		{i18n.LangTr, "Temel Alt Komutlar", "Çoklu Ana Bilgisayar Toplama Modu", "Yerel Ağ Erişim ve Eşleştirme Güvenlik Politikası", "Yerel Otomatik Başlayan Arka Plan Servis Yöneticisi"},
+		{i18n.LangVi, "Các lệnh con phổ biến", "Chế độ gộp đa máy chủ", "Chính sách bảo mật truy cập & ghép nối LAN", "Trình quản lý dịch vụ nền tự khởi động gốc"},
+		{i18n.LangKo, "주요 하위 명령", "다중 호스트 통합 모드", "LAN 접속 및 페어링 보안 정책", "네이티브 자동 시작 백그라운드 서비스 관리"},
+		{i18n.LangPtBR, "Subcomandos comuns", "Agregação Multi-Host", "Política de segurança de acesso e pareamento LAN", "Gerenciador de serviço nativo em segundo plano"},
+		{i18n.LangRu, "Основные подкоманды", "Объединение нескольких хостов", "Политика доступа и сопряжения в локальной сети", "Управление фоновым демоном с автозапуском"},
+		{i18n.LangEs, "Subcomandos principales", "Agregación multihost", "Política de acceso y vinculación LAN", "Gestión de daemon en segundo plano"},
+		{i18n.LangDe, "Häufige Unterbefehle", "Multi-Host-Aggregation", "LAN-Zugriffs- und Kopplungsrichtlinie", "Nativer Autostart-Hintergrunddienst"},
+		{i18n.LangFr, "Sous-commandes courantes", "Agrégation multi-hôtes", "Politique d'accès et d'appairage LAN", "Gestionnaire de service d'arrière-plan natif"},
+		{i18n.LangId, "Subperintah Umum", "Agregasi Multi-Host", "Kebijakan Akses & Pemasangan LAN", "Pengelola Layanan Latar Belakang Otomatis Asli"},
+		{i18n.LangTh, "คำสั่งย่อยทั่วไป", "การรวมหลายโฮสต์", "นโยบายการเข้าถึงและการจับคู่ผ่าน LAN", "ตัวจัดการบริการพื้นหลังเริ่มอัตโนมัติของระบบ"},
+	}
+
+	forbidden := []string{"反代", "封号", "封號", "reverse-proxy", "reverse proxy", "account ban"}
+
+	for _, tc := range langs {
+		i18n.SetLang(tc.code)
+		outputs := []struct {
+			name string
+			text string
+			want string
+		}{
+			{"runHelpCmd", captureStdout(runHelpCmd), tc.wantMain},
+			{"printHubHelp", captureStdout(printHubHelp), tc.wantHub},
+			{"runLanHelp", captureStdout(runLanHelp), tc.wantLan},
+			{"runServiceHelp", captureStdout(runServiceHelp), tc.wantService},
+		}
+		for _, o := range outputs {
+			if !strings.Contains(o.text, o.want) {
+				t.Errorf("[%s] %s missing %q", tc.code, o.name, o.want)
+			}
+			lower := strings.ToLower(o.text)
+			for _, bad := range forbidden {
+				if strings.Contains(lower, strings.ToLower(bad)) {
+					t.Errorf("[%s] %s contains forbidden term %q", tc.code, o.name, bad)
+				}
+			}
+		}
+	}
+}
+
+type staticHealthyInspector struct {
+	info *inspector.InstanceInfo
+}
+
+func (s staticHealthyInspector) Current() *inspector.InstanceInfo      { return s.info }
+func (s staticHealthyInspector) Scan() *inspector.InstanceInfo         { return s.info }
+func (s staticHealthyInspector) Start()                                {}
+func (s staticHealthyInspector) Stop()                                 {}
+func (s staticHealthyInspector) OnUpdate(func(inspector.InstanceInfo)) {}
+
+func TestRelayDesktopConnectWebSocketPrimingAndSPAReload(t *testing.T) {
+	tmp := testutil.TempHome(t)
+
+	authStore, err := auth.NewAuthStore(filepath.Join(tmp, "devices.json"))
+	if err != nil {
+		t.Fatalf("NewAuthStore: %v", err)
+	}
+	defer authStore.Close()
+
+	key := make([]byte, e2ee.KeySize)
+	for i := range key {
+		key[i] = byte(i + 17)
+	}
+	const (
+		devID   = "dev-desktop-relay-priming"
+		devTok  = "tok-desktop-relay-priming"
+		desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36"
+	)
+	if err := authStore.AddDevice(auth.PairedDevice{
+		DeviceID:   devID,
+		DeviceName: "Chrome Desktop",
+		Platform:   "web",
+		TokenHash:  auth.HashToken(devTok),
+		E2EEReady:  true,
+		E2EEKeyB64: base64.RawURLEncoding.EncodeToString(key),
+		CreatedAt:  time.Now(),
+	}); err != nil {
+		t.Fatalf("AddDevice: %v", err)
+	}
+
+	insp := staticHealthyInspector{
+		info: &inspector.InstanceInfo{
+			PID:          4242,
+			Port:         54321,
+			CSRFToken:    "csrf-test",
+			DiscoveredAt: time.Now(),
+			IsHealthy:    true,
+		},
+	}
+	p := proxy.NewProxy(insp)
+	pairingMgr := auth.NewPairingManager()
+	authHandler := auth.NewAuthHandler(authStore, pairingMgr, "127.0.0.1", 58900, false)
+	defer authHandler.Close()
+
+	router := buildRouterWithHub(authStore, authHandler, p, insp, time.Now(), web.Handler(), auth.AuthPolicy{TunnelEnabled: true}, nil, nil)
+	relayHandler := e2ee.RelayGuardMiddleware(router)
+
+	// 1. Encrypted E2EE RPC priming fetch: GET /connect-websocket (sent by Antigravity Desktop Workbench
+	//    before every wss:// dial/redial) MUST return inner HTTP 204 No Content instead of 500 hijack error.
+	innerReqBytes, err := json.Marshal(e2ee.InnerHTTPRequest{
+		Method: http.MethodGet,
+		Path:   "/connect-websocket",
+		Headers: map[string]string{
+			"Authorization":  "Bearer " + devTok,
+			"Sec-Fetch-Mode": "no-cors",
+		},
+		TSMs:  time.Now().UnixMilli(),
+		ReqID: "priming-probe-1",
+	})
+	if err != nil {
+		t.Fatalf("marshal inner req: %v", err)
+	}
+	encReq, err := e2ee.Encrypt(key, innerReqBytes, e2ee.FrameAAD(devID, "c2s"))
+	if err != nil {
+		t.Fatalf("encrypt inner req: %v", err)
+	}
+	rpcReq := httptest.NewRequest(http.MethodPost, "/api/v1/e2ee/rpc", bytes.NewReader(encReq))
+	rpcReq = rpcReq.WithContext(e2ee.WithRelayTransport(rpcReq.Context()))
+	rpcReq.Host = "r-0353c891.hk1.multigravity.app"
+	rpcReq.Header.Set(e2ee.HeaderDeviceID, devID)
+	rpcReq.Header.Set("Content-Type", "application/octet-stream")
+	rpcRec := httptest.NewRecorder()
+	relayHandler.ServeHTTP(rpcRec, rpcReq)
+	if rpcRec.Code != http.StatusOK {
+		t.Fatalf("outer /api/v1/e2ee/rpc status = %d body=%s", rpcRec.Code, rpcRec.Body.String())
+	}
+	plainResp, err := e2ee.Decrypt(key, rpcRec.Body.Bytes(), e2ee.FrameAAD(devID, "s2c"))
+	if err != nil {
+		t.Fatalf("decrypt outer response: %v", err)
+	}
+	var innerResp e2ee.InnerHTTPResponse
+	if err := json.Unmarshal(plainResp, &innerResp); err != nil {
+		t.Fatalf("unmarshal inner response: %v", err)
+	}
+	if innerResp.Status != http.StatusNoContent {
+		t.Fatalf("inner GET /connect-websocket priming status = %d, want 204 (body=%q)", innerResp.Status, innerResp.BodyB64)
+	}
+
+	// 2. Plaintext browser reloads on Desktop SPA routes over relay MUST serve the E2EE shell (200), not 426.
+	for _, spaPath := range []string{
+		"/c/57cc0137-5843-411e-86c0-fbc4a47416cb",
+		"/settings",
+		"/customizations/plugins/my-plugin",
+		"/sidecars/sc-1",
+	} {
+		req := httptest.NewRequest(http.MethodGet, spaPath, nil)
+		req = req.WithContext(e2ee.WithRelayTransport(req.Context()))
+		req.Host = "r-0353c891.hk1.multigravity.app"
+		req.Header.Set("User-Agent", desktop)
+		rr := httptest.NewRecorder()
+		relayHandler.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("relay GET %s status = %d, want 200 (body=%s)", spaPath, rr.Code, rr.Body.String())
+		}
+		if !strings.Contains(rr.Body.String(), "window.__MGY_FORCE_E2EE__ = true;") {
+			t.Fatalf("relay GET %s must serve E2EE desktop relay shell", spaPath)
+		}
+	}
+
+	// 3. Plaintext GET /connect-websocket over relay (outside E2EE) MUST remain blocked with 426.
+	plainWS := httptest.NewRequest(http.MethodGet, "/connect-websocket", nil)
+	plainWS = plainWS.WithContext(e2ee.WithRelayTransport(plainWS.Context()))
+	plainWSRec := httptest.NewRecorder()
+	relayHandler.ServeHTTP(plainWSRec, plainWS)
+	if plainWSRec.Code != http.StatusUpgradeRequired {
+		t.Fatalf("plaintext relay GET /connect-websocket status = %d, want 426", plainWSRec.Code)
 	}
 }

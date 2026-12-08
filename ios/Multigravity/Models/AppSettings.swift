@@ -147,6 +147,7 @@ public final class AppSettings {
     private let themeModeKey = "antigravity.theme_mode"
     private let appLanguageKey = "antigravity.app_language"
     private let shareCardSkinKey = "antigravity.share_card_skin_id"
+    private let displayCurrencyKey = "antigravity.display_currency"
     private let tokenHistoryChartKey = "antigravity.token_history_chart_type"
     private let fontSizeScaleKey = "antigravity.font_size_scale"
     private let knowledgeModeKey = "antigravity.knowledge_mode_enabled"
@@ -280,8 +281,10 @@ public final class AppSettings {
 
     private let conversationGroupByKey = "antigravity.conversation_group_by"
     private let groupConversationsByWorkspaceKey = "antigravity.group_conversations_by_workspace"
+    private let sortProjectFoldersByRecentActivityKey = "antigravity.sort_project_folders_by_recent_activity"
     private let showHomeStatusFilterBarKey = "antigravity.show_home_status_filter_bar"
     private let showConversationBranchBadgeKey = "antigravity.show_conversation_branch_badge"
+    private let showActiveHostAsHomeTitleKey = "antigravity.show_active_host_as_home_title"
     private let useFloatingOverviewHubKey = "antigravity.use_floating_overview_hub"
     private let useGlassAttachmentPopoverKey = "antigravity.use_glass_attachment_popover"
     private let useFloatingComposerKey = "antigravity.use_floating_composer"
@@ -312,6 +315,13 @@ public final class AppSettings {
         }
     }
 
+    /// 按项目分组且选择「最近活动」排序时，允许解除项目顺序锁定并按最近活动动态排序（本机偏好，默认关闭）
+    public var sortProjectFoldersByRecentActivity: Bool {
+        didSet {
+            UserDefaults.standard.set(sortProjectFoldersByRecentActivity, forKey: sortProjectFoldersByRecentActivityKey)
+        }
+    }
+
     /// 首页状态快捷筛选条（全部 / 运行中 / 待处理 / 已完成 / 草稿；本机偏好，默认关闭）
     public var showHomeStatusFilterBar: Bool {
         didSet {
@@ -323,6 +333,13 @@ public final class AppSettings {
     public var showConversationBranchBadge: Bool {
         didSet {
             UserDefaults.standard.set(showConversationBranchBadge, forKey: showConversationBranchBadgeKey)
+        }
+    }
+
+    /// 多主机首页大标题显示当前活跃主机名（本机偏好，默认关闭；仅在已配对 ≥ 2 台主机且非演示模式时生效）
+    public var showActiveHostAsHomeTitle: Bool {
+        didSet {
+            UserDefaults.standard.set(showActiveHostAsHomeTitle, forKey: showActiveHostAsHomeTitleKey)
         }
     }
 
@@ -721,6 +738,19 @@ public final class AppSettings {
         }
     }
 
+    /// 用量参考费用显示币种；"auto" 表示跟随当前界面语言自动折算本币
+    public var displayCurrency: String {
+        didSet {
+            let norm = DisplayCurrencyFormatter.normalize(displayCurrency)
+            if norm != displayCurrency {
+                displayCurrency = norm
+                return
+            }
+            UserDefaults.standard.set(displayCurrency, forKey: displayCurrencyKey)
+            pushRoamingUIPrefPatch(.init(displayCurrency: displayCurrency))
+        }
+    }
+
     /// Token 历史页用户手动选择过的图表类型（空字符串表示自动按活跃天数决定）
     public var tokenHistoryChartType: String {
         didSet {
@@ -824,6 +854,7 @@ public final class AppSettings {
                 selectedQuotaBucket: selectedQuotaBucket.rawValue,
                 cockpitEmailMasked: masked,
                 shareCardSkinId: shareCardSkinID,
+                displayCurrency: displayCurrency,
                 appLanguage: appLanguage,
                 ifUnsetOnly: true
             )
@@ -883,6 +914,12 @@ public final class AppSettings {
         }
         if !remote.shareCardSkinId.isEmpty && shareCardSkinID != remote.shareCardSkinId {
             shareCardSkinID = remote.shareCardSkinId
+        }
+        if let rawCur = remote.displayCurrency, !rawCur.isEmpty {
+            let normCur = DisplayCurrencyFormatter.normalize(rawCur)
+            if displayCurrency != normCur {
+                displayCurrency = normCur
+            }
         }
         let normalizedLang = Self.normalizeAppLanguage(remote.appLanguage)
         if appLanguage != normalizedLang {
@@ -1106,6 +1143,89 @@ public final class AppSettings {
             return nil
         }
         return trimmed
+    }
+
+    public struct FixedWebAccessLink: Equatable, Sendable {
+        public let url: URL
+        public let urlString: String
+        public let isPermanentPortal: Bool
+    }
+
+    /// Derives the permanent dedicated web portal URL (`https://<8hex>.multigravity.app`)
+    /// from an official Multigravity E2EE relay endpoint (e.g. `https://r-825a5a50.tw2.multigravity.app`).
+    public static func officialRelayPortalURL(from raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        let host: String = {
+            if let parsed = normalize(raw: trimmed), let h = parsed.host, !h.isEmpty {
+                return h.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+            }
+            var s = trimmed.lowercased()
+            if let schemeRange = s.range(of: "://") {
+                s = String(s[schemeRange.upperBound...])
+            }
+            if let slashIdx = s.firstIndex(of: "/") {
+                s = String(s[..<slashIdx])
+            }
+            if let colonIdx = s.firstIndex(of: ":") {
+                s = String(s[..<colonIdx])
+            }
+            return s.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        }()
+
+        guard host.hasSuffix(".multigravity.app") || host.hasSuffix(".jiuge.space") else {
+            return nil
+        }
+        let labels = host.split(separator: ".")
+        guard let first = labels.first else { return nil }
+        let firstStr = String(first)
+
+        let sid: String
+        if firstStr.hasPrefix("r-") {
+            sid = String(firstStr.dropFirst(2))
+        } else if host.hasSuffix(".multigravity.app") && labels.count == 3 {
+            sid = firstStr
+        } else {
+            return nil
+        }
+        guard sid.count == 8,
+              sid.unicodeScalars.allSatisfy({ ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f") }) else {
+            return nil
+        }
+        return "https://\(sid).multigravity.app"
+    }
+
+    /// Resolves the best fixed Desktop Web / Mobile PWA link for the currently paired gateway.
+    /// Priority: official permanent portal URL > custom/BYO/legacy HTTPS > LAN/active URL.
+    public static func resolveFixedWebAccessLink(
+        primaryCloudURL: String?,
+        relayURL: String?,
+        customURL: String?,
+        lanURL: String?,
+        activeURL: String?,
+        rawURL: String?
+    ) -> FixedWebAccessLink? {
+        for candidate in [primaryCloudURL, relayURL, activeURL, rawURL, customURL] {
+            if let portalStr = officialRelayPortalURL(from: candidate),
+               let portalURL = URL(string: portalStr) {
+                return FixedWebAccessLink(url: portalURL, urlString: portalStr, isPermanentPortal: true)
+            }
+        }
+        for candidate in [customURL, primaryCloudURL, relayURL, lanURL, activeURL, rawURL] {
+            guard let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty,
+                  let normalizedURL = normalize(raw: trimmed),
+                  let host = normalizedURL.host,
+                  !host.isEmpty else {
+                continue
+            }
+            let cleanStr = normalizedURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard let finalURL = URL(string: cleanStr) else { continue }
+            return FixedWebAccessLink(url: finalURL, urlString: cleanStr, isPermanentPortal: false)
+        }
+        return nil
     }
 
     /// Unified classifier for active and candidate gateway routes across settings, diagnostics, and status UI.
@@ -1777,6 +1897,7 @@ public final class AppSettings {
         QuotaWidgetStore.shared.saveAppThemeMode(rawValue: resolvedThemeMode)
         self.appLanguage = Self.normalizeAppLanguage(UserDefaults.standard.string(forKey: appLanguageKey))
         self.shareCardSkinID = UserDefaults.standard.string(forKey: shareCardSkinKey) ?? "auto"
+        self.displayCurrency = DisplayCurrencyFormatter.normalize(UserDefaults.standard.string(forKey: displayCurrencyKey))
         self.tokenHistoryChartType = UserDefaults.standard.string(forKey: tokenHistoryChartKey) ?? ""
         let savedScale = UserDefaults.standard.string(forKey: fontSizeScaleKey) ?? "standard"
         self.fontSizeScale = FontSizeScale(rawValue: savedScale) ?? .standard
@@ -1825,8 +1946,10 @@ public final class AppSettings {
             self.conversationGroupBy = savedGroupedBool ? .project : .none
             self.groupConversationsByWorkspace = savedGroupedBool
         }
+        self.sortProjectFoldersByRecentActivity = defaults.bool(forKey: sortProjectFoldersByRecentActivityKey)
         self.showHomeStatusFilterBar = defaults.bool(forKey: showHomeStatusFilterBarKey)
         self.showConversationBranchBadge = defaults.bool(forKey: showConversationBranchBadgeKey)
+        self.showActiveHostAsHomeTitle = defaults.bool(forKey: showActiveHostAsHomeTitleKey)
         if defaults.object(forKey: useFloatingOverviewHubKey) != nil {
             self.useFloatingOverviewHub = defaults.bool(forKey: useFloatingOverviewHubKey)
         } else {

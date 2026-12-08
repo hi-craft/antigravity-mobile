@@ -366,9 +366,244 @@ function renderQuotaStatusBar(data) {
 
 let isCockpitEmailMasked = localStorage.getItem("cockpit_email_masked") === "true";
 
+// ---------------------------------------------------------------------------
+// Multi-Currency Live FX Formatter & Click-to-Switch Popover (16 currencies)
+// ---------------------------------------------------------------------------
+const DISPLAY_CURRENCY_KEY = "mgy_display_currency";
+const FX_CURRENCIES = [
+  { code: "USD", symbol: "$", zeroDec: false, fallback: 1.0 },
+  { code: "CNY", symbol: "¥", zeroDec: false, fallback: 7.25 },
+  { code: "JPY", symbol: "¥", zeroDec: true, fallback: 154.0 },
+  { code: "EUR", symbol: "€", zeroDec: false, fallback: 0.92 },
+  { code: "HKD", symbol: "HK$", zeroDec: false, fallback: 7.78 },
+  { code: "TWD", symbol: "NT$", zeroDec: false, fallback: 32.5 },
+  { code: "KRW", symbol: "₩", zeroDec: true, fallback: 1380.0 },
+  { code: "GBP", symbol: "£", zeroDec: false, fallback: 0.79 },
+  { code: "SGD", symbol: "S$", zeroDec: false, fallback: 1.34 },
+  { code: "THB", symbol: "฿", zeroDec: false, fallback: 34.5 },
+  { code: "VND", symbol: "₫", zeroDec: true, fallback: 25400.0 },
+  { code: "TRY", symbol: "₺", zeroDec: false, fallback: 35.0 },
+  { code: "BRL", symbol: "R$", zeroDec: false, fallback: 5.80 },
+  { code: "IDR", symbol: "Rp", zeroDec: true, fallback: 16200.0 },
+  { code: "RUB", symbol: "₽", zeroDec: false, fallback: 92.0 },
+  { code: "CAD", symbol: "CA$", zeroDec: false, fallback: 1.39 },
+];
+const FX_CURRENCY_MAP = Object.fromEntries(FX_CURRENCIES.map((c) => [c.code, c]));
+
+function normalizeDisplayCurrencyCode(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s.toLowerCase() === "auto" || s.toLowerCase() === "system") return "auto";
+  const u = s.toUpperCase();
+  return FX_CURRENCY_MAP[u] ? u : "auto";
+}
+
+let selectedDisplayCurrency = normalizeDisplayCurrencyCode(localStorage.getItem(DISPLAY_CURRENCY_KEY) || "auto");
+let lastSelectedInspectorRecord = null;
+
+function defaultCurrencyForActiveLanguage() {
+  const i18n = window.I18n;
+  if (!i18n) return "CNY";
+  if (i18n.isZhHans?.()) return "CNY";
+  if (i18n.isZhHant?.()) return "TWD";
+  if (i18n.isJa?.()) return "JPY";
+  if (i18n.isKo?.()) return "KRW";
+  if (i18n.isDe?.() || i18n.isFr?.() || i18n.isEs?.()) return "EUR";
+  if (i18n.isTh?.()) return "THB";
+  if (i18n.isVi?.()) return "VND";
+  if (i18n.isTr?.()) return "TRY";
+  if (i18n.isPtBR?.()) return "BRL";
+  if (i18n.isId?.()) return "IDR";
+  if (i18n.isRu?.()) return "RUB";
+  return "USD";
+}
+
+function getEffectiveFXRate(code, fxRates, summaryFallback) {
+  const c = FX_CURRENCY_MAP[code] ? code : "USD";
+  if (c === "USD") return 1.0;
+  const live = fxRates && Number(fxRates[c]);
+  if (Number.isFinite(live) && live > 0) return live;
+  if (c === "CNY" && summaryFallback && Number(summaryFallback.estimated_cost_usd) > 0 && Number(summaryFallback.estimated_cost_cny) > 0) {
+    return Number(summaryFallback.estimated_cost_cny) / Number(summaryFallback.estimated_cost_usd);
+  }
+  return FX_CURRENCY_MAP[c].fallback;
+}
+
+function formatCurrencyValue(usdAmount, code, fxRates, opts = {}) {
+  const meta = FX_CURRENCY_MAP[code] || FX_CURRENCY_MAP.USD;
+  const rate = getEffectiveFXRate(meta.code, fxRates, opts.summary);
+  const converted = (Number(usdAmount) || 0) * rate;
+  const fine = Boolean(opts.fine);
+  const abs = Math.abs(converted);
+  let decimals = 2;
+  if (meta.zeroDec) {
+    decimals = fine && abs > 0 && abs < 1 ? 2 : 0;
+  } else if (fine) {
+    decimals = abs >= 10 ? 2 : (abs >= 1 ? 3 : 4);
+  } else if (opts.compactSecondary && abs >= 100) {
+    decimals = 0;
+  } else if (opts.compactSecondary && abs >= 10) {
+    decimals = 1;
+  }
+  const numStr = converted.toLocaleString("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  return { text: `${meta.symbol}${numStr}`, numeric: converted, code: meta.code };
+}
+
+function resolveDisplayCurrencyPair(history) {
+  const s = history?.summary || {};
+  const fxRates = history?.fx_rates || null;
+  const usd = Number(s.estimated_cost_usd) || 0;
+  const roiText = (Number(s.monthly_roi_multiple) > 0 && s.plan_tier)
+    ? `${s.plan_tier} ${Number(s.monthly_roi_multiple).toFixed(1)}x`
+    : "";
+
+  if (selectedDisplayCurrency === "auto") {
+    const localCode = defaultCurrencyForActiveLanguage();
+    const primary = formatCurrencyValue(usd, "USD", fxRates, { summary: s });
+    if (localCode !== "USD") {
+      const sec = formatCurrencyValue(usd, localCode, fxRates, { summary: s });
+      return {
+        primaryText: primary.text,
+        primaryNum: primary.numeric,
+        secondaryText: `≈ ${sec.text}${roiText ? ` · ${roiText}` : ""}`,
+        secondaryNum: sec.numeric,
+        activeCode: "USD",
+        secondaryCode: localCode,
+      };
+    }
+    return {
+      primaryText: primary.text,
+      primaryNum: primary.numeric,
+      secondaryText: roiText || "USD",
+      secondaryNum: Number(s.monthly_roi_multiple) || 0,
+      activeCode: "USD",
+      secondaryCode: "USD",
+    };
+  }
+
+  if (selectedDisplayCurrency === "USD") {
+    const primary = formatCurrencyValue(usd, "USD", fxRates, { summary: s });
+    return {
+      primaryText: primary.text,
+      primaryNum: primary.numeric,
+      secondaryText: roiText || "USD",
+      secondaryNum: Number(s.monthly_roi_multiple) || 0,
+      activeCode: "USD",
+      secondaryCode: "USD",
+    };
+  }
+
+  const primary = formatCurrencyValue(usd, selectedDisplayCurrency, fxRates, { summary: s });
+  const usdSec = formatCurrencyValue(usd, "USD", fxRates, { summary: s });
+  return {
+    primaryText: primary.text,
+    primaryNum: primary.numeric,
+    secondaryText: `≈ ${usdSec.text}${roiText ? ` · ${roiText}` : ""}`,
+    secondaryNum: usdSec.numeric,
+    activeCode: selectedDisplayCurrency,
+    secondaryCode: "USD",
+  };
+}
+
+function closeCurrencyPopover() {
+  const existing = document.getElementById("mgy-currency-popover");
+  if (existing) {
+    existing._cleanup?.();
+    existing.remove();
+  }
+}
+
+function setDisplayCurrencyPref(code, { skipSync = false } = {}) {
+  const norm = normalizeDisplayCurrencyCode(code);
+  if (selectedDisplayCurrency === norm) return;
+  selectedDisplayCurrency = norm;
+  try {
+    if (norm === "auto") localStorage.removeItem(DISPLAY_CURRENCY_KEY);
+    else localStorage.setItem(DISPLAY_CURRENCY_KEY, norm);
+  } catch (_) {}
+  if (!skipSync) {
+    window.MgyUIPrefsSync?.patch?.({ displayCurrency: norm });
+  }
+  if (currentTokenHistory) {
+    renderTokenHistory(currentTokenHistory, { animate: true });
+    if (lastSelectedInspectorRecord) {
+      renderInspector(lastSelectedInspectorRecord, { animate: true });
+    }
+  }
+}
+
+function openCurrencyPopover(anchorEl) {
+  const existing = document.getElementById("mgy-currency-popover");
+  if (existing) {
+    closeCurrencyPopover();
+    return;
+  }
+  const tr = typeof t === "function" ? t : (s) => s;
+  const localDef = defaultCurrencyForActiveLanguage();
+  const rect = anchorEl.getBoundingClientRect();
+  const pop = document.createElement("div");
+  pop.id = "mgy-currency-popover";
+  pop.setAttribute("role", "menu");
+  const popW = Math.min(232, window.innerWidth - 24);
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW));
+  const openBelow = rect.bottom + 260 < window.innerHeight;
+  const top = openBelow ? Math.round(rect.bottom + 6) : Math.max(12, Math.round(rect.top - 266));
+  pop.style.cssText = `position:fixed;left:${left}px;top:${top}px;width:${popW}px;max-height:260px;overflow-y:auto;z-index:9600;border-radius:14px;background:var(--ios-surface,#1c1c1e);color:var(--ios-label,#fff);border:0.5px solid var(--ios-separator,rgba(128,128,128,0.28));box-shadow:0 16px 44px rgba(0,0,0,0.42);padding:6px;display:flex;flex-direction:column;gap:2px;`;
+
+  const rowHtml = (code, label, sub) => {
+    const active = selectedDisplayCurrency === code;
+    return `<button type="button" role="menuitemradio" aria-checked="${active ? "true" : "false"}" data-cur-code="${escapeHtml(code)}" style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:none;border-radius:9px;background:${active ? "rgba(99,102,241,0.16)" : "transparent"};color:${active ? "var(--ios-blue,#0a84ff)" : "var(--ios-label,#fff)"};font-size:13px;font-weight:${active ? "600" : "500"};cursor:pointer;text-align:left;">
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(label)}</span>
+      <span style="flex-shrink:0;font-size:11.5px;opacity:0.75;font-family:ui-monospace,monospace;">${escapeHtml(sub)}${active ? " ✓" : ""}</span>
+    </button>`;
+  };
+
+  let html = rowHtml("auto", tr("跟随语言"), localDef);
+  FX_CURRENCIES.forEach((c) => {
+    html += rowHtml(c.code, `${c.code}`, c.symbol);
+  });
+  pop.innerHTML = html;
+  document.body.appendChild(pop);
+
+  const onOutside = (e) => {
+    if (!pop.contains(e.target) && !anchorEl.contains(e.target)) {
+      closeCurrencyPopover();
+    }
+  };
+  const timer = setTimeout(() => {
+    document.addEventListener("click", onOutside, true);
+  }, 0);
+  pop._cleanup = () => {
+    clearTimeout(timer);
+    document.removeEventListener("click", onOutside, true);
+  };
+
+  pop.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-cur-code]");
+    if (!btn) return;
+    const code = btn.getAttribute("data-cur-code");
+    closeCurrencyPopover();
+    if (typeof triggerHaptic === "function") triggerHaptic("light");
+    setDisplayCurrencyPref(code);
+  });
+}
+
+window.MgyCurrency = {
+  currencies: FX_CURRENCIES,
+  getPreference: () => selectedDisplayCurrency,
+  setPreference: setDisplayCurrencyPref,
+  defaultForLanguage: defaultCurrencyForActiveLanguage,
+  formatAmount: formatCurrencyValue,
+  resolveSummaryPair: resolveDisplayCurrencyPair,
+  closePopover: closeCurrencyPopover,
+};
+
 window.applyRemoteCockpitPrefs = function (prefs) {
   if (!prefs || typeof prefs !== "object") return;
   let changed = false;
+  let currencyChanged = false;
   if (typeof prefs.selectedQuotaBucket === "string" && QUOTA_BUCKET_TITLES[prefs.selectedQuotaBucket] && selectedQuotaBucket !== prefs.selectedQuotaBucket) {
     selectedQuotaBucket = prefs.selectedQuotaBucket;
     try { localStorage.setItem(QUOTA_BUCKET_KEY, selectedQuotaBucket); } catch (_) {}
@@ -380,9 +615,26 @@ window.applyRemoteCockpitPrefs = function (prefs) {
     document.getElementById("btn-quota-mask")?.classList.toggle("active", isCockpitEmailMasked);
     changed = true;
   }
+  if (typeof prefs.displayCurrency === "string") {
+    const norm = normalizeDisplayCurrencyCode(prefs.displayCurrency);
+    if (selectedDisplayCurrency !== norm) {
+      selectedDisplayCurrency = norm;
+      try {
+        if (norm === "auto") localStorage.removeItem(DISPLAY_CURRENCY_KEY);
+        else localStorage.setItem(DISPLAY_CURRENCY_KEY, norm);
+      } catch (_) {}
+      currencyChanged = true;
+    }
+  }
   if (changed && currentCockpitQuotas) {
     renderQuotaStatusBar(currentCockpitQuotas);
     renderQuotaSheet(currentCockpitQuotas);
+  }
+  if (currencyChanged && currentTokenHistory) {
+    renderTokenHistory(currentTokenHistory, { animate: false });
+    if (lastSelectedInspectorRecord) {
+      renderInspector(lastSelectedInspectorRecord, { animate: false });
+    }
   }
 };
 
@@ -1150,8 +1402,9 @@ function switchQuotaSheetTab(targetTab) {
   if (targetTab === "history") {
     if (realtimeContent) realtimeContent.classList.add("hidden");
     if (historyContent) historyContent.classList.remove("hidden");
+    hydrateTokenHistoryFromCacheIfNeeded();
     if (currentTokenHistory) {
-      renderTokenHistory(currentTokenHistory);
+      renderTokenHistory(currentTokenHistory, { animate: false });
     }
     refreshTokenHistoryIfStale();
   } else {
@@ -1276,6 +1529,13 @@ function initQuotaModule() {
     }
   });
 
+  // Periodic 60s refresh while Token History tab stays visible (aligned with iOS & Android)
+  setInterval(() => {
+    if (document.visibilityState === "visible" && isTokenHistoryTabVisible()) {
+      refreshTokenHistoryIfStale();
+    }
+  }, 60 * 1000);
+
   // Relaxed 60s fallback poll (primary updates are push-driven via WS /gateway/events bgTaskSig + ETag 304)
   setInterval(() => {
     if (document.visibilityState !== "visible") return;
@@ -1356,14 +1616,335 @@ async function fetchGlobalBackgroundTasksBar(opts = {}) {
 // Token History & 52-Week Heatmap Module
 // ==========================================================================
 
-const TOKEN_HISTORY_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+const TOKEN_HISTORY_REFRESH_INTERVAL_MS = 15 * 1000; // 15s cooldown aligned with gateway incremental cache
+const TOKEN_HISTORY_CACHE_STORAGE_KEY = "mgy.token_history_cache_v1";
 let currentTokenHistory = null;
 let lastTokenHistoryFetchAt = 0;
 let isFetchingTokenHistory = false;
 let selectedHeatCell = null;
+let tokenHistoryCacheHydrated = false;
+
+function hydrateTokenHistoryFromCacheIfNeeded() {
+  if (currentTokenHistory || tokenHistoryCacheHydrated) return false;
+  tokenHistoryCacheHydrated = true;
+  try {
+    const raw = localStorage.getItem(TOKEN_HISTORY_CACHE_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.summary && typeof parsed.summary === "object") {
+      currentTokenHistory = parsed;
+      // Keep lastTokenHistoryFetchAt = 0 so entering the tab still triggers a fresh background fetch.
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function persistTokenHistoryCache(data) {
+  if (!data || !data.summary) return;
+  try {
+    localStorage.setItem(TOKEN_HISTORY_CACHE_STORAGE_KEY, JSON.stringify(data));
+  } catch (_) {}
+}
+
+// ==========================================================================
+// Mechanical Odometer Rolling Numbers (aligned with iOS & Android OdometerMath)
+// ==========================================================================
+
+function isAsciiDigitChar(ch) {
+  if (!ch || ch.length !== 1) return false;
+  const code = ch.charCodeAt(0);
+  return code >= 48 && code <= 57;
+}
+
+function tokenizeOdometerText(text) {
+  const chars = Array.from(String(text || ""));
+  const firstDigitIdx = chars.findIndex(isAsciiDigitChar);
+  if (firstDigitIdx < 0) {
+    return { prefix: chars, body: [], hasDigits: false };
+  }
+  return {
+    prefix: chars.slice(0, firstDigitIdx),
+    body: chars.slice(firstDigitIdx),
+    hasDigits: true
+  };
+}
+
+function extractTrailingLetters(body) {
+  const out = [];
+  for (let i = body.length - 1; i >= 0; i--) {
+    if (/[A-Za-z]/.test(body[i])) {
+      out.push(body[i]);
+    } else {
+      break;
+    }
+  }
+  return out.reverse().join("");
+}
+
+function planOdometerTransition(oldText, newText, oldNumeric, newNumeric) {
+  const oldTok = tokenizeOdometerText(oldText);
+  const newTok = tokenizeOdometerText(newText);
+  if (!oldTok.hasDigits || !newTok.hasDigits) {
+    return { direction: 1, prefix: newTok.prefix, slots: [] };
+  }
+
+  let direction = 1;
+  if (typeof oldNumeric === "number" && Number.isFinite(oldNumeric) &&
+      typeof newNumeric === "number" && Number.isFinite(newNumeric) &&
+      oldNumeric !== newNumeric) {
+    direction = newNumeric > oldNumeric ? 1 : -1;
+  } else if (oldText !== newText) {
+    direction = newText > oldText ? 1 : -1;
+  }
+
+  const oldCharByRight = new Map();
+  const oldCount = oldTok.body.length;
+  for (let i = 0; i < oldCount; i++) {
+    oldCharByRight.set(oldCount - 1 - i, oldTok.body[i]);
+  }
+
+  const oldUnit = extractTrailingLetters(oldTok.body);
+  const newUnit = extractTrailingLetters(newTok.body);
+  let hasHigherChange = (oldCount !== newTok.body.length) || (oldUnit !== newUnit);
+
+  const slots = [];
+  let animatedOrder = 0;
+  const newCount = newTok.body.length;
+
+  for (let i = 0; i < newCount; i++) {
+    const ch = newTok.body[i];
+    const rightIdx = newCount - 1 - i;
+    const oldCh = oldCharByRight.get(rightIdx);
+
+    if (isAsciiDigitChar(ch)) {
+      const newDigit = ch.charCodeAt(0) - 48;
+      if (oldCh !== undefined && isAsciiDigitChar(oldCh)) {
+        const oldDigit = oldCh.charCodeAt(0) - 48;
+        const rawDelta = direction >= 0
+          ? (newDigit - oldDigit + 10) % 10
+          : (oldDigit - newDigit + 10) % 10;
+        let steps = 0;
+        if (rawDelta !== 0) {
+          hasHigherChange = true;
+          steps = direction >= 0 ? rawDelta : -rawDelta;
+        } else if (hasHigherChange) {
+          steps = direction >= 0 ? 10 : -10;
+        }
+        const order = steps !== 0 ? animatedOrder++ : -1;
+        slots.push({
+          kind: "digit",
+          rightIdx,
+          oldChar: oldCh,
+          char: ch,
+          startDigit: oldDigit,
+          endDigit: newDigit,
+          steps,
+          order
+        });
+      } else {
+        hasHigherChange = true;
+        const steps = direction >= 0 ? 3 : -3;
+        const startDigit = ((newDigit - steps) % 10 + 10) % 10;
+        const order = animatedOrder++;
+        slots.push({
+          kind: "digit",
+          rightIdx,
+          oldChar: String(startDigit),
+          char: ch,
+          startDigit,
+          endDigit: newDigit,
+          steps,
+          order
+        });
+      }
+    } else {
+      // Reset carry propagation across separate numbers in multi-number strings (e.g. "¥12.3 · Ultra 9.6x").
+      if (ch !== "." && ch !== ",") {
+        hasHigherChange = false;
+      }
+      const changedSymbol = oldCh !== undefined && oldCh !== ch && !isAsciiDigitChar(oldCh);
+      const order = changedSymbol ? animatedOrder++ : -1;
+      slots.push({
+        kind: "symbol",
+        rightIdx,
+        oldChar: changedSymbol ? oldCh : ch,
+        char: ch,
+        steps: changedSymbol ? (direction >= 0 ? 1 : -1) : 0,
+        order
+      });
+    }
+  }
+
+  return { direction, prefix: newTok.prefix, slots };
+}
+
+function odometerDurationMs(steps) {
+  const absSteps = Math.abs(steps);
+  if (absSteps <= 2) return 460;
+  if (absSteps <= 6) return 620;
+  return 760;
+}
+
+function odometerDelayMs(order) {
+  if (order <= 0) return 0;
+  return Math.min(160, order * 32);
+}
+
+function prefersReducedMotion() {
+  try {
+    return Boolean(typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  } catch (_) {
+    return false;
+  }
+}
+
+function setOdometerText(el, newText, numericValue = null, opts = {}) {
+  if (!el) return;
+  const textStr = String(newText ?? "");
+  const prevText = el.dataset ? el.dataset.odometerText : undefined;
+  const prevNumRaw = el.dataset ? el.dataset.odometerNum : undefined;
+  const prevNum = prevNumRaw !== undefined && prevNumRaw !== "" ? Number(prevNumRaw) : null;
+
+  if (el._odometerSettleTimer) {
+    clearTimeout(el._odometerSettleTimer);
+    el._odometerSettleTimer = null;
+  }
+
+  if (el.dataset) {
+    el.dataset.odometerText = textStr;
+    el.dataset.odometerNum = (typeof numericValue === "number" && Number.isFinite(numericValue)) ? String(numericValue) : "";
+  }
+
+  const canAnimate = opts.animate !== false
+    && !prefersReducedMotion()
+    && typeof prevText === "string"
+    && prevText !== ""
+    && prevText !== "--"
+    && prevText !== textStr
+    && el.offsetParent !== null;
+
+  if (!canAnimate) {
+    el.classList.remove("odometer-host");
+    el.removeAttribute("aria-label");
+    el.textContent = textStr;
+    return;
+  }
+
+  const plan = planOdometerTransition(prevText, textStr, prevNum, numericValue);
+  const hasAnyMotion = plan.slots.some((s) => s.steps !== 0);
+  if (!hasAnyMotion) {
+    el.classList.remove("odometer-host");
+    el.removeAttribute("aria-label");
+    el.textContent = textStr;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const ch of plan.prefix) {
+    const span = document.createElement("span");
+    span.className = "odometer-static";
+    span.setAttribute("aria-hidden", "true");
+    span.textContent = ch;
+    frag.appendChild(span);
+  }
+
+  const pendingAnimations = [];
+  let maxFinishMs = 0;
+
+  for (const slot of plan.slots) {
+    if (slot.steps === 0) {
+      const span = document.createElement("span");
+      span.className = "odometer-static";
+      span.setAttribute("aria-hidden", "true");
+      span.textContent = slot.char;
+      frag.appendChild(span);
+      continue;
+    }
+
+    const absSteps = Math.abs(slot.steps);
+    const durMs = slot.kind === "symbol" ? 360 : odometerDurationMs(slot.steps);
+    const delayMs = odometerDelayMs(slot.order);
+    if (durMs + delayMs > maxFinishMs) maxFinishMs = durMs + delayMs;
+
+    const slotEl = document.createElement("span");
+    slotEl.className = "odometer-slot is-rolling";
+    slotEl.setAttribute("aria-hidden", "true");
+
+    const stripEl = document.createElement("span");
+    stripEl.className = "odometer-strip";
+
+    const cells = [];
+    if (slot.kind === "digit") {
+      if (slot.steps > 0) {
+        for (let k = 0; k <= absSteps; k++) {
+          cells.push(String((slot.startDigit + k) % 10));
+        }
+      } else {
+        // Decreasing: stack [endDigit ... startDigit] top-to-bottom, start at bottom, roll down to top (0).
+        for (let k = absSteps; k >= 0; k--) {
+          cells.push(String(((slot.startDigit - k) % 10 + 10) % 10));
+        }
+      }
+    } else {
+      if (slot.steps > 0) {
+        cells.push(slot.oldChar, slot.char);
+      } else {
+        cells.push(slot.char, slot.oldChar);
+      }
+    }
+
+    for (const label of cells) {
+      const cellEl = document.createElement("span");
+      cellEl.className = "odometer-cell";
+      cellEl.textContent = label;
+      stripEl.appendChild(cellEl);
+    }
+
+    const startOffsetEm = slot.steps > 0 ? 0 : -(absSteps * 1.18);
+    const endOffsetEm = slot.steps > 0 ? -(absSteps * 1.18) : 0;
+    stripEl.style.transform = `translate3d(0, ${startOffsetEm}em, 0)`;
+    stripEl.style.setProperty("--odo-dur", `${durMs}ms`);
+    stripEl.style.setProperty("--odo-delay", `${delayMs}ms`);
+
+    slotEl.appendChild(stripEl);
+    frag.appendChild(slotEl);
+    pendingAnimations.push({ stripEl, endOffsetEm });
+  }
+
+  el.classList.add("odometer-host");
+  el.setAttribute("aria-label", textStr);
+  el.textContent = "";
+  el.appendChild(frag);
+
+  // Flush initial start positions once, then transition compositor transforms to targets.
+  void el.offsetHeight;
+  for (const item of pendingAnimations) {
+    item.stripEl.classList.add("is-animating");
+    item.stripEl.style.transform = `translate3d(0, ${item.endOffsetEm}em, 0)`;
+  }
+
+  el._odometerSettleTimer = setTimeout(() => {
+    el._odometerSettleTimer = null;
+    if (el.dataset && el.dataset.odometerText === textStr) {
+      el.classList.remove("odometer-host");
+      el.removeAttribute("aria-label");
+      el.textContent = textStr;
+    }
+  }, maxFinishMs + 80);
+}
+
+if (typeof window !== "undefined") {
+  window.MgyOdometer = {
+    tokenizeOdometerText,
+    planOdometerTransition,
+    setOdometerText
+  };
+}
 
 function isTokenHistoryStale() {
   if (!currentTokenHistory) return true;
+  if (lastTokenHistoryFetchAt <= 0) return true;
   const elapsed = Date.now() - lastTokenHistoryFetchAt;
   return elapsed < 0 || elapsed >= TOKEN_HISTORY_REFRESH_INTERVAL_MS;
 }
@@ -1408,8 +1989,12 @@ function formatTokensCompact(n) {
 
 async function fetchTokenHistory(force = false) {
   if (isFetchingTokenHistory) return;
+  const hydrated = hydrateTokenHistoryFromCacheIfNeeded();
+  if (hydrated && currentTokenHistory && isTokenHistoryTabVisible()) {
+    renderTokenHistory(currentTokenHistory, { animate: false });
+  }
   if (!force && !isTokenHistoryStale()) {
-    renderTokenHistory(currentTokenHistory);
+    renderTokenHistory(currentTokenHistory, { animate: false });
     return;
   }
   isFetchingTokenHistory = true;
@@ -1419,7 +2004,8 @@ async function fetchTokenHistory(force = false) {
     const data = await resp.json();
     currentTokenHistory = data;
     lastTokenHistoryFetchAt = Date.now();
-    renderTokenHistory(data);
+    persistTokenHistoryCache(data);
+    renderTokenHistory(data, { animate: true });
   } catch (err) {
     console.warn("[TokenHistory] Failed to load token history:", err);
   } finally {
@@ -1663,9 +2249,10 @@ function computeTokenCacheHitRate(history) {
   return null;
 }
 
-function renderTokenHistory(data) {
+function renderTokenHistory(data, opts = {}) {
   if (!data || !data.summary) return;
   const s = data.summary;
+  const animate = opts.animate !== false;
 
   const todayEl = document.getElementById("kpi-today-tokens");
   const last7dEl = document.getElementById("kpi-7d-tokens");
@@ -1675,20 +2262,29 @@ function renderTokenHistory(data) {
   const desktopEl = document.getElementById("kpi-desktop-split");
   const cliEl = document.getElementById("kpi-cli-split");
 
-  if (todayEl) todayEl.textContent = formatTokensCompact(s.today_tokens);
-  if (last7dEl) last7dEl.textContent = formatTokensCompact(s.last_7d_tokens);
-  if (totalEl) totalEl.textContent = formatTokensCompact(s.total_tokens);
-  if (costUsdEl) costUsdEl.textContent = "$" + (s.estimated_cost_usd || 0).toFixed(2);
-  if (costCnyEl) {
-    const showCny = Boolean(window.I18n && typeof window.I18n.isZhHans === "function" && window.I18n.isZhHans());
-    const roiText = (s.monthly_roi_multiple > 0 && s.plan_tier)
-      ? `${s.plan_tier} ${Number(s.monthly_roi_multiple).toFixed(1)}x`
-      : "";
-    if (showCny) {
-      costCnyEl.textContent = "≈ ¥" + (s.estimated_cost_cny || 0).toFixed(2) + (roiText ? ` · ${roiText}` : "");
-    } else {
-      costCnyEl.textContent = roiText;
-    }
+  if (todayEl) setOdometerText(todayEl, formatTokensCompact(s.today_tokens), Number(s.today_tokens) || 0, { animate });
+  if (last7dEl) setOdometerText(last7dEl, formatTokensCompact(s.last_7d_tokens), Number(s.last_7d_tokens) || 0, { animate });
+  if (totalEl) setOdometerText(totalEl, formatTokensCompact(s.total_tokens), Number(s.total_tokens) || 0, { animate });
+  const costPair = resolveDisplayCurrencyPair(data);
+  if (costUsdEl) setOdometerText(costUsdEl, costPair.primaryText, costPair.primaryNum, { animate });
+  if (costCnyEl) setOdometerText(costCnyEl, costPair.secondaryText, costPair.secondaryNum, { animate });
+  const costCard = costUsdEl?.closest(".token-kpi-card");
+  if (costCard && !costCard._mgyCurrencyBound) {
+    costCard._mgyCurrencyBound = true;
+    costCard.style.cursor = "pointer";
+    costCard.setAttribute("role", "button");
+    costCard.setAttribute("tabindex", "0");
+    costCard.title = typeof t === "function" ? t("点击切换显示币种") : "点击切换显示币种";
+    costCard.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openCurrencyPopover(costCard);
+    });
+    costCard.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openCurrencyPopover(costCard);
+      }
+    });
   }
 
   const bookEl = document.getElementById("token-book-easter-egg");
@@ -1720,24 +2316,28 @@ function renderTokenHistory(data) {
 
   const shareBtn = document.getElementById("btn-share-token-report");
   if (shareBtn) {
-    shareBtn.onclick = () => {
+    shareBtn.onclick = async () => {
+      if (!window.MgyShareCard && typeof window.ensureLazyFeature === "function") {
+        await window.ensureLazyFeature("share_card");
+      }
       const eq = resolveTokenBookEquivalent(data);
       window.MgyShareCard?.openTokenHistoryShareCard?.(data, eq);
     };
   }
 
-  renderToken14dBarChart(data);
+  renderToken14dBarChart(data, { animate });
   renderTokenTopModels(data);
 
-  renderHeatmap(data.daily_matrix || []);
+  renderHeatmap(data.daily_matrix || [], { animate });
   maybeRefreshNewChatLaunchpadFromQuota();
 }
 
-function renderToken14dBarChart(data) {
+function renderToken14dBarChart(data, opts = {}) {
   const sec = document.getElementById("token-14d-section");
   const container = document.getElementById("token-14d-bars");
   const cacheEl = document.getElementById("token-14d-cache-rate");
   if (!sec || !container) return;
+  const animate = opts.animate !== false;
   const matrix = Array.isArray(data?.daily_matrix) ? data.daily_matrix : [];
   if (!matrix.length) {
     sec.classList.add("hidden");
@@ -1748,28 +2348,51 @@ function renderToken14dBarChart(data) {
   const hitRate = computeTokenCacheHitRate(data);
   if (cacheEl) {
     const rawCacheLabel = `缓存命中率 ${hitRate}%`;
-    cacheEl.textContent = hitRate !== null ? (typeof t === "function" ? t(rawCacheLabel) : rawCacheLabel) : "";
+    const nextCacheText = hitRate !== null ? (typeof t === "function" ? t(rawCacheLabel) : rawCacheLabel) : "";
+    setOdometerText(cacheEl, nextCacheText, hitRate !== null ? Number(hitRate) : null, { animate });
   }
-  container.innerHTML = last14
-    .map((d, idx) => {
+  const existingCols = container.querySelectorAll(".token-14d-col[data-date]");
+  const canPatchInPlace = existingCols.length === last14.length
+    && last14.every((d, idx) => existingCols[idx].getAttribute("data-date") === String(d.date || ""));
+
+  if (canPatchInPlace) {
+    last14.forEach((d, idx) => {
+      const col = existingCols[idx];
       const total = Number(d.total) || 0;
       const pct = Math.max(4, Math.round((total / maxVal) * 100));
-      const shortDate = String(d.date || "").slice(5);
       const isToday = idx === last14.length - 1;
-      const showDateTick = idx === 0 || isToday || (idx % 4 === 0 && idx < last14.length - 2);
-      return `<button type="button" class="token-14d-col${isToday ? " is-today" : ""}" data-date="${escapeHtml(d.date || "")}" title="${escapeHtml(d.date || "")}: ${total.toLocaleString()} tokens">
-        <div class="token-14d-bar-track"><div class="token-14d-bar-fill" style="height:${pct}%"></div></div>
-        <span class="token-14d-date">${showDateTick ? escapeHtml(shortDate) : ""}</span>
-      </button>`;
-    })
-    .join("");
-  container.onclick = (e) => {
-    const col = e.target.closest(".token-14d-col[data-date]");
-    if (!col) return;
-    const dateStr = col.getAttribute("data-date");
-    const rec = last14.find((r) => r.date === dateStr);
-    if (rec) renderInspector(rec);
-  };
+      col.classList.toggle("is-today", isToday);
+      col.title = `${d.date || ""}: ${total.toLocaleString()} tokens`;
+      const fill = col.querySelector(".token-14d-bar-fill");
+      if (fill) fill.style.height = `${pct}%`;
+    });
+  } else {
+    container.innerHTML = last14
+      .map((d, idx) => {
+        const total = Number(d.total) || 0;
+        const pct = Math.max(4, Math.round((total / maxVal) * 100));
+        const shortDate = String(d.date || "").slice(5);
+        const isToday = idx === last14.length - 1;
+        const showDateTick = idx === 0 || isToday || (idx % 4 === 0 && idx < last14.length - 2);
+        return `<button type="button" class="token-14d-col${isToday ? " is-today" : ""}" data-date="${escapeHtml(d.date || "")}" title="${escapeHtml(d.date || "")}: ${total.toLocaleString()} tokens">
+          <div class="token-14d-bar-track"><div class="token-14d-bar-fill" style="height:${pct}%"></div></div>
+          <span class="token-14d-date">${showDateTick ? escapeHtml(shortDate) : ""}</span>
+        </button>`;
+      })
+      .join("");
+  }
+  container._last14Records = last14;
+  if (!container._has14dClick) {
+    container._has14dClick = true;
+    container.addEventListener("click", (e) => {
+      const col = e.target.closest(".token-14d-col[data-date]");
+      if (!col) return;
+      const dateStr = col.getAttribute("data-date");
+      const list = container._last14Records || [];
+      const rec = list.find((r) => r.date === dateStr);
+      if (rec) renderInspector(rec, { animate: true });
+    });
+  }
   sec.classList.remove("hidden");
 }
 
@@ -1804,10 +2427,11 @@ function renderTokenTopModels(data) {
   sec.classList.remove("hidden");
 }
 
-function renderHeatmap(matrix) {
+function renderHeatmap(matrix, opts = {}) {
   const container = document.getElementById("token-heatmap-grid");
   const scrollWrap = document.getElementById("heatmap-scroll-wrap");
   if (!container) return;
+  const animate = opts.animate !== false;
 
   container.innerHTML = "";
 
@@ -1902,13 +2526,15 @@ function renderHeatmap(matrix) {
   if (last) {
     last.cell.classList.add("active");
     selectedHeatCell = last.cell;
-    renderInspector(last.rec);
+    renderInspector(last.rec, { animate });
   }
 }
 
-function renderInspector(rec) {
+function renderInspector(rec, opts = {}) {
   const card = document.getElementById("token-inspector-card");
   if (!card || !rec) return;
+  lastSelectedInspectorRecord = rec;
+  const animate = opts.animate !== false;
 
   const dateEl = document.getElementById("inspector-date");
   const costEl = document.getElementById("inspector-cost");
@@ -1919,7 +2545,15 @@ function renderInspector(rec) {
 
   const tr = typeof t === "function" ? t : (s) => s;
   if (dateEl) dateEl.textContent = rec.date || tr("当日明细");
-  if (costEl) costEl.textContent = rec.cost_usd ? `${tr("参考 API:")} $${rec.cost_usd.toFixed(4)}` : "$0.00";
+  if (costEl) {
+    const activeCode = selectedDisplayCurrency === "auto" ? "USD" : selectedDisplayCurrency;
+    const fxRates = currentTokenHistory?.fx_rates || null;
+    const formatted = rec.cost_usd
+      ? formatCurrencyValue(rec.cost_usd, activeCode, fxRates, { fine: true, summary: currentTokenHistory?.summary })
+      : formatCurrencyValue(0, activeCode, fxRates, { summary: currentTokenHistory?.summary });
+    const costStr = rec.cost_usd ? `${tr("参考 API:")} ${formatted.text}` : formatted.text;
+    setOdometerText(costEl, costStr, formatted.numeric, { animate });
+  }
   if (totalEl) {
     const totalNum = Number(rec.total) || 0;
     let tokUnit = "Tokens";
@@ -1946,12 +2580,14 @@ function renderInspector(rec) {
     } else if (window.I18n?.isTr?.() || window.I18n?.isVi?.()) {
       tokUnit = "Token";
     }
-    totalEl.textContent = `${totalNum.toLocaleString()} ${tokUnit}`;
+    setOdometerText(totalEl, `${totalNum.toLocaleString()} ${tokUnit}`, totalNum, { animate });
   }
   if (breakdownEl) {
     breakdownEl.textContent = `${tr("输入")}\u00A0${(rec.input || 0).toLocaleString()} · ${tr("缓存")}\u00A0${(rec.cache_read || 0).toLocaleString()} · ${tr("输出")}\u00A0${(rec.output || 0).toLocaleString()}`;
   }
-  if (stepsEl) stepsEl.textContent = tr(`${rec.steps || 0} 轮交互`);
+  if (stepsEl) {
+    setOdometerText(stepsEl, tr(`${rec.steps || 0} 轮交互`), Number(rec.steps) || 0, { animate });
+  }
 
   if (modelsContainer) {
     modelsContainer.innerHTML = "";

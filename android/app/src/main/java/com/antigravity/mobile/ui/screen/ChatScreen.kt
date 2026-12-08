@@ -4,6 +4,8 @@ import com.antigravity.mobile.ui.util.loc
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -260,8 +263,6 @@ fun ChatScreen(
         keyboardController?.hide()
     }
     val rawUiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val inputText by viewModel.inputText.collectAsStateWithLifecycle()
-    val activeDraftConflict by viewModel.activeDraftConflict.collectAsStateWithLifecycle()
     // 升级自检：当前 Antigravity 缺少某接口时，对应功能的入口直接不显示
     val compat by com.antigravity.mobile.data.model.GatewayCompatStore.state.collectAsStateWithLifecycle()
     val saveScrollBookmarkRef = remember(cascadeId) { arrayOf<(() -> Unit)?>(null) }
@@ -367,8 +368,7 @@ fun ChatScreen(
     var pendingSendAllMergedConfirm by remember { mutableStateOf(false) }
     var showWorkflowTemplateSheet by remember { mutableStateOf(false) }
     var workflowSheetStartEditing by remember { mutableStateOf(false) }
-    var pendingSelectFirstPlaceholder by remember { mutableStateOf(false) }
-    var pendingPlaceholderSearchStart by remember { mutableIntStateOf(0) }
+    val composerState = remember(cascadeId) { ChatComposerState(viewModel.inputText.value) }
     val modelSlidePickerState = remember { com.antigravity.mobile.ui.components.ModelSlidePickerState() }
     val permissionSlidePickerState = remember { com.antigravity.mobile.ui.components.PermissionSlidePickerState() }
     val workflowSlidePickerState = remember { com.antigravity.mobile.ui.components.WorkflowSlidePickerState() }
@@ -382,7 +382,7 @@ fun ChatScreen(
         val apiClient = com.antigravity.mobile.data.service.ApiClient.defaultInstance
             ?: com.antigravity.mobile.data.service.ApiClient(
                 context.applicationContext,
-                com.antigravity.mobile.data.service.PreferencesManager(context.applicationContext)
+                com.antigravity.mobile.data.service.PreferencesManager.shared(context.applicationContext)
             )
         apiClient.fetchWorkflowTemplates().onSuccess { resp ->
             val partitioned = com.antigravity.mobile.data.model.WorkflowTemplateDefaults.partition(resp.templates)
@@ -420,8 +420,6 @@ fun ChatScreen(
             if (workflowSlidePickerState.isPresented) workflowSlidePickerState.dismiss()
         }
     }
-    var inputFieldValue by remember { mutableStateOf(TextFieldValue(inputText)) }
-    var pendingSlashCursor by remember { mutableStateOf<Int?>(null) }
     var isInputExpanded by rememberSaveable(cascadeId) { mutableStateOf(false) }
     val expandedFocusRequester = remember { FocusRequester() }
     LaunchedEffect(uiState.pendingInteraction != null) {
@@ -432,46 +430,21 @@ fun ChatScreen(
     LaunchedEffect(cascadeId) {
         com.antigravity.mobile.data.service.DiagnosticLogStore.setCurrentScreen("Chat")
     }
-    LaunchedEffect(inputText) {
-        val latestModelText = viewModel.inputText.value
-        if (inputFieldValue.text != latestModelText) {
-            val targetCursor = (pendingSlashCursor ?: latestModelText.length).coerceIn(0, latestModelText.length)
-            pendingSlashCursor = null
-            inputFieldValue = TextFieldValue(
-                text = latestModelText,
-                selection = TextRange(targetCursor)
-            )
-        }
-    }
-    LaunchedEffect(pendingSelectFirstPlaceholder, inputText) {
-        if (pendingSelectFirstPlaceholder) {
-            pendingSelectFirstPlaceholder = false
-            val searchStart = pendingPlaceholderSearchStart.coerceIn(0, inputText.length)
-            pendingPlaceholderSearchStart = 0
-            val firstMatch = BracketPlaceholderRegex.find(inputText, startIndex = searchStart)
-            if (firstMatch != null) {
-                kotlinx.coroutines.delay(80)
-                inputFieldValue = TextFieldValue(
-                    text = inputText,
-                    selection = TextRange(firstMatch.range.first, firstMatch.range.last + 1)
-                )
-                focusRequester.requestFocus()
-                keyboardController?.show()
-            } else {
-                inputFieldValue = TextFieldValue(
-                    text = inputText,
-                    selection = TextRange(inputText.length)
-                )
-                focusRequester.requestFocus()
-                keyboardController?.show()
-            }
-        }
-    }
+    // Isolated composer sync child: absorbs keystroke/cursor/slash/@mention updates so ChatScreen
+    // root, LazyColumn, rendered layout, and visible MessageBubbles do zero work per keystroke.
+    ChatComposerStateSync(
+        viewModel = viewModel,
+        composerState = composerState,
+        compat = compat,
+        showMentionPicker = uiState.showMentionPicker,
+        focusRequester = focusRequester,
+        keyboardController = keyboardController
+    )
     val applyWorkflowTemplate: (String) -> Unit = { prompt ->
         val insertedStart = viewModel.appendWorkflowTemplate(prompt)
-        pendingSlashCursor = null
-        pendingPlaceholderSearchStart = insertedStart
-        pendingSelectFirstPlaceholder = true
+        composerState.pendingSlashCursor = null
+        composerState.pendingPlaceholderSearchStart = insertedStart
+        composerState.pendingSelectFirstPlaceholder = true
     }
     var selectedWorkflowSubagent by remember { mutableStateOf<com.antigravity.mobile.data.model.SubagentItem?>(null) }
     var lockedTurnIndex by remember { mutableStateOf<Int?>(null) }
@@ -484,7 +457,7 @@ fun ChatScreen(
         uiState.isSyncingLive &&
         uiState.syncFailureWhileCached == null &&
         !uiState.hasActiveSendDelivery
-    val listJumpAlpha by androidx.compose.animation.core.animateFloatAsState(
+    val listJumpAlphaState = androidx.compose.animation.core.animateFloatAsState(
         targetValue = when {
             jumpTransitionDimmed -> 0.35f
             isSyncingCachedChat -> 0.62f
@@ -510,86 +483,32 @@ fun ChatScreen(
         )
     }
 
-    var isSlashPickerDismissed by remember { mutableStateOf(false) }
-    var previousSlashStartForReset by remember { mutableStateOf<Int?>(null) }
-    var previousInputLenForSlash by remember { mutableIntStateOf(inputText.length) }
-    val activeSlashMatch = remember(inputFieldValue, inputText, compat) {
-        if (!compat.isAvailable(com.antigravity.mobile.data.model.GatewayFeature.SLASH)) {
-            null
-        } else if (inputFieldValue.text == inputText && inputFieldValue.selection.collapsed && inputFieldValue.composition == null) {
-            com.antigravity.mobile.data.model.SlashCommandFilter.match(
-                inputFieldValue.text,
-                inputFieldValue.selection.start
-            )
-        } else {
-            null
-        }
-    }
-    LaunchedEffect(activeSlashMatch, inputFieldValue.text, inputFieldValue.selection.start) {
-        val len = inputFieldValue.text.length
-        val cursor = inputFieldValue.selection.start
-        val typedSlashAtCursor = len > previousInputLenForSlash &&
-            cursor > 0 &&
-            cursor <= len &&
-            inputFieldValue.text[cursor - 1] == '/'
-        if (activeSlashMatch == null) {
-            isSlashPickerDismissed = false
-            previousSlashStartForReset = null
-        } else if (typedSlashAtCursor || previousSlashStartForReset != activeSlashMatch.slashIndex) {
-            isSlashPickerDismissed = false
-            previousSlashStartForReset = activeSlashMatch.slashIndex
-        }
-        previousInputLenForSlash = len
-    }
-    var previousInputLenForMention by remember { mutableIntStateOf(inputText.length) }
-    LaunchedEffect(inputFieldValue, inputText) {
-        if (inputFieldValue.text != inputText) return@LaunchedEffect
-        val len = inputFieldValue.text.length
-        if (!inputFieldValue.selection.collapsed) {
-            if (uiState.showMentionPicker && !viewModel.isMentionPickerManual) {
-                viewModel.closeMentionPicker(userDismissed = false)
-            }
-            previousInputLenForMention = len
-            return@LaunchedEffect
-        }
-        if (inputFieldValue.composition != null) {
-            previousInputLenForMention = len
-            return@LaunchedEffect
-        }
-        val cursor = inputFieldValue.selection.start
-        val query = com.antigravity.mobile.data.model.SlashCommandFilter.atMentionQuery(inputFieldValue.text, cursor)
-        if (query != null) {
-            if (query.isEmpty() && len > previousInputLenForMention) {
-                viewModel.isMentionPickerDismissedForCurrentAt = false
-            }
-            if (!viewModel.isMentionPickerDismissedForCurrentAt) {
-                if (!uiState.showMentionPicker) {
-                    viewModel.openMentionPicker(query, manual = false)
-                } else if (!viewModel.isMentionPickerManual) {
-                    viewModel.searchContextMentions(query)
-                }
-            }
-        } else {
-            viewModel.isMentionPickerDismissedForCurrentAt = false
-            if (uiState.showMentionPicker && !viewModel.isMentionPickerManual) {
-                viewModel.closeMentionPicker(userDismissed = false)
-            }
-        }
-        previousInputLenForMention = len
-    }
     var shownModelTipThisVisit by remember(cascadeId) { mutableStateOf(false) }
     var showToolsPermissionTip by remember(cascadeId) { mutableStateOf(false) }
     var toolsButtonBoundsInRoot by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-    val turns = remember(uiState.messages, uiState.turnOutline, uiState.isRunning, uiState.isAwaitingResponse) {
-        ConversationTurnBuilder.buildTurns(
-            uiState.messages,
-            uiState.turnOutline.takeIf { it.isNotEmpty() },
-            uiState.isRunning,
-            uiState.isAwaitingResponse
-        )
-    }
-    val chapters = remember(turns, uiState.chapterTitles) {
-        ConversationTurnBuilder.buildChapters(turns, aiTitles = uiState.chapterTitles)
+    // Offload turn-outline construction off Main Thread and debounce during active streaming so
+    // high-rate token updates don't stall frame layout; chapters are built lazily only when Navigator opens.
+    val turns by produceState(
+        initialValue = emptyList<com.antigravity.mobile.data.model.ConversationTurn>(),
+        uiState.messages,
+        uiState.turnOutline,
+        uiState.isRunning,
+        uiState.isAwaitingResponse
+    ) {
+        val msgs = uiState.messages
+        val outline = uiState.turnOutline.takeIf { it.isNotEmpty() }
+        val running = uiState.isRunning
+        val awaiting = uiState.isAwaitingResponse
+        if (msgs.isEmpty() && outline == null) {
+            value = emptyList()
+            return@produceState
+        }
+        if ((running || awaiting) && value.isNotEmpty()) {
+            delay(250L)
+        }
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            ConversationTurnBuilder.buildTurns(msgs, outline, running, awaiting)
+        }
     }
 
     // Scroll state tracking: distinguish initial logical entry alignment vs in-session incremental scroll
@@ -648,16 +567,15 @@ fun ChatScreen(
     }
 
     var stepperAlphaTarget by remember { mutableFloatStateOf(0f) }
-    val animatedStepperAlpha by androidx.compose.animation.core.animateFloatAsState(
+    val animatedStepperAlphaState = androidx.compose.animation.core.animateFloatAsState(
         targetValue = stepperAlphaTarget,
         animationSpec = androidx.compose.animation.core.tween(durationMillis = 250),
         label = "stepperAlpha"
     )
-    var lastFirstVisibleItemIndex by remember { mutableIntStateOf(0) }
-    var lastFirstVisibleItemScrollOffset by remember { mutableIntStateOf(0) }
 
     val latestMessagesEmpty by rememberUpdatedState(uiState.messages.isEmpty())
     val latestInputFocused by rememberUpdatedState(isInputFocused)
+    val latestStepperNearBottom by rememberUpdatedState(isNearBottom)
     val latestIsImeVisible by rememberUpdatedState(isImeVisible)
     // 毫秒级捕获用户手指滑动方向：一旦向上翻看前文（手指向下拉内容 available.y > 4），立即中断自动跟底
     val userScrollInterruptConnection = remember(cascadeId) {
@@ -688,52 +606,66 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(
-        listState.firstVisibleItemIndex,
-        listState.firstVisibleItemScrollOffset,
-        isNearBottom,
-        isInputFocused,
-        uiState.messages.isEmpty()
-    ) {
-        if (isNearBottom || uiState.messages.isEmpty()) {
-            stepperAlphaTarget = 0f
-            return@LaunchedEffect
-        }
+    LaunchedEffect(listState) {
+        var fadeJob: kotlinx.coroutines.Job? = null
+        var lastIndex = 0
+        var lastOffset = 0
+        snapshotFlow {
+            val nearBottom = latestStepperNearBottom
+            val empty = latestMessagesEmpty
+            val focused = latestInputFocused
+            if (nearBottom || empty) {
+                Triple(0, 0, 0)
+            } else if (focused) {
+                Triple(1, 0, 0)
+            } else {
+                Triple(2, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+            }
+        }.distinctUntilChanged().collect { (mode, currentIndex, currentOffset) ->
+            fadeJob?.cancel()
+            fadeJob = null
+            if (mode == 0) {
+                stepperAlphaTarget = 0f
+                return@collect
+            }
+            if (mode == 1) {
+                stepperAlphaTarget = 0.92f
+                fadeJob = launch {
+                    kotlinx.coroutines.delay(3000L)
+                    stepperAlphaTarget = 0.58f
+                }
+                return@collect
+            }
 
-        if (isInputFocused) {
-            stepperAlphaTarget = 0.92f
-            kotlinx.coroutines.delay(3000L)
-            stepperAlphaTarget = 0.58f
-            return@LaunchedEffect
-        }
+            val isScrollingDown = when {
+                currentIndex > lastIndex -> true
+                currentIndex < lastIndex -> false
+                else -> currentOffset > lastOffset + 4
+            }
+            val isScrollingUp = when {
+                currentIndex < lastIndex -> true
+                currentIndex > lastIndex -> false
+                else -> currentOffset < lastOffset - 4
+            }
 
-        val currentIndex = listState.firstVisibleItemIndex
-        val currentOffset = listState.firstVisibleItemScrollOffset
+            lastIndex = currentIndex
+            lastOffset = currentOffset
 
-        val isScrollingDown = when {
-            currentIndex > lastFirstVisibleItemIndex -> true
-            currentIndex < lastFirstVisibleItemIndex -> false
-            else -> currentOffset > lastFirstVisibleItemScrollOffset + 4
-        }
-        val isScrollingUp = when {
-            currentIndex < lastFirstVisibleItemIndex -> true
-            currentIndex > lastFirstVisibleItemIndex -> false
-            else -> currentOffset < lastFirstVisibleItemScrollOffset - 4
-        }
-
-        lastFirstVisibleItemIndex = currentIndex
-        lastFirstVisibleItemScrollOffset = currentOffset
-
-        if (isScrollingUp) {
-            stepperAlphaTarget = 1.0f
-            kotlinx.coroutines.delay(3000L)
-            stepperAlphaTarget = 0.3f
-            kotlinx.coroutines.delay(7000L)
-            stepperAlphaTarget = 0f
-        } else if (isScrollingDown) {
-            stepperAlphaTarget = 0.3f
-            kotlinx.coroutines.delay(10000L)
-            stepperAlphaTarget = 0f
+            if (isScrollingUp) {
+                stepperAlphaTarget = 1.0f
+                fadeJob = launch {
+                    kotlinx.coroutines.delay(3000L)
+                    stepperAlphaTarget = 0.3f
+                    kotlinx.coroutines.delay(7000L)
+                    stepperAlphaTarget = 0f
+                }
+            } else if (isScrollingDown) {
+                stepperAlphaTarget = 0.3f
+                fadeJob = launch {
+                    kotlinx.coroutines.delay(10000L)
+                    stepperAlphaTarget = 0f
+                }
+            }
         }
     }
 
@@ -1147,7 +1079,7 @@ fun ChatScreen(
         }
     }
 
-    val voicePrefs = remember { viewModel.prefs ?: com.antigravity.mobile.data.service.PreferencesManager(context.applicationContext) }
+    val voicePrefs = remember { viewModel.prefs ?: com.antigravity.mobile.data.service.PreferencesManager.shared(context.applicationContext) }
     val audioRecorder = remember { AudioRecorderManager(context.applicationContext) }
     val isRecordingAudio by audioRecorder.isRecording.collectAsState()
     val voiceCall = remember { VoiceCallManager.getInstance(context) }
@@ -1382,13 +1314,12 @@ fun ChatScreen(
     }
     val isDictating by dictationManager.isDictating.collectAsState()
     val isDictationFinalizing by dictationManager.isFinalizing.collectAsState()
-    val isNarrating by narrationPlayer.isPlaying.collectAsState()
-    val narrationLabel by narrationPlayer.statusLabel.collectAsState()
     var showPermissionMenu by remember { mutableStateOf(false) }
     var pendingTurboModeConfirm by remember { mutableStateOf(false) }
     var showBtwSheet by remember { mutableStateOf(false) }
     var btwAnchorStepIndex by remember { mutableStateOf<Int?>(null) }
     var btwAnchorPreview by remember { mutableStateOf<String?>(null) }
+    var pendingForkStepIndex by remember { mutableStateOf<Int?>(null) }
     var showSharedBranchContext by remember(cascadeId) { mutableStateOf(false) }
     var selectedGitHubPRUrl by remember { mutableStateOf<String?>(null) }
     var dictationBaseText by remember { mutableStateOf("") }
@@ -1413,6 +1344,7 @@ fun ChatScreen(
             pendingTurboModeConfirm = false
             showBtwSheet = false
             btwAnchorStepIndex = null
+            pendingForkStepIndex = null
             btwAnchorPreview = null
             selectedWorkflowSubagent = null
             selectedGitHubPRUrl = null
@@ -1429,7 +1361,7 @@ fun ChatScreen(
     val startDictation: () -> Unit = {
         dictationManager.start(
             cascadeId = uiState.cascadeId.ifBlank { cascadeId },
-            initialText = inputText,
+            initialText = viewModel.inputText.value,
             onTranscriptUpdate = { fullText ->
                 viewModel.onInputTextChanged(fullText)
             },
@@ -2368,13 +2300,16 @@ fun ChatScreen(
             ) {
                 haptic.medium()
                 viewModel.downloadAndPreviewDocument(clean, effectiveFileName, displayTitle)
-            } else if (pathLower.endsWith(".md") || pathLower.endsWith(".markdown") ||
+            } else if (com.antigravity.mobile.data.service.FileIconResolver.isMarkdownDocument(clean) ||
+                com.antigravity.mobile.data.service.FileIconResolver.isMarkdownDocument(effectiveFileName) ||
+                com.antigravity.mobile.data.service.LaTeXDocumentConverter.isLatexDocumentPath(clean) ||
+                com.antigravity.mobile.data.service.LaTeXDocumentConverter.isLatexDocumentPath(effectiveFileName) ||
                 lower.contains("/brain/") || lower.contains("/static/artifacts/") ||
                 lower.contains("implementation_plan") || lower.contains("walkthrough")
             ) {
-                // 2. Markdown & Plan Artifacts
+                // 2. Markdown, LaTeX & Plan Artifacts
                 val docTitle = when {
-                    title.isNotBlank() && !title.endsWith(".md", ignoreCase = true) && !title.endsWith(".markdown", ignoreCase = true) -> title
+                    title.isNotBlank() && !com.antigravity.mobile.data.service.FileIconResolver.isMarkdownDocument(title) -> title
                     lower.contains("walkthrough") -> "Walkthrough"
                     lower.contains("implementation_plan") -> "Implementation Plan"
                     title.isNotBlank() -> title
@@ -2451,7 +2386,8 @@ fun ChatScreen(
                         contentAlignment = Alignment.CenterStart
                     ) {
                         val branchOrigin = uiState.branchOrigin
-                        if (branchOrigin != null && branchOrigin.isSideQuestion) {
+                        if (branchOrigin != null && (branchOrigin.isSideQuestion || branchOrigin.parentCascadeId.isNotBlank())) {
+                            val isSide = branchOrigin.isSideQuestion
                             Column {
                                 Text(
                                     text = uiState.title,
@@ -2482,17 +2418,18 @@ fun ChatScreen(
                                                 .padding(horizontal = 7.dp, vertical = 1.5.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.AutoMirrored.Outlined.LiveHelp,
+                                                imageVector = if (isSide) Icons.AutoMirrored.Outlined.LiveHelp else Icons.Default.CallSplit,
                                                 contentDescription = null,
                                                 tint = colors.accentIndigo,
                                                 modifier = Modifier.size(11.dp)
                                             )
                                             val parentTitleText = branchOrigin.parentTitle?.trim().orEmpty()
                                             Text(
-                                                text = if (parentTitleText.isNotEmpty()) {
-                                                    "主对话 · %s".loc(parentTitleText)
-                                                } else {
-                                                    "旁路提问 · 回主会话".loc
+                                                text = when {
+                                                    isSide && parentTitleText.isNotEmpty() -> "主对话 · %s".loc(parentTitleText)
+                                                    isSide -> "旁路提问 · 回主会话".loc
+                                                    parentTitleText.isNotEmpty() -> "分叉自 · %s".loc(parentTitleText)
+                                                    else -> "返回原会话".loc
                                                 },
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.SemiBold,
@@ -3007,8 +2944,8 @@ fun ChatScreen(
                                     initialKeyboardLatch = false
                                     viewModel.onInputTextChanged(prompt)
                                     if (prompt.contains("[") && prompt.contains("]")) {
-                                        pendingPlaceholderSearchStart = 0
-                                        pendingSelectFirstPlaceholder = true
+                                        composerState.pendingPlaceholderSearchStart = 0
+                                        composerState.pendingSelectFirstPlaceholder = true
                                     }
                                     try {
                                         focusRequester.requestFocus()
@@ -3165,15 +3102,7 @@ fun ChatScreen(
                             }
                             val stableOnForkClick = remember<((com.antigravity.mobile.data.model.GatewayMessageItem) -> Unit)> {
                                 { target ->
-                                    val snapshot = latestUiState
-                                    latestViewModel.forkConversationAt(target.stepIndex ?: 0, false) { newId ->
-                                        latestViewModel.prepareSession(
-                                            cascadeId = newId,
-                                            initialTitle = "${snapshot.title} (分支)".loc,
-                                            isNewConversation = false,
-                                            workspaceName = snapshot.workspaceName
-                                        )
-                                    }
+                                    pendingForkStepIndex = target.stepIndex ?: 0
                                 }
                             }
                             val stableOnNarrateClick = remember<((String) -> Unit)> {
@@ -3447,12 +3376,12 @@ fun ChatScreen(
                                         }
                                     }
                                     .nestedScroll(userScrollInterruptConnection)
-                                    .alpha(listJumpAlpha),
+                                    .graphicsLayer { alpha = listJumpAlphaState.value },
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topFloatingClearance, bottom = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (branchOrigin != null) {
-                                    item(key = "branch_origin_banner") {
+                                    item(key = "branch_origin_banner", contentType = "branch_origin_banner") {
                                         BranchOriginBanner(
                                             origin = branchOrigin,
                                             isExpanded = showSharedBranchContext,
@@ -3468,7 +3397,7 @@ fun ChatScreen(
 
                                 val showOlderBtn = uiState.hasMore && (branchOrigin == null || showSharedBranchContext)
                                 if (showOlderBtn) {
-                                    item(key = "load_older_messages") {
+                                    item(key = "load_older_messages", contentType = "load_older_messages") {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -3525,7 +3454,14 @@ fun ChatScreen(
                                 if (branchOrigin != null && showSharedBranchContext && sharedPrefixMessages.isNotEmpty()) {
                                     items(
                                         sharedPrefixMessages,
-                                        key = { "shared_${if (it.id.isNotBlank()) it.id else "${it.timestamp}_${it.role}_${it.stepIndex ?: 0}"}" }
+                                        key = { "shared_${if (it.id.isNotBlank()) it.id else "${it.timestamp}_${it.role}_${it.stepIndex ?: 0}"}" },
+                                        contentType = { msg ->
+                                            when {
+                                                msg.isUser -> "msg_user"
+                                                msg.isAgent -> "msg_agent"
+                                                else -> "msg_${msg.type}"
+                                            }
+                                        }
                                     ) { sharedMsg ->
                                         val sharedTS = sharedTSMap[sharedMsg.id]
                                         Column(modifier = Modifier.fillMaxWidth().alpha(0.82f)) {
@@ -3535,16 +3471,8 @@ fun ChatScreen(
                                             MessageTimestampSwipeRow(
                                                 revealPxProvider = { tsRevealPxState.floatValue },
                                                 maxRevealPx = tsMaxRevealPx,
-                                                timeText = if (sharedMsg.isUser || sharedMsg.isAgent) {
-                                                    com.antigravity.mobile.data.model.MessageTimestampFormatter.railTimeLabel(sharedMsg.timestamp)
-                                                } else null,
-                                                durationText = if (sharedMsg.isAgent) {
-                                                    com.antigravity.mobile.data.model.MessageTimestampFormatter.durationLabel(
-                                                        sharedMsg.durationMs,
-                                                        sharedMsg.timestamp,
-                                                        sharedTS?.prevTimestamp
-                                                    )
-                                                } else null
+                                                timeText = sharedTS?.railTime,
+                                                durationText = sharedTS?.railDuration
                                             ) {
                                                 MessageBubble(
                                                     message = sharedMsg,
@@ -3570,7 +3498,7 @@ fun ChatScreen(
                                             }
                                         }
                                     }
-                                    item(key = "branch_fork_divider") {
+                                    item(key = "branch_fork_divider", contentType = "branch_fork_divider") {
                                         BranchForkDivider(onCollapse = { showSharedBranchContext = false })
                                     }
                                 }
@@ -3580,7 +3508,15 @@ fun ChatScreen(
 
                                 items(
                                     displayBranchMessages,
-                                    key = { it.stableRenderKey }
+                                    key = { it.stableRenderKey },
+                                    contentType = { rawMsg ->
+                                        when {
+                                            subagentGroupByHeadId.containsKey(rawMsg.id) -> "subagent_group"
+                                            rawMsg.isUser -> "msg_user"
+                                            rawMsg.isAgent -> "msg_agent"
+                                            else -> "msg_${rawMsg.type}"
+                                        }
+                                    }
                                 ) { rawMsg ->
                                     val groupedSubagents = subagentGroupByHeadId[rawMsg.id]
                                     if (groupedSubagents != null) {
@@ -3623,24 +3559,20 @@ fun ChatScreen(
                                         } else null
                                     )
                                     val isHighlighted = highlightedTurnMessageId != null && rawMsg.id == highlightedTurnMessageId
-                                    val highlightBorderColor by androidx.compose.animation.animateColorAsState(
-                                        targetValue = if (isHighlighted) colors.accentIndigo else Color.Transparent,
-                                        animationSpec = androidx.compose.animation.core.tween(durationMillis = 280),
-                                        label = "turnHighlightBorder"
-                                    )
+                                    val highlightBorderColor = if (isHighlighted) {
+                                        androidx.compose.animation.animateColorAsState(
+                                            targetValue = colors.accentIndigo,
+                                            animationSpec = androidx.compose.animation.core.tween(durationMillis = 280),
+                                            label = "turnHighlightBorder"
+                                        ).value
+                                    } else {
+                                        Color.Transparent
+                                    }
                                     val attachedSides = sideQuestionsByMessageId[rawMsg.id].orEmpty()
                                     val allowInsertParent = branchOrigin != null && branchOrigin.parentCascadeId.isNotBlank() && rawMsg.isAgent
                                     val tsInfo = branchTSMap[rawMsg.id]
-                                    val railTime = if (rawMsg.isUser || rawMsg.isAgent) {
-                                        com.antigravity.mobile.data.model.MessageTimestampFormatter.railTimeLabel(rawMsg.timestamp)
-                                    } else null
-                                    val railDuration = if (rawMsg.isAgent && !isLastAgentStreaming) {
-                                        com.antigravity.mobile.data.model.MessageTimestampFormatter.durationLabel(
-                                            rawMsg.durationMs,
-                                            rawMsg.timestamp,
-                                            tsInfo?.prevTimestamp
-                                        )
-                                    } else null
+                                    val railTime = tsInfo?.railTime
+                                    val railDuration = if (!isLastAgentStreaming) tsInfo?.railDuration else null
                                     // Do NOT attach Modifier.animateItem(...) on streaming chat rows:
                                     // under Compose Foundation 1.7.0, programmatic scrollToItem/animateScrollToItem
                                     // resets LazyLayoutItemAnimator and replays fadeInSpec from alpha=0f on every
@@ -3713,7 +3645,7 @@ fun ChatScreen(
 
                                 // Active Thinking Animation Card
                                 if (shouldShowThinkingBubble) {
-                                    item(key = "agent_thinking_bubble") {
+                                    item(key = "agent_thinking_bubble", contentType = "agent_thinking_bubble") {
                                         MessageTimestampSwipeRow(
                                             revealPxProvider = { tsRevealPxState.floatValue },
                                             maxRevealPx = tsMaxRevealPx,
@@ -3730,7 +3662,7 @@ fun ChatScreen(
                                 }
 
                                 // Bottom breathing room spacer ensuring bubble is fully clear of input bar
-                                item(key = "chat_bottom_spacer") {
+                                item(key = "chat_bottom_spacer", contentType = "chat_bottom_spacer") {
                                     Spacer(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -3849,35 +3781,38 @@ fun ChatScreen(
                 }
 
                 // 斜杠命令悬浮气泡：完全浮在输入栏横线上方的会话区域底部（支持光标在句首或任意位置键入 "/"）
-                val slashQuery = activeSlashMatch?.query?.takeIf { !isSlashPickerDismissed }
-                LaunchedEffect(slashQuery != null) {
-                    if (slashQuery != null) viewModel.ensureSlashCommands()
-                }
-                if (slashQuery != null && !uiState.showMentionPicker && !isInputExpanded) {
-                    SlashCommandPicker(
-                        commands = com.antigravity.mobile.data.model.SlashCommandFilter.filter(uiState.slashCommands, slashQuery),
-                        selectedNames = uiState.selectedSlashCommands.map { it.name }.toSet(),
-                        isLoading = uiState.isLoadingSlashCommands,
-                        onSelect = {
-                            isSlashPickerDismissed = false
-                            val cursorForStrip = activeSlashMatch?.endIndex ?: inputFieldValue.selection.start
-                            if (it.name.equals("workflow", ignoreCase = true)) {
-                                val nextCursor = viewModel.stripTrailingSlashQuery(cursorForStrip)
-                                pendingSlashCursor = nextCursor
-                                showWorkflowTemplateSheet = true
-                            } else {
-                                com.antigravity.mobile.ui.components.SlashUsageLocalStore.record(context, it.name)
-                                val nextCursor = viewModel.selectSlashCommand(it, cursorForStrip)
-                                pendingSlashCursor = nextCursor
-                            }
-                        },
-                        onDismiss = {
-                            isSlashPickerDismissed = true
-                        },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(top = 8.dp, bottom = 8.dp)
-                    )
+                Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                    ChatScopedBoundary {
+                        val activeSlashMatch = composerState.activeSlashMatch
+                        val slashQuery = activeSlashMatch?.query?.takeIf { !composerState.isSlashPickerDismissed }
+                        LaunchedEffect(slashQuery != null) {
+                            if (slashQuery != null) viewModel.ensureSlashCommands()
+                        }
+                        if (slashQuery != null && !uiState.showMentionPicker && !isInputExpanded) {
+                            SlashCommandPicker(
+                                commands = com.antigravity.mobile.data.model.SlashCommandFilter.filter(uiState.slashCommands, slashQuery),
+                                selectedNames = uiState.selectedSlashCommands.map { it.name }.toSet(),
+                                isLoading = uiState.isLoadingSlashCommands,
+                                onSelect = {
+                                    composerState.isSlashPickerDismissed = false
+                                    val cursorForStrip = activeSlashMatch.endIndex
+                                    if (it.name.equals("workflow", ignoreCase = true)) {
+                                        val nextCursor = viewModel.stripTrailingSlashQuery(cursorForStrip)
+                                        composerState.pendingSlashCursor = nextCursor
+                                        showWorkflowTemplateSheet = true
+                                    } else {
+                                        com.antigravity.mobile.ui.components.SlashUsageLocalStore.record(context, it.name)
+                                        val nextCursor = viewModel.selectSlashCommand(it, cursorForStrip)
+                                        composerState.pendingSlashCursor = nextCursor
+                                    }
+                                },
+                                onDismiss = {
+                                    composerState.isSlashPickerDismissed = true
+                                },
+                                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
+                            )
+                        }
+                    }
                 }
 
                 // 定位未加载早期轮次时的轻量过渡胶囊提示
@@ -3910,12 +3845,15 @@ fun ChatScreen(
                 }
 
                 // 浮动快速定位导航条 (Prompt Jump Stepper)
-                val effectiveStepperAlpha = if (isInputFocused && !isNearBottom && uiState.messages.isNotEmpty()) {
-                    maxOf(animatedStepperAlpha, 0.58f)
-                } else {
-                    animatedStepperAlpha
+                val isStepperVisible by remember {
+                    derivedStateOf {
+                        !latestStepperNearBottom && (
+                            (latestInputFocused && !latestMessagesEmpty) ||
+                                animatedStepperAlphaState.value > 0.01f
+                            )
+                    }
                 }
-                if (effectiveStepperAlpha > 0.01f && !isNearBottom) {
+                if (isStepperVisible) {
                     com.antigravity.mobile.ui.components.PromptJumpStepper(
                         currentTurn = currentTurnIndex,
                         totalTurns = turns.size,
@@ -3975,7 +3913,14 @@ fun ChatScreen(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(end = 14.dp, bottom = 12.dp)
-                            .alpha(effectiveStepperAlpha)
+                            .graphicsLayer {
+                                val raw = animatedStepperAlphaState.value
+                                alpha = if (latestInputFocused && !latestStepperNearBottom && !latestMessagesEmpty) {
+                                    maxOf(raw, 0.58f)
+                                } else {
+                                    raw
+                                }
+                            }
                     )
                 }
 
@@ -3989,10 +3934,12 @@ fun ChatScreen(
                         maxHeight = floatingPopupMaxHeight,
                         onQueryChange = { viewModel.searchContextMentions(it) },
                         onSelect = { item ->
-                            val cursor = if (inputFieldValue.selection.collapsed) inputFieldValue.selection.start else inputText.length
-                            val (stripped, nextCursor) = com.antigravity.mobile.data.model.SlashCommandFilter.stripActiveAtMention(inputText, cursor)
-                            if (stripped != inputText) {
-                                pendingSlashCursor = nextCursor
+                            val curInput = viewModel.inputText.value
+                            val fv = composerState.fieldValue
+                            val cursor = if (fv.selection.collapsed) fv.selection.start else curInput.length
+                            val (stripped, nextCursor) = com.antigravity.mobile.data.model.SlashCommandFilter.stripActiveAtMention(curInput, cursor)
+                            if (stripped != curInput) {
+                                composerState.pendingSlashCursor = nextCursor
                                 viewModel.onInputTextChanged(stripped)
                             }
                             viewModel.addContextMention(item)
@@ -4373,175 +4320,181 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // Quick Action Chips (including inline multi-line Suggested Reply bubble: tap to fill, hold 1.2s to send)
-                        val isActivelyRunningForSuggestions = uiState.isRunning || uiState.isAwaitingResponse || uiState.runningTasks.hasBlockingTasks
-                        val visibleSuggestions = if (
-                            uiState.suggestedResponses.isNotEmpty() &&
-                            inputText.isBlank() &&
-                            !isActivelyRunningForSuggestions &&
-                            !uiState.showMentionPicker &&
-                            !uiState.canProceed &&
-                            !uiState.isLatestMessageError &&
-                            uiState.pendingInteraction == null &&
-                            uiState.selectedImages.isEmpty() &&
-                            uiState.selectedFiles.isEmpty() &&
-                            uiState.selectedSlashCommands.isEmpty() &&
-                            uiState.selectedContextItems.isEmpty()
-                        ) {
-                            uiState.suggestedResponses.filter { s ->
-                                s.isNotBlank() && s != uiState.dismissedPredictedSuggestion
-                            }
-                        } else {
-                            emptyList()
-                        }
-                        QuickActionChips(
-                            activeModel = uiState.activeModel,
-                            onToggleModel = {
-                                permissionSlidePickerState.dismiss()
-                                workflowSlidePickerState.dismiss()
-                                commitSlidePickerState.dismiss()
-                                viewModel.toggleModel()
-                            },
-                            onSelectModel = { viewModel.selectModel(it) },
-                            modelCatalog = modelCatalog,
-                            modelSlidePickerState = modelSlidePickerState,
-                            onAddImage = {
-                                dismissKeyboard()
-                                if (useGlassAttachmentPopover) {
-                                    showAttachmentSheet = !showAttachmentSheet
-                                } else {
-                                    showAttachmentSheet = true
-                                }
-                            },
-                            onAddImageLongClick = {
-                                dismissKeyboard()
-                                viewModel.openMentionPicker("", manual = true)
-                            },
-                            suggestedResponses = visibleSuggestions,
-                            isPredictedSuggestion = uiState.isPredictedSuggestion,
-                            onSelectSuggestion = { chosen ->
-                                viewModel.dismissPredictedSuggestion(chosen)
-                                viewModel.onInputTextChanged(chosen)
-                                focusRequester.requestFocus()
-                            },
-                            onSendSuggestion = { chosen ->
-                                dismissKeyboard()
-                                viewModel.sendPresetMessage(chosen)
-                            },
-                            onDismissSuggestion = { chosen ->
-                                viewModel.dismissPredictedSuggestion(chosen)
-                            },
-                            selectedSlashCommands = uiState.selectedSlashCommands,
-                            onRemoveSlashCommand = { viewModel.removeSlashCommand(it) },
-                            onCommitAndPush = {
-                                dismissKeyboard()
-                                viewModel.openGitSheet()
-                            },
-                            commitLabel = uiState.gitChipLabel,
-                            showCommit = uiState.hasGitChanges,
-                            canCommit = uiState.hasUncommittedFiles,
-                            commitSlidePickerState = commitSlidePickerState,
-                            onSelectCommitAction = { cmd ->
-                                viewModel.onInputTextChanged(cmd)
-                            },
-                            onShowChanges = {
-                                dismissKeyboard()
-                                viewModel.openChangesSheet()
-                            },
-                            onShowWorkflowTemplates = {
-                                dismissKeyboard()
-                                modelSlidePickerState.dismiss()
-                                permissionSlidePickerState.dismiss()
-                                workflowSlidePickerState.dismiss()
-                                commitSlidePickerState.dismiss()
-                                workflowSheetStartEditing = false
-                                showWorkflowTemplateSheet = true
-                            },
-                            workflowSlidePickerState = workflowSlidePickerState,
-                            workflowTemplates = workflowTemplates,
-                            onSelectWorkflowPrompt = { prompt ->
-                                applyWorkflowTemplate(prompt)
-                            },
-                            onOpenWorkflowSetup = {
-                                dismissKeyboard()
-                                modelSlidePickerState.dismiss()
-                                permissionSlidePickerState.dismiss()
-                                workflowSlidePickerState.dismiss()
-                                commitSlidePickerState.dismiss()
-                                workflowSheetStartEditing = true
-                                showWorkflowTemplateSheet = true
-                            },
-                            showChanges = uiState.hasSessionChanges,
-                            showContinue = uiState.isLatestMessageError,
-                            onContinue = {
-                                dismissKeyboard()
-                                viewModel.handleContinue()
-                            },
-                            onDismissContinue = if (useFloatingComposer) {
-                                { viewModel.dismissCurrentAttention("error") }
-                            } else {
-                                null
-                            },
-                            showProceed = uiState.canProceed,
-                            onProceed = {
-                                dismissKeyboard()
-                                viewModel.proceedArtifact()
-                            },
-                            onDismissProceed = if (useFloatingComposer) {
-                                { viewModel.dismissCurrentAttention("proceed") }
-                            } else {
-                                null
-                            },
-                            showPermissionChip = showInputBarPermissionChip,
-                            effectivePermissionMode = uiState.effectiveConversationPermissionMode,
-                            isPermissionOverridden = uiState.isConversationPermissionOverridden,
-                            globalPermissionMode = uiState.permissionState.effectiveGlobalMode,
-                            permissionSlidePickerState = permissionSlidePickerState,
-                            onSelectPermissionMode = { chosen ->
-                                showToolsPermissionTip = false
-                                com.antigravity.mobile.data.service.DiscoveryTooltipManager.markChatToolsPermissionTipSeen(context)
-                                viewModel.setConversationPermissionMode(chosen) { msg -> phase3Notice = msg }
-                            },
-                            allowModelLongPressTip = uiState.pendingInteraction == null &&
-                                !showAttachmentSheet &&
-                                !isOverviewHubExpanded &&
-                                !showPermissionMenu &&
-                                !showMcpSkillsSheet &&
-                                !isInputExpanded,
-                            onLongPressTipShown = {
-                                shownModelTipThisVisit = true
-                            },
-                            allowFavoriteModelsTip = uiState.parentConversationId.isNullOrBlank() &&
-                                !voicePrefs.isDemoMode &&
+                        // Scoped to a 1-bit isInputBlank flow so typing characters does not recompose the chips row.
+                        ChatScopedBoundary {
+                            val isInputBlankForSuggestions by remember(viewModel) {
+                                viewModel.inputText.map { it.isBlank() }.distinctUntilChanged()
+                            }.collectAsStateWithLifecycle(initialValue = viewModel.inputText.value.isBlank())
+                            val isActivelyRunningForSuggestions = uiState.isRunning || uiState.isAwaitingResponse || uiState.runningTasks.hasBlockingTasks
+                            val visibleSuggestions = if (
+                                uiState.suggestedResponses.isNotEmpty() &&
+                                isInputBlankForSuggestions &&
+                                !isActivelyRunningForSuggestions &&
+                                !uiState.showMentionPicker &&
+                                !uiState.canProceed &&
+                                !uiState.isLatestMessageError &&
                                 uiState.pendingInteraction == null &&
-                                !showAttachmentSheet &&
-                                !isOverviewHubExpanded &&
-                                !showPermissionMenu &&
-                                !showMcpSkillsSheet &&
-                                !isInputExpanded,
-                            shownModelTipThisVisit = shownModelTipThisVisit,
-                            onFavoriteModelsTipShown = {
-                                shownModelTipThisVisit = true
-                            },
-                            onOpenFavoriteModelSettings = onOpenSettings?.let { open ->
-                                {
-                                    dismissKeyboard()
-                                    open()
+                                uiState.selectedImages.isEmpty() &&
+                                uiState.selectedFiles.isEmpty() &&
+                                uiState.selectedSlashCommands.isEmpty() &&
+                                uiState.selectedContextItems.isEmpty()
+                            ) {
+                                uiState.suggestedResponses.filter { s ->
+                                    s.isNotBlank() && s != uiState.dismissedPredictedSuggestion
                                 }
-                            },
-                            modifier = Modifier.onGloballyPositioned { coords ->
-                                val pos = coords.positionInRoot()
-                                val padStartPx = with(density) { 16.dp.toPx() }
-                                val padTopPx = with(density) { 8.dp.toPx() }
-                                val next = Offset(
-                                    x = pos.x - rootBoxTopLeftInRoot.x + padStartPx,
-                                    y = pos.y - rootBoxTopLeftInRoot.y + padTopPx
-                                )
-                                val prev = plusButtonOffsetInRoot
-                                if (prev == null || kotlin.math.abs(prev.x - next.x) > 1f || kotlin.math.abs(prev.y - next.y) > 1f) {
-                                    plusButtonOffsetInRoot = next
-                                }
+                            } else {
+                                emptyList()
                             }
-                        )
+                            QuickActionChips(
+                                activeModel = uiState.activeModel,
+                                onToggleModel = {
+                                    permissionSlidePickerState.dismiss()
+                                    workflowSlidePickerState.dismiss()
+                                    commitSlidePickerState.dismiss()
+                                    viewModel.toggleModel()
+                                },
+                                onSelectModel = { viewModel.selectModel(it) },
+                                modelCatalog = modelCatalog,
+                                modelSlidePickerState = modelSlidePickerState,
+                                onAddImage = {
+                                    dismissKeyboard()
+                                    if (useGlassAttachmentPopover) {
+                                        showAttachmentSheet = !showAttachmentSheet
+                                    } else {
+                                        showAttachmentSheet = true
+                                    }
+                                },
+                                onAddImageLongClick = {
+                                    dismissKeyboard()
+                                    viewModel.openMentionPicker("", manual = true)
+                                },
+                                suggestedResponses = visibleSuggestions,
+                                isPredictedSuggestion = uiState.isPredictedSuggestion,
+                                onSelectSuggestion = { chosen ->
+                                    viewModel.dismissPredictedSuggestion(chosen)
+                                    viewModel.onInputTextChanged(chosen)
+                                    focusRequester.requestFocus()
+                                },
+                                onSendSuggestion = { chosen ->
+                                    dismissKeyboard()
+                                    viewModel.sendPresetMessage(chosen)
+                                },
+                                onDismissSuggestion = { chosen ->
+                                    viewModel.dismissPredictedSuggestion(chosen)
+                                },
+                                selectedSlashCommands = uiState.selectedSlashCommands,
+                                onRemoveSlashCommand = { viewModel.removeSlashCommand(it) },
+                                onCommitAndPush = {
+                                    dismissKeyboard()
+                                    viewModel.openGitSheet()
+                                },
+                                commitLabel = uiState.gitChipLabel,
+                                showCommit = uiState.hasGitChanges,
+                                canCommit = uiState.hasUncommittedFiles,
+                                commitSlidePickerState = commitSlidePickerState,
+                                onSelectCommitAction = { cmd ->
+                                    viewModel.onInputTextChanged(cmd)
+                                },
+                                onShowChanges = {
+                                    dismissKeyboard()
+                                    viewModel.openChangesSheet()
+                                },
+                                onShowWorkflowTemplates = {
+                                    dismissKeyboard()
+                                    modelSlidePickerState.dismiss()
+                                    permissionSlidePickerState.dismiss()
+                                    workflowSlidePickerState.dismiss()
+                                    commitSlidePickerState.dismiss()
+                                    workflowSheetStartEditing = false
+                                    showWorkflowTemplateSheet = true
+                                },
+                                workflowSlidePickerState = workflowSlidePickerState,
+                                workflowTemplates = workflowTemplates,
+                                onSelectWorkflowPrompt = { prompt ->
+                                    applyWorkflowTemplate(prompt)
+                                },
+                                onOpenWorkflowSetup = {
+                                    dismissKeyboard()
+                                    modelSlidePickerState.dismiss()
+                                    permissionSlidePickerState.dismiss()
+                                    workflowSlidePickerState.dismiss()
+                                    commitSlidePickerState.dismiss()
+                                    workflowSheetStartEditing = true
+                                    showWorkflowTemplateSheet = true
+                                },
+                                showChanges = uiState.hasSessionChanges,
+                                showContinue = uiState.isLatestMessageError,
+                                onContinue = {
+                                    dismissKeyboard()
+                                    viewModel.handleContinue()
+                                },
+                                onDismissContinue = if (useFloatingComposer) {
+                                    { viewModel.dismissCurrentAttention("error") }
+                                } else {
+                                    null
+                                },
+                                showProceed = uiState.canProceed,
+                                onProceed = {
+                                    dismissKeyboard()
+                                    viewModel.proceedArtifact()
+                                },
+                                onDismissProceed = if (useFloatingComposer) {
+                                    { viewModel.dismissCurrentAttention("proceed") }
+                                } else {
+                                    null
+                                },
+                                showPermissionChip = showInputBarPermissionChip,
+                                effectivePermissionMode = uiState.effectiveConversationPermissionMode,
+                                isPermissionOverridden = uiState.isConversationPermissionOverridden,
+                                globalPermissionMode = uiState.permissionState.effectiveGlobalMode,
+                                permissionSlidePickerState = permissionSlidePickerState,
+                                onSelectPermissionMode = { chosen ->
+                                    showToolsPermissionTip = false
+                                    com.antigravity.mobile.data.service.DiscoveryTooltipManager.markChatToolsPermissionTipSeen(context)
+                                    viewModel.setConversationPermissionMode(chosen) { msg -> phase3Notice = msg }
+                                },
+                                allowModelLongPressTip = uiState.pendingInteraction == null &&
+                                    !showAttachmentSheet &&
+                                    !isOverviewHubExpanded &&
+                                    !showPermissionMenu &&
+                                    !showMcpSkillsSheet &&
+                                    !isInputExpanded,
+                                onLongPressTipShown = {
+                                    shownModelTipThisVisit = true
+                                },
+                                allowFavoriteModelsTip = uiState.parentConversationId.isNullOrBlank() &&
+                                    !voicePrefs.isDemoMode &&
+                                    uiState.pendingInteraction == null &&
+                                    !showAttachmentSheet &&
+                                    !isOverviewHubExpanded &&
+                                    !showPermissionMenu &&
+                                    !showMcpSkillsSheet &&
+                                    !isInputExpanded,
+                                shownModelTipThisVisit = shownModelTipThisVisit,
+                                onFavoriteModelsTipShown = {
+                                    shownModelTipThisVisit = true
+                                },
+                                onOpenFavoriteModelSettings = onOpenSettings?.let { open ->
+                                    {
+                                        dismissKeyboard()
+                                        open()
+                                    }
+                                },
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    val pos = coords.positionInRoot()
+                                    val padStartPx = with(density) { 16.dp.toPx() }
+                                    val padTopPx = with(density) { 8.dp.toPx() }
+                                    val next = Offset(
+                                        x = pos.x - rootBoxTopLeftInRoot.x + padStartPx,
+                                        y = pos.y - rootBoxTopLeftInRoot.y + padTopPx
+                                    )
+                                    val prev = plusButtonOffsetInRoot
+                                    if (prev == null || kotlin.math.abs(prev.x - next.x) > 1f || kotlin.math.abs(prev.y - next.y) > 1f) {
+                                        plusButtonOffsetInRoot = next
+                                    }
+                                }
+                            )
+                        }
 
                         // Phase 3: Transient notice pill
                         phase3Notice?.let { noticeText ->
@@ -4563,37 +4516,41 @@ fun ChatScreen(
                             }
                         }
 
-                        // Phase 3: Voice Narration playback bar
-                        if (isNarrating) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.surfaceVariant)
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.GraphicEq,
-                                    contentDescription = null,
-                                    tint = colors.accentIndigo,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = narrationLabel.ifBlank { "语音播报中...".loc },
-                                    fontSize = 12.5.sp,
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                TextButton(
-                                    onClick = { narrationPlayer.stop() },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        // Phase 3: Voice Narration playback bar (isolated so statusLabel ticks don't recompose ChatScreen)
+                        ChatScopedBoundary {
+                            val isNarrating by narrationPlayer.isPlaying.collectAsState()
+                            val narrationLabel by narrationPlayer.statusLabel.collectAsState()
+                            if (isNarrating) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.surfaceVariant)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text("停止".loc, fontSize = 12.sp, color = colors.accentRed)
+                                    Icon(
+                                        imageVector = Icons.Default.GraphicEq,
+                                        contentDescription = null,
+                                        tint = colors.accentIndigo,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = narrationLabel.ifBlank { "语音播报中...".loc },
+                                        fontSize = 12.5.sp,
+                                        color = colors.textPrimary,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    TextButton(
+                                        onClick = { narrationPlayer.stop() },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("停止".loc, fontSize = 12.sp, color = colors.accentRed)
+                                    }
                                 }
                             }
                         }
@@ -4636,14 +4593,7 @@ fun ChatScreen(
                         }
 
                         // Cross-device Roaming Draft non-blocking conflict banner (above composer)
-                        activeDraftConflict?.let { conflict ->
-                            DraftConflictBanner(
-                                conflict = conflict,
-                                onUseRemote = { viewModel.resolveDraftConflictUseRemote() },
-                                onKeepLocal = { viewModel.resolveDraftConflictKeepLocal() },
-                                onMergeBoth = { viewModel.resolveDraftConflictMergeBoth() }
-                            )
-                        }
+                        ChatDraftConflictBannerSlot(viewModel = viewModel)
 
                         // Unified Media Previews Strip (images + videos share the same thumbnail component)
                         val draftVideoFiles = remember(uiState.selectedFiles) { uiState.selectedFiles.filter { it.isVideo } }
@@ -4746,352 +4696,362 @@ fun ChatScreen(
                         }
 
                         // Input Field & iOS Circular Action Button (1:1 iOS Alignment & Style)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            BasicTextField(
-                                value = inputFieldValue,
-                                onValueChange = { newValue ->
-                                    val expandedValue = if (newValue.text == inputFieldValue.text && newValue.selection.collapsed) {
-                                        val pos = newValue.selection.start
-                                        val matched = BracketPlaceholderRegex.findAll(newValue.text).firstOrNull { match ->
-                                            pos in match.range.first..(match.range.last + 1)
-                                        }
-                                        if (matched != null) {
-                                            newValue.copy(selection = TextRange(matched.range.first, matched.range.last + 1))
+                        // Isolated in ChatScopedBoundary so typing recomposes only the input bar, never LazyColumn/MessageBubble.
+                        ChatScopedBoundary {
+                            val inputText by viewModel.inputText.collectAsStateWithLifecycle()
+                            val inputFieldValue = composerState.fieldValue
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                BasicTextField(
+                                    value = inputFieldValue,
+                                    onValueChange = { newValue ->
+                                        val expandedValue = if (newValue.text == inputFieldValue.text && newValue.selection.collapsed) {
+                                            val pos = newValue.selection.start
+                                            val matched = BracketPlaceholderRegex.findAll(newValue.text).firstOrNull { match ->
+                                                pos in match.range.first..(match.range.last + 1)
+                                            }
+                                            if (matched != null) {
+                                                newValue.copy(selection = TextRange(matched.range.first, matched.range.last + 1))
+                                            } else {
+                                                newValue
+                                            }
                                         } else {
                                             newValue
                                         }
-                                    } else {
-                                        newValue
-                                    }
-                                    inputFieldValue = expandedValue
-                                    if (expandedValue.text != inputText) {
-                                        viewModel.onInputTextChanged(expandedValue.text)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .focusRequester(focusRequester)
-                                    .onFocusChanged { focusState ->
-                                        if (focusState.isFocused != isInputFocused) {
-                                            isInputFocused = focusState.isFocused
+                                        composerState.fieldValue = expandedValue
+                                        if (expandedValue.text != inputText) {
+                                            viewModel.onInputTextChanged(expandedValue.text)
                                         }
-                                    }
-                                    .heightIn(min = 44.dp),
-                                textStyle = TextStyle(
-                                    color = colors.textPrimary,
-                                    fontSize = 16.sp,
-                                    lineHeight = 22.sp
-                                ),
-                                cursorBrush = SolidColor(colors.accentIndigo),
-                                maxLines = 5,
-                                keyboardActions = KeyboardActions(
-                                    onSend = {
-                                        if (inputText.isNotBlank() || uiState.selectedImages.isNotEmpty() || uiState.selectedFiles.isNotEmpty() || uiState.selectedSlashCommands.isNotEmpty() || uiState.selectedContextItems.isNotEmpty()) {
-                                            dismissKeyboard()
-                                            viewModel.sendCurrentMessage()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .focusRequester(focusRequester)
+                                        .onFocusChanged { focusState ->
+                                            if (focusState.isFocused != isInputFocused) {
+                                                isInputFocused = focusState.isFocused
+                                            }
                                         }
-                                    }
-                                ),
-                                decorationBox = { innerTextField ->
-                                    val shouldShowInlineExpand = !isInputExpanded && (inputText.contains('\n') || inputText.length >= 38)
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 44.dp)
-                                            .clip(RoundedCornerShape(22.dp))
-                                            .background(colors.surfaceVariant)
-                                    ) {
+                                        .heightIn(min = 44.dp),
+                                    textStyle = TextStyle(
+                                        color = colors.textPrimary,
+                                        fontSize = 16.sp,
+                                        lineHeight = 22.sp
+                                    ),
+                                    cursorBrush = SolidColor(colors.accentIndigo),
+                                    maxLines = 5,
+                                    keyboardActions = KeyboardActions(
+                                        onSend = {
+                                            if (inputText.isNotBlank() || uiState.selectedImages.isNotEmpty() || uiState.selectedFiles.isNotEmpty() || uiState.selectedSlashCommands.isNotEmpty() || uiState.selectedContextItems.isNotEmpty()) {
+                                                dismissKeyboard()
+                                                viewModel.sendCurrentMessage()
+                                            }
+                                        }
+                                    ),
+                                    decorationBox = { innerTextField ->
+                                        val shouldShowInlineExpand = !isInputExpanded && (inputText.contains('\n') || inputText.length >= 38)
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .heightIn(min = 44.dp)
-                                                .padding(
-                                                    start = 16.dp,
-                                                    top = 8.dp,
-                                                    end = if (shouldShowInlineExpand) 38.dp else 16.dp,
-                                                    bottom = 8.dp
-                                                ),
-                                            contentAlignment = Alignment.CenterStart
+                                                .clip(RoundedCornerShape(22.dp))
+                                                .background(colors.surfaceVariant)
                                         ) {
-                                            val shouldQueueNow = uiState.isRunning
-                                                || uiState.isAwaitingResponse
-                                                || uiState.runningTasks.hasBlockingTasks
-                                                || uiState.subagents.any { it.isRunning }
-                                                || uiState.queuedMessages.isNotEmpty()
-                                            if (inputText.isEmpty()) {
-                                                val placeholderText = when {
-                                                    uiState.selectedSlashCommands.any { it.name.equals("btw", ignoreCase = true) } -> "输入旁路提问（不打断主对话）...".loc
-                                                    shouldQueueNow -> "向队列添加指令...".loc
-                                                    else -> "发送对 Agent 的指令...".loc
-                                                }
-                                                Text(
-                                                    text = placeholderText,
-                                                    color = colors.textMuted,
-                                                    fontSize = 16.sp,
-                                                    lineHeight = 22.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            innerTextField()
-                                        }
-                                        if (shouldShowInlineExpand) {
                                             Box(
                                                 modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(top = 7.dp, end = 7.dp)
-                                                    .size(24.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors.textSecondary.copy(alpha = 0.14f))
-                                                    .clickable {
-                                                        haptic.light()
-                                                        isInputExpanded = true
-                                                    },
-                                                contentAlignment = Alignment.Center
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 44.dp)
+                                                    .padding(
+                                                        start = 16.dp,
+                                                        top = 8.dp,
+                                                        end = if (shouldShowInlineExpand) 38.dp else 16.dp,
+                                                        bottom = 8.dp
+                                                    ),
+                                                contentAlignment = Alignment.CenterStart
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.OpenInFull,
-                                                    contentDescription = "展开全屏编辑".loc,
-                                                    tint = colors.textSecondary,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
+                                                val shouldQueueNow = uiState.isRunning
+                                                    || uiState.isAwaitingResponse
+                                                    || uiState.runningTasks.hasBlockingTasks
+                                                    || uiState.subagents.any { it.isRunning }
+                                                    || uiState.queuedMessages.isNotEmpty()
+                                                if (inputText.isEmpty()) {
+                                                    val placeholderText = when {
+                                                        uiState.selectedSlashCommands.any { it.name.equals("btw", ignoreCase = true) } -> "输入旁路提问（不打断主对话）...".loc
+                                                        shouldQueueNow -> "向队列添加指令...".loc
+                                                        else -> "发送对 Agent 的指令...".loc
+                                                    }
+                                                    Text(
+                                                        text = placeholderText,
+                                                        color = colors.textMuted,
+                                                        fontSize = 16.sp,
+                                                        lineHeight = 22.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                innerTextField()
+                                            }
+                                            if (shouldShowInlineExpand) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(top = 7.dp, end = 7.dp)
+                                                        .size(24.dp)
+                                                        .clip(CircleShape)
+                                                        .background(colors.textSecondary.copy(alpha = 0.14f))
+                                                        .clickable {
+                                                            haptic.light()
+                                                            isInputExpanded = true
+                                                        },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.OpenInFull,
+                                                        contentDescription = "展开全屏编辑".loc,
+                                                        tint = colors.textSecondary,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            )
+                                )
 
-                            val isActivelyRunning = uiState.isRunning || uiState.isAwaitingResponse || uiState.runningTasks.hasBlockingTasks
-                            val isInputBlank = inputText.isBlank()
-                            val hasAttachments = uiState.selectedImages.isNotEmpty() || uiState.selectedFiles.isNotEmpty() || uiState.selectedSlashCommands.isNotEmpty() || uiState.selectedContextItems.isNotEmpty()
-                            val hasSendableDraft = !isInputBlank || hasAttachments
-                            val hasUnuploadedFiles = uiState.selectedFiles.any { !it.isUploaded }
+                                val isActivelyRunning = uiState.isRunning || uiState.isAwaitingResponse || uiState.runningTasks.hasBlockingTasks
+                                val isInputBlank = inputText.isBlank()
+                                val hasAttachments = uiState.selectedImages.isNotEmpty() || uiState.selectedFiles.isNotEmpty() || uiState.selectedSlashCommands.isNotEmpty() || uiState.selectedContextItems.isNotEmpty()
+                                val hasSendableDraft = !isInputBlank || hasAttachments
+                                val hasUnuploadedFiles = uiState.selectedFiles.any { !it.isUploaded }
 
-                            when {
-                                isInVoiceCall && !hasSendableDraft -> {
-                                    // Hang-up button during active voice call when draft is empty
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .shadow(
-                                                elevation = 3.dp,
-                                                shape = CircleShape,
-                                                ambientColor = Color.Black.copy(alpha = 0.08f),
-                                                spotColor = colors.accentRed.copy(alpha = 0.35f)
-                                            )
-                                            .clip(CircleShape)
-                                            .background(colors.accentRed)
-                                            .clickable {
-                                                haptic.medium()
-                                                voiceCall.endCall()
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.CallEnd,
-                                            contentDescription = "挂断实时语音通话".loc,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                }
-                                isDictating -> {
-                                    // Dictation active: red stop button always accessible even after partial transcript populates the input box
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .shadow(
-                                                elevation = 3.dp,
-                                                shape = CircleShape,
-                                                ambientColor = Color.Black.copy(alpha = 0.08f),
-                                                spotColor = colors.accentRed.copy(alpha = 0.35f)
-                                            )
-                                            .clip(CircleShape)
-                                            .background(colors.accentRed)
-                                            .clickable {
-                                                haptic.medium()
-                                                dismissKeyboard()
-                                                dictationManager.stop()
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
+                                when {
+                                    isInVoiceCall && !hasSendableDraft -> {
+                                        // Hang-up button during active voice call when draft is empty
                                         Box(
                                             modifier = Modifier
-                                                .size(14.dp)
-                                                .clip(RoundedCornerShape(3.dp))
-                                                .background(Color.White)
-                                        )
-                                    }
-                                }
-                                hasSendableDraft || (!isActivelyRunning && !enableVoiceMode) -> {
-                                    // Send button: 44.dp circle, Apple Indigo with white up arrow
-                                    val isEnabled = hasSendableDraft && !hasUnuploadedFiles
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .shadow(
-                                                elevation = if (isEnabled) 3.dp else 0.dp,
-                                                shape = CircleShape,
-                                                ambientColor = Color.Black.copy(alpha = 0.05f),
-                                                spotColor = colors.accentIndigo.copy(alpha = 0.35f)
-                                            )
-                                            .clip(CircleShape)
-                                            .background(if (isEnabled) colors.accentIndigo else colors.surfaceVariant)
-                                            .then(
-                                                if (!isEnabled) Modifier.border(0.8.dp, colors.border, CircleShape)
-                                                else Modifier
-                                            )
-                                            .clickable(enabled = isEnabled) {
-                                                dismissKeyboard()
-                                                val performSend: (String) -> Unit = { effectiveText ->
-                                                    val trimmedSend = effectiveText.trim()
-                                                    val slashCmds = uiState.selectedSlashCommands
-                                                    val isSlashBtw = slashCmds.size == 1 && slashCmds[0].name.equals("btw", ignoreCase = true)
-                                                    val isTypedBtw = slashCmds.isEmpty() && (trimmedSend == "/btw" || trimmedSend.startsWith("/btw "))
-                                                    if (isSlashBtw || isTypedBtw) {
-                                                        val q = if (isSlashBtw) trimmedSend else trimmedSend.drop(4).trim()
-                                                        val hasExtras = uiState.selectedImages.isNotEmpty() || uiState.selectedFiles.isNotEmpty() || uiState.selectedContextItems.isNotEmpty()
-                                                        val cid = uiState.cascadeId
-                                                        val isDraftCid = cid.isBlank() || cid.startsWith("local_draft_") || cid.startsWith("draft_")
-                                                        if (!viewModel.checkFilesReadyForBtw()) {
-                                                            // attachmentNotice already updated; keep draft intact
-                                                        } else if ((q.isNotEmpty() || hasExtras) && !isDraftCid) {
-                                                            val snap = viewModel.consumeDraftForBtw(effectiveText)
-                                                            coroutineScope.launch {
-                                                                val ok = viewModel.startBtwAndOpen(
-                                                                    question = q,
-                                                                    images = snap.images,
-                                                                    files = snap.files,
-                                                                    contextItems = snap.contextItems
-                                                                ) { newId, newTitle ->
-                                                                    openChildConversation(newId, newTitle)
-                                                                }
-                                                                if (!ok) viewModel.restoreDraftForBtw(snap)
-                                                            }
-                                                        } else {
-                                                            if (!hasExtras) {
-                                                                viewModel.onInputTextChanged("")
-                                                                viewModel.clearSlashCommands()
-                                                            }
-                                                            btwAnchorStepIndex = null
-                                                            btwAnchorPreview = null
-                                                            showBtwSheet = true
-                                                        }
-                                                    } else {
-                                                        viewModel.sendCurrentMessage()
-                                                    }
-                                                }
-                                                if (isDictating || isDictationFinalizing) {
-                                                    coroutineScope.launch {
-                                                        val flushed = dictationManager.stopAndFlush()
-                                                        val finalDraft = flushed.ifBlank { inputText }
-                                                        if (finalDraft != inputText) {
-                                                            viewModel.onInputTextChanged(finalDraft)
-                                                        }
-                                                        performSend(finalDraft)
-                                                    }
-                                                } else {
-                                                    performSend(inputText)
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ArrowUpward,
-                                            contentDescription = "发送".loc,
-                                            tint = if (isEnabled) Color.White else colors.textSecondary.copy(alpha = 0.5f),
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                }
-                                isActivelyRunning && uiState.isPostSendStopGuarded -> {
-                                    // 发送后 0.65s 防误触保护态：防止手指连点把刚发送的任务点成停止
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.surfaceVariant)
-                                            .border(0.8.dp, colors.border.copy(alpha = 0.6f), CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(15.dp)
-                                                .clip(RoundedCornerShape(3.dp))
-                                                .background(colors.textSecondary.copy(alpha = 0.35f))
-                                        )
-                                    }
-                                }
-                                isActivelyRunning -> {
-                                    // Stop button: 44.dp circle, matches iOS stop button (gray circle with red stop square)
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .shadow(
-                                                elevation = 2.dp,
-                                                shape = CircleShape,
-                                                ambientColor = Color.Black.copy(alpha = 0.05f),
-                                                spotColor = colors.accentRed.copy(alpha = 0.25f)
-                                            )
-                                            .clip(CircleShape)
-                                            .background(colors.surfaceVariant)
-                                            .border(0.8.dp, colors.border, CircleShape)
-                                            .clickable {
-                                                dismissKeyboard()
-                                                requestCancelExecution()
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(15.dp)
-                                                .clip(RoundedCornerShape(3.dp))
+                                                .size(44.dp)
+                                                .shadow(
+                                                    elevation = 3.dp,
+                                                    shape = CircleShape,
+                                                    ambientColor = Color.Black.copy(alpha = 0.08f),
+                                                    spotColor = colors.accentRed.copy(alpha = 0.35f)
+                                                )
+                                                .clip(CircleShape)
                                                 .background(colors.accentRed)
-                                        )
-                                    }
-                                }
-                                else -> {
-                                    // Voice Mode button: 1:1 Desktop Antigravity styling parity
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .shadow(
-                                                elevation = 2.dp,
-                                                shape = CircleShape,
-                                                ambientColor = Color.Black.copy(alpha = 0.2f),
-                                                spotColor = Color.Black.copy(alpha = 0.3f)
+                                                .clickable {
+                                                    haptic.medium()
+                                                    voiceCall.endCall()
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CallEnd,
+                                                contentDescription = "挂断实时语音通话".loc,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(19.dp)
                                             )
-                                            .clip(CircleShape)
-                                            .background(if (isDictating) colors.accentRed else Color(0xFF475558))
-                                            .border(0.8.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                                            .combinedClickable(
-                                                onClick = {
+                                        }
+                                    }
+                                    isDictating -> {
+                                        // Dictation active: red stop button always accessible even after partial transcript populates the input box
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .shadow(
+                                                    elevation = 3.dp,
+                                                    shape = CircleShape,
+                                                    ambientColor = Color.Black.copy(alpha = 0.08f),
+                                                    spotColor = colors.accentRed.copy(alpha = 0.35f)
+                                                )
+                                                .clip(CircleShape)
+                                                .background(colors.accentRed)
+                                                .clickable {
                                                     haptic.medium()
                                                     dismissKeyboard()
-                                                    if (isDictating) {
-                                                        dictationManager.stop()
+                                                    dictationManager.stop()
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(Color.White)
+                                            )
+                                        }
+                                    }
+                                    hasSendableDraft || (!isActivelyRunning && !enableVoiceMode) -> {
+                                        // Send button: 44.dp circle, Apple Indigo with white up arrow
+                                        val isEnabled = hasSendableDraft && !hasUnuploadedFiles
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .shadow(
+                                                    elevation = if (isEnabled) 3.dp else 0.dp,
+                                                    shape = CircleShape,
+                                                    ambientColor = Color.Black.copy(alpha = 0.05f),
+                                                    spotColor = colors.accentIndigo.copy(alpha = 0.35f)
+                                                )
+                                                .clip(CircleShape)
+                                                .background(if (isEnabled) colors.accentIndigo else colors.surfaceVariant)
+                                                .then(
+                                                    if (!isEnabled) Modifier.border(0.8.dp, colors.border, CircleShape)
+                                                    else Modifier
+                                                )
+                                                .clickable(enabled = isEnabled) {
+                                                    dismissKeyboard()
+                                                    val performSend: (String) -> Unit = { effectiveText ->
+                                                        val trimmedSend = effectiveText.trim()
+                                                        val slashCmds = uiState.selectedSlashCommands
+                                                        val isSlashBtw = slashCmds.size == 1 && slashCmds[0].name.equals("btw", ignoreCase = true)
+                                                        val isTypedBtw = slashCmds.isEmpty() && (trimmedSend == "/btw" || trimmedSend.startsWith("/btw "))
+                                                        if (isSlashBtw || isTypedBtw) {
+                                                            val q = if (isSlashBtw) trimmedSend else trimmedSend.drop(4).trim()
+                                                            val hasExtras = uiState.selectedImages.isNotEmpty() || uiState.selectedFiles.isNotEmpty() || uiState.selectedContextItems.isNotEmpty()
+                                                            val cid = uiState.cascadeId
+                                                            val isDraftCid = cid.isBlank() || cid.startsWith("local_draft_") || cid.startsWith("draft_")
+                                                            if (!viewModel.checkFilesReadyForBtw()) {
+                                                                // attachmentNotice already updated; keep draft intact
+                                                            } else if ((q.isNotEmpty() || hasExtras) && !isDraftCid) {
+                                                                val snap = viewModel.consumeDraftForBtw(effectiveText)
+                                                                coroutineScope.launch {
+                                                                    val ok = viewModel.startBtwAndOpen(
+                                                                        question = q,
+                                                                        images = snap.images,
+                                                                        files = snap.files,
+                                                                        contextItems = snap.contextItems
+                                                                    ) { newId, newTitle ->
+                                                                        openChildConversation(newId, newTitle)
+                                                                    }
+                                                                    if (!ok) viewModel.restoreDraftForBtw(snap)
+                                                                }
+                                                            } else {
+                                                                if (!hasExtras) {
+                                                                    viewModel.onInputTextChanged("")
+                                                                    viewModel.clearSlashCommands()
+                                                                }
+                                                                btwAnchorStepIndex = null
+                                                                btwAnchorPreview = null
+                                                                showBtwSheet = true
+                                                            }
+                                                        } else {
+                                                            viewModel.sendCurrentMessage()
+                                                        }
+                                                    }
+                                                    if (isDictating || isDictationFinalizing) {
+                                                        coroutineScope.launch {
+                                                            val flushed = dictationManager.stopAndFlush()
+                                                            val finalDraft = flushed.ifBlank { inputText }
+                                                            if (finalDraft != inputText) {
+                                                                viewModel.onInputTextChanged(finalDraft)
+                                                            }
+                                                            performSend(finalDraft)
+                                                        }
                                                     } else {
-                                                        launchVoiceCall()
+                                                        performSend(inputText)
                                                     }
                                                 },
-                                                onLongClick = {
-                                                    haptic.heavy()
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ArrowUpward,
+                                                contentDescription = "发送".loc,
+                                                tint = if (isEnabled) Color.White else colors.textSecondary.copy(alpha = 0.5f),
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                    isActivelyRunning && uiState.isPostSendStopGuarded -> {
+                                        // 发送后 0.65s 防误触保护态：防止手指连点把刚发送的任务点成停止
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.surfaceVariant)
+                                                .border(0.8.dp, colors.border.copy(alpha = 0.6f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(15.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(colors.textSecondary.copy(alpha = 0.35f))
+                                            )
+                                        }
+                                    }
+                                    isActivelyRunning -> {
+                                        // Stop button: 44.dp circle, matches iOS stop button (gray circle with red stop square)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .shadow(
+                                                    elevation = 2.dp,
+                                                    shape = CircleShape,
+                                                    ambientColor = Color.Black.copy(alpha = 0.05f),
+                                                    spotColor = colors.accentRed.copy(alpha = 0.25f)
+                                                )
+                                                .clip(CircleShape)
+                                                .background(colors.surfaceVariant)
+                                                .border(0.8.dp, colors.border, CircleShape)
+                                                .clickable {
                                                     dismissKeyboard()
-                                                    toggleDictation()
-                                                }
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        AntigravityVoiceIcon(
-                                            modifier = Modifier.size(22.dp),
-                                            tint = Color.White
+                                                    requestCancelExecution()
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(15.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(colors.accentRed)
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        // Voice Mode button: soft translucent Indigo surface aligned with active theme (incl. Nord)
+                                        val voiceBg = colors.accentIndigo.copy(
+                                            alpha = if (colors.isDark) (if (colors.useNord) 0.22f else 0.20f) else 0.12f
                                         )
+                                        val voiceBorder = colors.accentIndigo.copy(
+                                            alpha = if (colors.isDark) (if (colors.useNord) 0.34f else 0.30f) else 0.18f
+                                        )
+                                        val voiceTint = if (colors.isDark) {
+                                            androidx.compose.ui.graphics.lerp(colors.accentIndigo, Color.White, 0.44f)
+                                        } else {
+                                            colors.accentIndigo
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(voiceBg)
+                                                .border(0.8.dp, voiceBorder, CircleShape)
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        haptic.medium()
+                                                        dismissKeyboard()
+                                                        if (isDictating) {
+                                                            dictationManager.stop()
+                                                        } else {
+                                                            launchVoiceCall()
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        haptic.heavy()
+                                                        dismissKeyboard()
+                                                        toggleDictation()
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            AntigravityVoiceIcon(
+                                                modifier = Modifier.size(22.dp),
+                                                tint = voiceTint
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -5104,13 +5064,14 @@ fun ChatScreen(
         }
     }
 
-    // 对话导轨与大纲导航抽屉 (Antigravity 2.30.0 对齐)
-    LaunchedEffect(showNavigatorSheet) {
-        if (showNavigatorSheet) {
+    // 对话导轨与大纲导航抽屉 (Antigravity 2.30.0 对齐) — chapters computed lazily only while sheet is open.
+    if (showNavigatorSheet) {
+        val chapters = remember(turns, uiState.chapterTitles) {
+            ConversationTurnBuilder.buildChapters(turns, aiTitles = uiState.chapterTitles)
+        }
+        LaunchedEffect(Unit) {
             viewModel.refreshChapterTitles(chapters)
         }
-    }
-    if (showNavigatorSheet) {
         ConversationNavigatorSheet(
             turns = turns,
             chapters = chapters,
@@ -5270,12 +5231,13 @@ fun ChatScreen(
 
     // Markdown File Viewer Sheet
     uiState.markdownViewerData?.let { viewerData ->
+        val viewerCascadeId = uiState.cascadeId.ifBlank { cascadeId }
         MarkdownViewerSheet(
             data = viewerData,
             onProceed = { viewModel.proceedFromViewer() },
             onDismiss = { viewModel.closeMarkdownViewer() },
-            cascadeId = uiState.cascadeId.ifBlank { cascadeId },
-            urlResolver = { raw -> viewModel.resolveMediaUrl(raw) },
+            cascadeId = viewerCascadeId,
+            urlResolver = { raw -> viewModel.resolveMediaUrl(raw, cascadeIdOverride = viewerCascadeId) },
             onImageClick = { url ->
                 if (com.antigravity.mobile.data.service.FileIconResolver.isVideo(url)) {
                     handleFileOrLinkClick(url, "")
@@ -5458,7 +5420,12 @@ fun ChatScreen(
             isLoadingPreview = uiState.isLoadingRevertPreview,
             isReverting = uiState.isReverting,
             errorMessage = uiState.undoErrorMessage,
-            onConfirm = { viewModel.confirmUndo() },
+            onConfirm = { conversationOnly, editedResendText ->
+                viewModel.confirmUndo(
+                    conversationOnly = conversationOnly,
+                    editedResendText = editedResendText
+                )
+            },
             onDismiss = { viewModel.dismissConfirmUndo() }
         )
     }
@@ -5614,6 +5581,60 @@ fun ChatScreen(
         )
     }
 
+    pendingForkStepIndex?.let { forkStep ->
+        val runFork: (Boolean) -> Unit = { createWorktree ->
+            pendingForkStepIndex = null
+            val snapshot = uiState
+            viewModel.forkConversationAt(forkStep, createWorktree) { newId ->
+                viewModel.prepareSession(
+                    cascadeId = newId,
+                    initialTitle = "%s (分支)".loc(snapshot.title),
+                    isNewConversation = false,
+                    workspaceName = snapshot.workspaceName
+                )
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { pendingForkStepIndex = null },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    text = "从此处分叉对话".loc,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "选择在当前文件夹继续分叉，或创建独立 Git Worktree 隔离修改。".loc,
+                        fontSize = 13.sp,
+                        color = colors.textSecondary
+                    )
+                    Button(
+                        onClick = { runFork(false) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("在当前文件夹中分叉".loc)
+                    }
+                    OutlinedButton(
+                        onClick = { runFork(true) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("在新 Git Worktree 中分叉".loc)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pendingForkStepIndex = null }) {
+                    Text("取消".loc, color = colors.textSecondary)
+                }
+            }
+        )
+    }
+
     if (showBtwSheet) {
         BtwSideQuestionBottomSheet(
             parentCascadeId = uiState.cascadeId,
@@ -5678,6 +5699,10 @@ fun ChatScreen(
 
     // 非破坏性长文本编辑浮层（叠加在 Scaffold 之上，不卸载 LazyColumn、保留滚动位置与审批卡）
     if (isInputExpanded) {
+        ChatScopedBoundary {
+        val inputText by viewModel.inputText.collectAsStateWithLifecycle()
+        val inputFieldValue = composerState.fieldValue
+        val activeSlashMatch = composerState.activeSlashMatch
         val overlayActivelyRunning = uiState.isRunning
             || uiState.isAwaitingResponse
             || uiState.runningTasks.hasBlockingTasks
@@ -5690,7 +5715,7 @@ fun ChatScreen(
             uiState.selectedContextItems.isNotEmpty()
         val overlayHasUnuploaded = uiState.selectedFiles.any { !it.isUploaded }
         val overlaySendEnabled = overlayHasSendable && !overlayHasUnuploaded
-        val overlaySlashQuery = activeSlashMatch?.query?.takeIf { !isSlashPickerDismissed }
+        val overlaySlashQuery = activeSlashMatch?.query?.takeIf { !composerState.isSlashPickerDismissed }
 
         LaunchedEffect(Unit) {
             delay(40L)
@@ -5701,12 +5726,13 @@ fun ChatScreen(
         }
 
         fun insertOverlayTrigger(symbol: String) {
-            if (inputFieldValue.composition != null) return
-            val cur = inputFieldValue.text
-            val pos = if (inputFieldValue.selection.collapsed) {
-                inputFieldValue.selection.start.coerceIn(0, cur.length)
+            val currentFv = composerState.fieldValue
+            if (currentFv.composition != null) return
+            val cur = currentFv.text
+            val pos = if (currentFv.selection.collapsed) {
+                currentFv.selection.start.coerceIn(0, cur.length)
             } else {
-                inputFieldValue.selection.end.coerceIn(0, cur.length)
+                currentFv.selection.end.coerceIn(0, cur.length)
             }
             val prefix = cur.substring(0, pos)
             val suffix = cur.substring(pos)
@@ -5722,8 +5748,8 @@ fun ChatScreen(
             }
             val updated = prefix + toInsert + suffix
             val nextPos = (prefix + toInsert).length
-            pendingSlashCursor = nextPos
-            inputFieldValue = TextFieldValue(text = updated, selection = TextRange(nextPos))
+            composerState.pendingSlashCursor = nextPos
+            composerState.fieldValue = TextFieldValue(text = updated, selection = TextRange(nextPos))
             viewModel.onInputTextChanged(updated)
             try {
                 expandedFocusRequester.requestFocus()
@@ -5975,14 +6001,7 @@ fun ChatScreen(
                     }
 
                     // Cross-device Roaming Draft non-blocking conflict banner in full-screen editor
-                    activeDraftConflict?.let { conflict ->
-                        DraftConflictBanner(
-                            conflict = conflict,
-                            onUseRemote = { viewModel.resolveDraftConflictUseRemote() },
-                            onKeepLocal = { viewModel.resolveDraftConflictKeepLocal() },
-                            onMergeBoth = { viewModel.resolveDraftConflictMergeBoth() }
-                        )
-                    }
+                    ChatDraftConflictBannerSlot(viewModel = viewModel)
 
                     // 全高编辑区 + 悬浮 `/` 与 `@` 弹窗
                     Box(
@@ -5994,7 +6013,7 @@ fun ChatScreen(
                         BasicTextField(
                             value = inputFieldValue,
                             onValueChange = { newValue ->
-                                inputFieldValue = newValue
+                                composerState.fieldValue = newValue
                                 if (newValue.text != inputText) {
                                     viewModel.onInputTextChanged(newValue.text)
                                 }
@@ -6036,20 +6055,20 @@ fun ChatScreen(
                                 selectedNames = uiState.selectedSlashCommands.map { it.name }.toSet(),
                                 isLoading = uiState.isLoadingSlashCommands,
                                 onSelect = {
-                                    isSlashPickerDismissed = false
+                                    composerState.isSlashPickerDismissed = false
                                     val cursorForStrip = activeSlashMatch?.endIndex ?: inputFieldValue.selection.start
                                     if (it.name.equals("workflow", ignoreCase = true)) {
                                         val nextCursor = viewModel.stripTrailingSlashQuery(cursorForStrip)
-                                        pendingSlashCursor = nextCursor
+                                        composerState.pendingSlashCursor = nextCursor
                                         isInputExpanded = false
                                         showWorkflowTemplateSheet = true
                                     } else {
                                         com.antigravity.mobile.ui.components.SlashUsageLocalStore.record(context, it.name)
                                         val nextCursor = viewModel.selectSlashCommand(it, cursorForStrip)
-                                        pendingSlashCursor = nextCursor
+                                        composerState.pendingSlashCursor = nextCursor
                                     }
                                 },
-                                onDismiss = { isSlashPickerDismissed = true },
+                                onDismiss = { composerState.isSlashPickerDismissed = true },
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(horizontal = 8.dp, vertical = 6.dp)
@@ -6068,7 +6087,7 @@ fun ChatScreen(
                                     val cursor = if (inputFieldValue.selection.collapsed) inputFieldValue.selection.start else inputText.length
                                     val (stripped, nextCursor) = com.antigravity.mobile.data.model.SlashCommandFilter.stripActiveAtMention(inputText, cursor)
                                     if (stripped != inputText) {
-                                        pendingSlashCursor = nextCursor
+                                        composerState.pendingSlashCursor = nextCursor
                                         viewModel.onInputTextChanged(stripped)
                                     }
                                     viewModel.addContextMention(item)
@@ -6114,7 +6133,7 @@ fun ChatScreen(
                                 .background(colors.surfaceVariant)
                                 .clickable {
                                     haptic.light()
-                                    isSlashPickerDismissed = false
+                                    composerState.isSlashPickerDismissed = false
                                     insertOverlayTrigger("/")
                                 }
                                 .padding(horizontal = 9.dp, vertical = 5.dp),
@@ -6253,6 +6272,7 @@ fun ChatScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -6511,7 +6531,9 @@ fun AntigravityVoiceIcon(
 
 private data class MessageTimestampDecoration(
     val divider: String?,
-    val prevTimestamp: String?
+    val prevTimestamp: String?,
+    val railTime: String?,
+    val railDuration: String?
 )
 
 private fun buildMessageTimestampDecorations(
@@ -6524,11 +6546,28 @@ private fun buildMessageTimestampDecorations(
     var prevIso: String? = null
     for (msg in messages) {
         if (!msg.isUser && !msg.isAgent) continue
-        val zoned = com.antigravity.mobile.data.model.MessageTimestampFormatter.parseZoned(msg.timestamp) ?: continue
-        val divider = com.antigravity.mobile.data.model.MessageTimestampFormatter.dividerLabel(zoned, prevZoned, now)
-        result[msg.id] = MessageTimestampDecoration(divider = divider, prevTimestamp = prevIso)
-        prevZoned = zoned
-        prevIso = msg.timestamp
+        val zoned = com.antigravity.mobile.data.model.MessageTimestampFormatter.parseZoned(msg.timestamp)
+        val divider = zoned?.let {
+            com.antigravity.mobile.data.model.MessageTimestampFormatter.dividerLabel(it, prevZoned, now)
+        }
+        val railTime = com.antigravity.mobile.data.model.MessageTimestampFormatter.railTimeLabel(msg.timestamp)
+        val railDuration = if (msg.isAgent) {
+            com.antigravity.mobile.data.model.MessageTimestampFormatter.durationLabel(
+                msg.durationMs,
+                msg.timestamp,
+                prevIso
+            )
+        } else null
+        result[msg.id] = MessageTimestampDecoration(
+            divider = divider,
+            prevTimestamp = prevIso,
+            railTime = railTime,
+            railDuration = railDuration
+        )
+        if (zoned != null) {
+            prevZoned = zoned
+            prevIso = msg.timestamp
+        }
     }
     return result
 }
@@ -6539,19 +6578,15 @@ private fun MessageTimeDividerPill(text: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 2.dp),
+            .padding(top = 14.dp, bottom = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = colors.textSecondary.copy(alpha = 0.85f),
-            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(colors.textPrimary.copy(alpha = 0.055f))
-                .padding(horizontal = 9.dp, vertical = 2.5.dp)
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Normal,
+            color = colors.textSecondary.copy(alpha = 0.82f),
+            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
         )
     }
 }
@@ -6628,5 +6663,166 @@ private fun MessageTimestampSwipeRow(
                 }
             }
         }
+    }
+}
+
+/**
+ * Stable state holder isolating composer text/cursor/slash-command state from [ChatScreen] root so
+ * per-keystroke updates never invalidate the message list, layout builders, or visible bubbles.
+ */
+@Stable
+private class ChatComposerState(initialText: String) {
+    var fieldValue by mutableStateOf(TextFieldValue(initialText))
+    var pendingSlashCursor by mutableStateOf<Int?>(null)
+    var pendingSelectFirstPlaceholder by mutableStateOf(false)
+    var pendingPlaceholderSearchStart by mutableIntStateOf(0)
+    var isSlashPickerDismissed by mutableStateOf(false)
+    var activeSlashMatch by mutableStateOf<com.antigravity.mobile.data.model.SlashQueryMatch?>(null)
+}
+
+/**
+ * Non-inline restartable recomposition boundary used to isolate narrow state slices (composer
+ * text, draft conflicts, voice narration ticks, slash picker) from [ChatScreen] root.
+ */
+@Composable
+private fun ChatScopedBoundary(content: @Composable () -> Unit) {
+    content()
+}
+
+@Composable
+private fun ChatDraftConflictBannerSlot(
+    viewModel: ChatViewModel
+) {
+    val activeDraftConflict by viewModel.activeDraftConflict.collectAsStateWithLifecycle()
+    activeDraftConflict?.let { conflict ->
+        DraftConflictBanner(
+            conflict = conflict,
+            onUseRemote = { viewModel.resolveDraftConflictUseRemote() },
+            onKeepLocal = { viewModel.resolveDraftConflictKeepLocal() },
+            onMergeBoth = { viewModel.resolveDraftConflictMergeBoth() }
+        )
+    }
+}
+
+@Composable
+private fun ChatComposerStateSync(
+    viewModel: ChatViewModel,
+    composerState: ChatComposerState,
+    compat: com.antigravity.mobile.data.model.GatewayCompat,
+    showMentionPicker: Boolean,
+    focusRequester: FocusRequester,
+    keyboardController: androidx.compose.ui.platform.SoftwareKeyboardController?
+) {
+    val inputText by viewModel.inputText.collectAsStateWithLifecycle()
+    val fieldValue = composerState.fieldValue
+    val pendingSelect = composerState.pendingSelectFirstPlaceholder
+
+    LaunchedEffect(inputText) {
+        val latestModelText = viewModel.inputText.value
+        if (composerState.fieldValue.text != latestModelText) {
+            val targetCursor = (composerState.pendingSlashCursor ?: latestModelText.length).coerceIn(0, latestModelText.length)
+            composerState.pendingSlashCursor = null
+            composerState.fieldValue = TextFieldValue(
+                text = latestModelText,
+                selection = TextRange(targetCursor)
+            )
+        }
+    }
+
+    LaunchedEffect(pendingSelect, inputText) {
+        if (composerState.pendingSelectFirstPlaceholder) {
+            composerState.pendingSelectFirstPlaceholder = false
+            val searchStart = composerState.pendingPlaceholderSearchStart.coerceIn(0, inputText.length)
+            composerState.pendingPlaceholderSearchStart = 0
+            val firstMatch = BracketPlaceholderRegex.find(inputText, startIndex = searchStart)
+            if (firstMatch != null) {
+                kotlinx.coroutines.delay(80)
+                composerState.fieldValue = TextFieldValue(
+                    text = inputText,
+                    selection = TextRange(firstMatch.range.first, firstMatch.range.last + 1)
+                )
+                focusRequester.requestFocus()
+                keyboardController?.show()
+            } else {
+                composerState.fieldValue = TextFieldValue(
+                    text = inputText,
+                    selection = TextRange(inputText.length)
+                )
+                focusRequester.requestFocus()
+                keyboardController?.show()
+            }
+        }
+    }
+
+    var previousSlashStartForReset by remember { mutableStateOf<Int?>(null) }
+    var previousInputLenForSlash by remember { mutableIntStateOf(inputText.length) }
+    val computedSlashMatch = remember(fieldValue, inputText, compat) {
+        if (!compat.isAvailable(com.antigravity.mobile.data.model.GatewayFeature.SLASH)) {
+            null
+        } else if (fieldValue.text == inputText && fieldValue.selection.collapsed && fieldValue.composition == null) {
+            com.antigravity.mobile.data.model.SlashCommandFilter.match(
+                fieldValue.text,
+                fieldValue.selection.start
+            )
+        } else {
+            null
+        }
+    }
+    LaunchedEffect(computedSlashMatch, fieldValue.text, fieldValue.selection.start) {
+        if (composerState.activeSlashMatch != computedSlashMatch) {
+            composerState.activeSlashMatch = computedSlashMatch
+        }
+        val len = fieldValue.text.length
+        val cursor = fieldValue.selection.start
+        val typedSlashAtCursor = len > previousInputLenForSlash &&
+            cursor > 0 &&
+            cursor <= len &&
+            fieldValue.text[cursor - 1] == '/'
+        if (computedSlashMatch == null) {
+            composerState.isSlashPickerDismissed = false
+            previousSlashStartForReset = null
+        } else if (typedSlashAtCursor || previousSlashStartForReset != computedSlashMatch.slashIndex) {
+            composerState.isSlashPickerDismissed = false
+            previousSlashStartForReset = computedSlashMatch.slashIndex
+        }
+        previousInputLenForSlash = len
+    }
+
+    var previousInputLenForMention by remember { mutableIntStateOf(inputText.length) }
+    val latestShowMentionPicker by rememberUpdatedState(showMentionPicker)
+    LaunchedEffect(fieldValue, inputText) {
+        if (fieldValue.text != inputText) return@LaunchedEffect
+        val len = fieldValue.text.length
+        if (!fieldValue.selection.collapsed) {
+            if (latestShowMentionPicker && !viewModel.isMentionPickerManual) {
+                viewModel.closeMentionPicker(userDismissed = false)
+            }
+            previousInputLenForMention = len
+            return@LaunchedEffect
+        }
+        if (fieldValue.composition != null) {
+            previousInputLenForMention = len
+            return@LaunchedEffect
+        }
+        val cursor = fieldValue.selection.start
+        val query = com.antigravity.mobile.data.model.SlashCommandFilter.atMentionQuery(fieldValue.text, cursor)
+        if (query != null) {
+            if (query.isEmpty() && len > previousInputLenForMention) {
+                viewModel.isMentionPickerDismissedForCurrentAt = false
+            }
+            if (!viewModel.isMentionPickerDismissedForCurrentAt) {
+                if (!latestShowMentionPicker) {
+                    viewModel.openMentionPicker(query, manual = false)
+                } else if (!viewModel.isMentionPickerManual) {
+                    viewModel.searchContextMentions(query)
+                }
+            }
+        } else {
+            viewModel.isMentionPickerDismissedForCurrentAt = false
+            if (latestShowMentionPicker && !viewModel.isMentionPickerManual) {
+                viewModel.closeMentionPicker(userDismissed = false)
+            }
+        }
+        previousInputLenForMention = len
     }
 }

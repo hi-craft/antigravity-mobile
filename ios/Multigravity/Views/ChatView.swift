@@ -36,6 +36,8 @@ public struct ChatView: View {
     @State var showVoiceTroubleshootBubble = false
     @State var previewDraftGallery: ImageGalleryData? = nil
     @State var previewVideoItem: DraftVideoPreviewItem? = nil
+    @State var bubbleShareCardPresentation: BubbleShareCardPresentation? = nil
+    @State var bubbleTextSelectionPresentation: BubbleTextSelectionPresentation? = nil
     @State var settledMessageIds: Set<String>? = nil
     @State var showAttachmentSheet = false
     @State var showNavigatorSheet = false
@@ -58,6 +60,7 @@ public struct ChatView: View {
     @State var commitPickerState = CommitSlidePickerState()
     @State var selectedSubagentDetail: SubagentItem? = nil
     @State var btwSheetPresentation: BtwSheetPresentation? = nil
+    @State var pendingForkStepIndex: Int? = nil
     @State var showSharedBranchContext: Bool = false
     @State var selectedGitHubPRItem: IdentifiableURL? = nil
     @State var isSlashPickerDismissed: Bool = false
@@ -948,12 +951,6 @@ public struct ChatView: View {
             .onChange(of: scenePhase) { _, newPhase in
                 handleScenePhaseChange(newPhase)
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-                handleAppDidBecomeActive()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-                handleAppDidEnterBackground()
-            }
             .onReceive(NotificationCenter.default.publisher(for: .audioRecordingDidFinishFromLiveActivity)) { notif in
                 handleLiveActivityRecordingFinished(notif)
             }
@@ -983,6 +980,25 @@ public struct ChatView: View {
                 handleURLTap(url)
             })
             .environment(\.currentCascadeId, viewModel.cascadeId)
+            .sheet(item: $bubbleShareCardPresentation, onDismiss: {
+                AppReviewManager.shared.flushPendingPromptIfReady(delay: 0.9)
+            }) { presentation in
+                MessageShareCardSheet(
+                    message: presentation.message,
+                    context: presentation.context,
+                    extraImages: presentation.extraImages
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $bubbleTextSelectionPresentation) { presentation in
+                TextSelectionSheet(
+                    title: presentation.title,
+                    content: presentation.content
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
     }
 
     @ViewBuilder
@@ -1112,6 +1128,7 @@ public struct ChatView: View {
                     remainingImageSlots: max(0, ChatViewModel.maxDraftImages - viewModel.selectedImageData.count),
                     remainingFileSlots: max(0, AttachmentRules.maxFilesPerMessage - viewModel.selectedFiles.count),
                     onPhotosPicked: { assets in handlePickedAssets(assets) },
+                    onEditedImagesPicked: { images in handlePickedImages(images) },
                     onOpenAudioRecorder: {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { handleAudioRecordAction() }
                     },
@@ -1128,6 +1145,32 @@ public struct ChatView: View {
                 Button("好", role: .cancel) {}
             } message: {
                 Text(viewModel.attachmentNotice ?? "")
+            }
+            .confirmationDialog(
+                String(localized: "分叉新会话"),
+                isPresented: Binding(
+                    get: { pendingForkStepIndex != nil },
+                    set: { if !$0 { pendingForkStepIndex = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(String(localized: "在当前文件夹中分叉")) {
+                    if let stepIdx = pendingForkStepIndex {
+                        pendingForkStepIndex = nil
+                        Task { await viewModel.forkConversation(at: stepIdx, createWorktree: false) }
+                    }
+                }
+                Button(String(localized: "在新 Git Worktree 中分叉")) {
+                    if let stepIdx = pendingForkStepIndex {
+                        pendingForkStepIndex = nil
+                        Task { await viewModel.forkConversation(at: stepIdx, createWorktree: true) }
+                    }
+                }
+                Button(String(localized: "取消"), role: .cancel) {
+                    pendingForkStepIndex = nil
+                }
+            } message: {
+                Text(String(localized: "选择在当前工作目录分叉，或为 Git 仓库创建独立 Worktree 分叉。"))
             }
             .alert("视频超过上传上限", isPresented: isOversizedVideoAlertPresented) {
                 Button("压缩并上传") {
@@ -1492,6 +1535,9 @@ public struct ChatView: View {
 
     private func handleScenePhaseChange(_ newPhase: ScenePhase) {
         if newPhase == .active {
+            if !viewModel.cascadeId.isEmpty {
+                PushNotificationManager.shared.clearDeliveredNotifications(for: viewModel.cascadeId, approvalOnly: true)
+            }
             viewModel.restoreDraftsIfNeeded()
             Task {
                 await viewModel.resumeActiveSession()
@@ -1503,22 +1549,6 @@ public struct ChatView: View {
                 viewModel.handleAppBackground()
             }
         }
-    }
-
-    private func handleAppDidBecomeActive() {
-        if !viewModel.cascadeId.isEmpty {
-            PushNotificationManager.shared.clearDeliveredNotifications(for: viewModel.cascadeId, approvalOnly: true)
-        }
-        viewModel.restoreDraftsIfNeeded()
-        Task {
-            await viewModel.resumeActiveSession()
-        }
-    }
-
-    private func handleAppDidEnterBackground() {
-        viewModel.saveCurrentDraft()
-        RoamingDraftSyncManager.shared.flushAllDirtyDraftsForBackground()
-        viewModel.handleAppBackground()
     }
 
     private func handleLiveActivityRecordingFinished(_ notif: Notification) {

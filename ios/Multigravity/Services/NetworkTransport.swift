@@ -5,7 +5,7 @@ import os
 import Security
 
 extension Notification.Name {
-    public static let deviceTokenRevoked = Notification.Name("antigravity.device_token_revoked")
+    public nonisolated static let deviceTokenRevoked = Notification.Name("antigravity.device_token_revoked")
 }
 
 public enum NetworkTransportError: Error, LocalizedError, Sendable {
@@ -19,7 +19,7 @@ public enum NetworkTransportError: Error, LocalizedError, Sendable {
     }
 }
 
-public final class NetworkTransport: Sendable {
+public nonisolated final class NetworkTransport: Sendable {
     public static let shared = NetworkTransport()
     
     private enum AnycastDispatchError: Error {
@@ -36,6 +36,7 @@ public final class NetworkTransport: Sendable {
 
     private let fallbackSession: URLSession
     private let extendedTimeoutSession: URLSession
+    private let sharedDownloadSession: SharedFileDownloadSession
     
     public var isCellular: Bool {
         NetworkStatus.shared.isCellular
@@ -67,6 +68,7 @@ public final class NetworkTransport: Sendable {
         longConfig.httpCookieStorage = nil
         longConfig.protocolClasses = [DemoURLProtocol.self] + (longConfig.protocolClasses ?? [])
         self.extendedTimeoutSession = URLSession(configuration: longConfig, delegate: nil, delegateQueue: nil)
+        self.sharedDownloadSession = SharedFileDownloadSession()
     }
     
     nonisolated private static func isExcludedEndpointHealPath(_ path: String) -> Bool {
@@ -374,7 +376,32 @@ public final class NetworkTransport: Sendable {
         return false
     }
 
-    nonisolated public static func configuredGatewayHosts() -> Set<String> {
+    private struct GatewayConfigCacheState: Sendable {
+        var hosts: Set<String> = []
+        var origins: Set<String> = []
+        var loaded: Bool = false
+    }
+
+    private static let gatewayConfigCacheLock = OSAllocatedUnfairLock(initialState: GatewayConfigCacheState())
+    private static let gatewayConfigObserverToken: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: UserDefaults.didChangeNotification,
+        object: UserDefaults.standard,
+        queue: nil
+    ) { _ in
+        NetworkTransport.invalidateConfiguredGatewayCache()
+    }
+
+    public static func invalidateConfiguredGatewayCache() {
+        gatewayConfigCacheLock.withLock { $0.loaded = false }
+    }
+
+    private static func snapshotConfiguredGatewayConfig() -> (hosts: Set<String>, origins: Set<String>) {
+        _ = gatewayConfigObserverToken
+        if let cached = gatewayConfigCacheLock.withLock({ state -> (Set<String>, Set<String>)? in
+            state.loaded ? (state.hosts, state.origins) : nil
+        }) {
+            return cached
+        }
         let keys = [
             "antigravity.server_url",
             "antigravity.primary_cloud_url",
@@ -384,43 +411,43 @@ public final class NetworkTransport: Sendable {
             "antigravity.active_server_url"
         ]
         var hosts = Set<String>()
-        let defaults = UserDefaults.standard
-        for key in keys {
-            if let raw = defaults.string(forKey: key) {
-                let h = extractHost(from: raw)
-                if !h.isEmpty {
-                    hosts.insert(h)
-                }
-            }
-        }
-        return hosts
-    }
-
-    nonisolated public static func configuredGatewayOrigins() -> Set<String> {
-        let keys = [
-            "antigravity.server_url",
-            "antigravity.primary_cloud_url",
-            "antigravity.lan_server_url",
-            "antigravity.relay_server_url",
-            "antigravity.custom_server_url",
-            "antigravity.active_server_url"
-        ]
         var origins = Set<String>()
         let defaults = UserDefaults.standard
         for key in keys {
             guard let raw = defaults.string(forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !raw.isEmpty,
-                  let parsed = URL(string: raw),
-                  let scheme = parsed.scheme?.lowercased(),
-                  (scheme == "http" || scheme == "https") else {
+                  !raw.isEmpty else {
                 continue
             }
-            let host = (parsed.host ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
-            guard !host.isEmpty else { continue }
-            let port = parsed.port ?? (scheme == "https" ? 443 : 80)
-            origins.insert("\(scheme)://\(host):\(port)")
+            let h = extractHost(from: raw)
+            if !h.isEmpty {
+                hosts.insert(h)
+            }
+            if let parsed = URL(string: raw),
+               let scheme = parsed.scheme?.lowercased(),
+               (scheme == "http" || scheme == "https") {
+                let host = (parsed.host ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+                if !host.isEmpty {
+                    let port = parsed.port ?? (scheme == "https" ? 443 : 80)
+                    origins.insert("\(scheme)://\(host):\(port)")
+                }
+            }
         }
-        return origins
+        let finalHosts = hosts
+        let finalOrigins = origins
+        gatewayConfigCacheLock.withLock { state in
+            state.hosts = finalHosts
+            state.origins = finalOrigins
+            state.loaded = true
+        }
+        return (finalHosts, finalOrigins)
+    }
+
+    nonisolated public static func configuredGatewayHosts() -> Set<String> {
+        snapshotConfiguredGatewayConfig().hosts
+    }
+
+    nonisolated public static func configuredGatewayOrigins() -> Set<String> {
+        snapshotConfiguredGatewayConfig().origins
     }
 
     nonisolated public static func isConfiguredGatewayOrigin(_ url: URL?) -> Bool {
@@ -550,6 +577,7 @@ public final class NetworkTransport: Sendable {
         return isLanOnlyHost(host)
     }
 
+    @concurrent
     private func sendRaw(_ req: URLRequest, preferCellular: Bool) async throws -> (Data, URLResponse, Bool) {
         if Self.requiresCleartextATSBypass(req.url) {
             let (data, response) = try await sendCleartextHTTP(req)
@@ -703,6 +731,7 @@ public final class NetworkTransport: Sendable {
         return snippet.contains("invalid_inner_request")
     }
 
+    @concurrent
     private func sendOverE2EEOnce(
         _ req: URLRequest,
         preferCellular: Bool,
@@ -800,6 +829,7 @@ public final class NetworkTransport: Sendable {
     /// Sends an E2EE request with transparent recovery for relay-layer failures (`503 gateway_offline`,
     /// `502 gateway_unreachable`, `429 tunnel_busy`, or transient pre-response transport drops) so
     /// recoverable glitches heal silently without popping spurious errors in the UI.
+    @concurrent
     private func sendOverE2EE(_ req: URLRequest, preferCellular: Bool, reqEpoch: UInt64) async throws -> (Data, URLResponse) {
         guard let originalURL = req.url else {
             throw URLError(.badURL)
@@ -893,6 +923,7 @@ public final class NetworkTransport: Sendable {
     /// Streams an E2EE-encrypted file upload (`POST /api/v1/e2ee/rpc`) through a dedicated streaming
     /// uploader with long resource timeouts, real chunk-level progress (0...0.95), automatic `req-bin2`
     /// fallback for older gateways, and transparent retry/failover on transient drops or relay 502/503/429.
+    @concurrent
     public func uploadOverE2EE(
         request: URLRequest,
         fileURL: URL,
@@ -910,6 +941,7 @@ public final class NetworkTransport: Sendable {
         )
     }
 
+    @concurrent
     private func uploadOverE2EEInternal(
         request: URLRequest,
         fileURL: URL,
@@ -1110,6 +1142,7 @@ public final class NetworkTransport: Sendable {
     /// Sends a request using URLSession, except cleartext HTTP to Tailscale private tunnel nodes
     /// which App Transport Security blocks. Cleartext HTTP to public internet hosts is rejected.
     /// Requests targeting E2EE relay hosts are transparently wrapped inside AES-256-GCM envelopes.
+    @concurrent
     public func send(request: URLRequest, preferCellular: Bool = false) async throws -> (Data, URLResponse) {
         let reqEpoch = GatewayRuntimeState.shared.epoch
         var req = request
@@ -1220,6 +1253,7 @@ public final class NetworkTransport: Sendable {
     /// Sends a side-effect-free request using an explicit `GatewayRequestContext` (for background multi-gateway
     /// summary probes, cross-gateway push token sync, and lock-screen quick approvals).
     /// Never reads or mutates global active gateway credentials, active URLs, or 401 revocation broadcasts.
+    @concurrent
     public func send(
         request: URLRequest,
         context: GatewayRequestContext,
@@ -1337,6 +1371,7 @@ public final class NetworkTransport: Sendable {
     /// Downloads a file to a temporary URL, transparently handling E2EE relay encryption
     /// (`POST /api/v1/e2ee/rpc`) with `HTTP 426 e2ee_required` auto-recovery, Tailscale
     /// cleartext ATS bypass, streaming progress updates, and Swift Task cancellation.
+    @concurrent
     public func download(
         request: URLRequest,
         allowE2EE: Bool? = nil,
@@ -1393,6 +1428,7 @@ public final class NetworkTransport: Sendable {
         return (tempURL, decorated)
     }
 
+    @concurrent
     private func downloadOverE2EEOnce(
         _ req: URLRequest,
         reqEpoch: UInt64,
@@ -1443,6 +1479,7 @@ public final class NetworkTransport: Sendable {
         return (plainTempURL, decorated, 200)
     }
 
+    @concurrent
     private func downloadOverE2EE(
         _ req: URLRequest,
         reqEpoch: UInt64,
@@ -1501,46 +1538,39 @@ public final class NetworkTransport: Sendable {
         onProgress: (@Sendable (Double, Int64, Int64) -> Void)?
     ) async throws -> (URL, HTTPURLResponse) {
         try Task.checkCancellation()
-        let delegate = FileDownloadProgressDelegate(onProgress: onProgress)
-        // A plain session: background sessions are scheduled by nsurlsessiond out of process, which adds
-        // start-up latency to the small, user-awaited preview downloads this is used for.
-        let config = URLSessionConfiguration.default
-        if request.cachePolicy == .reloadIgnoringLocalCacheData || request.cachePolicy == .reloadIgnoringLocalAndRemoteCacheData {
-            config.urlCache = nil
-            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        var effectiveRequest = request
+        if effectiveRequest.timeoutInterval <= 0 {
+            effectiveRequest.timeoutInterval = 60
         }
-        let reqTimeout = request.timeoutInterval > 0 ? request.timeoutInterval : 60
-        config.timeoutIntervalForRequest = reqTimeout
-        config.timeoutIntervalForResource = max(reqTimeout * 5, 300)
-        config.httpShouldSetCookies = false
-        config.httpCookieAcceptPolicy = .never
-        config.httpCookieStorage = nil
-        config.protocolClasses = [DemoURLProtocol.self] + (config.protocolClasses ?? [])
-        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+        let handler = FileDownloadTaskHandler(onProgress: onProgress)
+        let hub = sharedDownloadSession
 
         let taskHolder = OSAllocatedUnfairLock<URLSessionDownloadTask?>(initialState: nil)
         let cancelledFlag = OSAllocatedUnfairLock(initialState: false)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>) in
-                delegate.setContinuation(continuation)
+                handler.setContinuation(continuation)
                 if cancelledFlag.withLock({ $0 }) {
-                    delegate.cancel()
+                    handler.cancel()
                     return
                 }
-                let task = session.downloadTask(with: request)
+                let task = hub.makeDownloadTask(with: effectiveRequest, handler: handler)
                 taskHolder.withLock { $0 = task }
                 if cancelledFlag.withLock({ $0 }) {
+                    hub.unregister(taskIdentifier: task.taskIdentifier)
                     task.cancel()
-                    delegate.cancel()
+                    handler.cancel()
                     return
                 }
                 task.resume()
             }
         } onCancel: {
             cancelledFlag.withLock { $0 = true }
-            taskHolder.withLock { $0 }?.cancel()
-            delegate.cancel()
+            if let task = taskHolder.withLock({ $0 }) {
+                hub.unregister(taskIdentifier: task.taskIdentifier)
+                task.cancel()
+            }
+            handler.cancel()
         }
     }
     
@@ -1570,6 +1600,7 @@ public final class NetworkTransport: Sendable {
 
     /// Fetches data with `URLCache.shared` support while routing Tailscale cleartext HTTP and
     /// Cloudflare Anycast HTTPS through `NetworkTransport` so image/media loaders never fail ATS.
+    @concurrent
     public func fetchCachedData(for request: URLRequest) async throws -> (Data, URLResponse) {
         if request.cachePolicy == .returnCacheDataElseLoad || request.cachePolicy == .returnCacheDataDontLoad {
             if let cached = URLCache.shared.cachedResponse(for: request) {
@@ -1604,15 +1635,21 @@ public final class NetworkTransport: Sendable {
             let lastUsed: Date
         }
         
-        /// Idle keep-alive connections per "\(ip):\(port)", most recently used last. HTTP/1.1 carries one
-        /// request at a time per connection, so concurrent requests (list, quotas, status and messages on
-        /// launch) each need their own; keeping several avoids a fresh TCP+TLS handshake for each.
+        /// Idle keep-alive connections per "\(scheme):\(ip):\(port)", most recently used last. HTTP/1.1
+        /// carries one request at a time per connection, so concurrent requests (list, quotas, status and
+        /// messages on launch) each need their own; keeping several avoids a fresh TCP(+TLS) handshake.
         private var pool: [String: [Entry]] = [:]
         private static let maxIdlePerKey = 4
         private static let idleTimeout: TimeInterval = 15.0
 
-        func acquire(ip: String, host: String, port: NWEndpoint.Port, parameters: NWParameters) -> (NWConnection, Bool) {
-            let key = "\(ip):\(port.rawValue)"
+        func acquire(
+            ip: String,
+            host: String,
+            port: NWEndpoint.Port,
+            parameters: NWParameters,
+            scheme: String = "https"
+        ) -> (NWConnection, Bool) {
+            let key = "\(scheme):\(ip):\(port.rawValue)"
             var idle = pool[key] ?? []
             var reusable: NWConnection?
             while reusable == nil, let entry = idle.popLast() {
@@ -1632,8 +1669,15 @@ public final class NetworkTransport: Sendable {
             return (conn, false)
         }
 
-        func release(connection: NWConnection, ip: String, host: String, port: NWEndpoint.Port, canReuse: Bool) {
-            let key = "\(ip):\(port.rawValue)"
+        func release(
+            connection: NWConnection,
+            ip: String,
+            host: String,
+            port: NWEndpoint.Port,
+            canReuse: Bool,
+            scheme: String = "https"
+        ) {
+            let key = "\(scheme):\(ip):\(port.rawValue)"
             guard canReuse && connection.state == .ready else {
                 connection.cancel()
                 return
@@ -1646,10 +1690,15 @@ public final class NetworkTransport: Sendable {
             pool[key] = idle
         }
 
-        func evict(ip: String) {
-            let prefix = "\(ip):"
-            for key in Array(pool.keys) where key.hasPrefix(prefix) {
-                if let entries = pool.removeValue(forKey: key) {
+        func evict(ip: String, scheme: String? = nil) {
+            for key in Array(pool.keys) {
+                let matches: Bool
+                if let scheme {
+                    matches = key.hasPrefix("\(scheme):\(ip):")
+                } else {
+                    matches = key.contains(":\(ip):")
+                }
+                if matches, let entries = pool.removeValue(forKey: key) {
                     for entry in entries {
                         entry.connection.cancel()
                     }
@@ -1741,6 +1790,7 @@ public final class NetworkTransport: Sendable {
 
     /// Streams a file upload over cleartext HTTP via `NWConnection` (for Tailscale ATS bypass),
     /// reporting chunk-level upload progress (0...0.95) without buffering the entire file in memory.
+    @concurrent
     public func uploadCleartextHTTP(
         request: URLRequest,
         fileURL: URL,
@@ -1781,6 +1831,7 @@ public final class NetworkTransport: Sendable {
 
     /// Streams a file upload over HTTPS via Cloudflare Anycast acceleration (`NWConnection` + TLS + SNI),
     /// reporting 32 KB chunk-level upload progress (0...0.95) without URLSession's 1–2 MB chunk buffering.
+    @concurrent
     public func uploadCloudflareAcceleratedHTTPS(
         request: URLRequest,
         fileURL: URL,
@@ -1834,6 +1885,7 @@ public final class NetworkTransport: Sendable {
         return (data, decorateResponse(response, url: req.url, authenticatedRequest: Self.hasAuthCredentials(req), requestEpoch: reqEpoch))
     }
 
+    @concurrent
     private static func streamFileUpload(
         connection: NWConnection,
         request: URLRequest,
@@ -1879,6 +1931,7 @@ public final class NetworkTransport: Sendable {
     /// Streams a file download over cleartext HTTP via `NWConnection` (for Tailscale ATS bypass),
     /// writing incoming chunks directly to a temporary file on disk and reporting throttled progress
     /// without buffering large files in memory.
+    @concurrent
     public func downloadCleartextHTTP(
         request: URLRequest,
         reqEpoch: UInt64? = nil,
@@ -2066,31 +2119,104 @@ public final class NetworkTransport: Sendable {
         guard !bareHost.isEmpty, Self.isLocalOrPrivateHost(bareHost), let port = NWEndpoint.Port(rawValue: UInt16(url.port ?? 80)) else {
             throw URLError(.appTransportSecurityRequiresSecureConnection)
         }
-        
-        let connection = NWConnection(host: NWEndpoint.Host(bareHost), port: port, using: .tcp)
-        try await Self.waitUntilReady(connection, timeout: request.timeoutInterval > 0 ? min(request.timeoutInterval, 15) : 8)
-        defer { connection.cancel() }
-        
-        let payload = HTTP11Codec.buildRequest(request, url: url, bareHost: bareHost, keepAlive: false)
-        try await Self.sendAll(connection, payload)
-        let (raw, _) = try await Self.receiveHTTPMessage(connection, timeout: request.timeoutInterval > 0 ? max(request.timeoutInterval, 30) : 30)
-        return try HTTP11Codec.parseResponse(raw, url: url)
+
+        let isHead = (request.httpMethod ?? "GET").uppercased() == "HEAD"
+        let connectTimeout = request.timeoutInterval > 0 ? min(request.timeoutInterval, 15) : 8
+        let responseTimeout = request.timeoutInterval > 0 ? max(request.timeoutInterval, 30) : 30
+
+        for attempt in 0..<2 {
+            // Reuse idle keep-alive sockets on attempt 0; on retry (or HEAD), open a guaranteed-fresh socket.
+            let (connection, isReused): (NWConnection, Bool)
+            if attempt == 0 && !isHead {
+                (connection, isReused) = await AcceleratedConnectionPool.shared.acquire(
+                    ip: bareHost, host: bareHost, port: port, parameters: .tcp, scheme: "http"
+                )
+            } else {
+                connection = NWConnection(host: NWEndpoint.Host(bareHost), port: port, using: .tcp)
+                isReused = false
+            }
+
+            if !isReused {
+                do {
+                    try await Self.waitUntilReady(connection, timeout: connectTimeout)
+                } catch {
+                    connection.cancel()
+                    throw error
+                }
+            }
+
+            let payload = HTTP11Codec.buildRequest(request, url: url, bareHost: bareHost, keepAlive: !isHead)
+            var requestDispatched = false
+            do {
+                try await Self.sendAll(connection, payload)
+                requestDispatched = true
+                let (raw, mustClose) = try await Self.receiveHTTPMessage(connection, timeout: responseTimeout)
+                let (data, response) = try HTTP11Codec.parseResponse(raw, url: url)
+
+                let canReuse: Bool
+                if isHead || mustClose {
+                    canReuse = false
+                } else if let http = response as? HTTPURLResponse,
+                          let connHeader = http.value(forHTTPHeaderField: "Connection"),
+                          connHeader.lowercased().contains("close") {
+                    canReuse = false
+                } else {
+                    canReuse = true
+                }
+
+                await AcceleratedConnectionPool.shared.release(
+                    connection: connection,
+                    ip: bareHost,
+                    host: bareHost,
+                    port: port,
+                    canReuse: canReuse,
+                    scheme: "http"
+                )
+                return (data, response)
+            } catch {
+                connection.cancel()
+                let isTimedOut = (error as? URLError)?.code == .timedOut
+                let isCancelled = (error is CancellationError) || (error as? URLError)?.code == .cancelled
+                if isCancelled {
+                    throw error
+                }
+                if isReused && attempt == 0 && !isTimedOut && (!requestDispatched || Self.isIdempotentForTransientRetry(request)) {
+                    // Evict sibling idle sockets to the same peer that may have aged out together.
+                    await AcceleratedConnectionPool.shared.evict(ip: bareHost, scheme: "http")
+                    continue
+                }
+                throw error
+            }
+        }
+
+        throw URLError(.cannotConnectToHost)
     }
-    
+
+    private struct TimerGateState: @unchecked Sendable {
+        var finished = false
+        var timeoutWorkItem: DispatchWorkItem?
+        var onTimeout: (() -> Void)?
+    }
+
     private static func waitUntilReady(_ connection: NWConnection, timeout: TimeInterval) async throws {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                let finished = OSAllocatedUnfairLock(initialState: false)
+                let gate = OSAllocatedUnfairLock(initialState: TimerGateState())
                 @Sendable func complete(_ result: Result<Void, Error>) {
-                    let go = finished.withLock { flag -> Bool in
-                        if flag { return false }
-                        flag = true
-                        return true
+                    let (go, workItem) = gate.withLock { st -> (Bool, DispatchWorkItem?) in
+                        if st.finished { return (false, nil) }
+                        st.finished = true
+                        let item = st.timeoutWorkItem
+                        st.timeoutWorkItem = nil
+                        st.onTimeout = nil
+                        return (true, item)
                     }
                     guard go else { return }
+                    workItem?.cancel()
+                    connection.stateUpdateHandler = nil
                     cont.resume(with: result)
                 }
-                
+
                 connection.stateUpdateHandler = { state in
                     switch state {
                     case .ready:
@@ -2104,17 +2230,30 @@ public final class NetworkTransport: Sendable {
                     }
                 }
                 connection.start(queue: DispatchQueue.global(qos: .userInitiated))
-                
-                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) {
-                    let timedOut = finished.withLock { flag -> Bool in
-                        if flag { return false }
-                        flag = true
-                        return true
+
+                let workItem = DispatchWorkItem {
+                    let action = gate.withLock { st -> (() -> Void)? in
+                        if st.finished { return nil }
+                        st.finished = true
+                        st.timeoutWorkItem = nil
+                        let cb = st.onTimeout
+                        st.onTimeout = nil
+                        return cb
                     }
-                    if timedOut {
+                    action?()
+                }
+                let shouldSchedule = gate.withLock { st -> Bool in
+                    if st.finished { return false }
+                    st.timeoutWorkItem = workItem
+                    st.onTimeout = {
+                        connection.stateUpdateHandler = nil
                         connection.cancel()
                         cont.resume(throwing: URLError(.timedOut))
                     }
+                    return true
+                }
+                if shouldSchedule {
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout, execute: workItem)
                 }
             }
         } onCancel: {
@@ -2143,14 +2282,18 @@ public final class NetworkTransport: Sendable {
     private static func receiveChunk(_ connection: NWConnection, timeout: TimeInterval) async throws -> Data {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
-                let finished = OSAllocatedUnfairLock(initialState: false)
+                let gate = OSAllocatedUnfairLock(initialState: TimerGateState())
                 @Sendable func complete(_ result: Result<Data, Error>) {
-                    let go = finished.withLock { flag -> Bool in
-                        if flag { return false }
-                        flag = true
-                        return true
+                    let (go, workItem) = gate.withLock { st -> (Bool, DispatchWorkItem?) in
+                        if st.finished { return (false, nil) }
+                        st.finished = true
+                        let item = st.timeoutWorkItem
+                        st.timeoutWorkItem = nil
+                        st.onTimeout = nil
+                        return (true, item)
                     }
                     guard go else { return }
+                    workItem?.cancel()
                     cont.resume(with: result)
                 }
 
@@ -2162,16 +2305,28 @@ public final class NetworkTransport: Sendable {
                     }
                 }
 
-                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) {
-                    let timedOut = finished.withLock { flag -> Bool in
-                        if flag { return false }
-                        flag = true
-                        return true
+                let workItem = DispatchWorkItem {
+                    let action = gate.withLock { st -> (() -> Void)? in
+                        if st.finished { return nil }
+                        st.finished = true
+                        st.timeoutWorkItem = nil
+                        let cb = st.onTimeout
+                        st.onTimeout = nil
+                        return cb
                     }
-                    if timedOut {
+                    action?()
+                }
+                let shouldSchedule = gate.withLock { st -> Bool in
+                    if st.finished { return false }
+                    st.timeoutWorkItem = workItem
+                    st.onTimeout = {
                         connection.cancel()
                         cont.resume(throwing: URLError(.timedOut))
                     }
+                    return true
+                }
+                if shouldSchedule {
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout, execute: workItem)
                 }
             }
         } onCancel: {
@@ -2198,7 +2353,7 @@ public final class NetworkTransport: Sendable {
                 throw URLError(.dataLengthExceedsMaximum)
             }
             if accumulator.append(chunk) {
-                return (accumulator.buffer, accumulator.isUntilClose)
+                return (accumulator.buffer, accumulator.isUntilClose || accumulator.hasTrailingBytes)
             }
             if chunk.isEmpty {
                 if accumulator.buffer.isEmpty {
@@ -2210,9 +2365,70 @@ public final class NetworkTransport: Sendable {
     }
 }
 
-// MARK: - File Download Progress Delegate
+// MARK: - Shared File Download Session & Per-Task Progress Handler
 
-private final class FileDownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+private nonisolated final class SharedFileDownloadSession: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let handlersLock = OSAllocatedUnfairLock(initialState: [Int: FileDownloadTaskHandler]())
+    private let sessionLock = OSAllocatedUnfairLock<URLSession?>(initialState: nil)
+
+    override init() {
+        super.init()
+        // A plain reusable session: background sessions are scheduled by nsurlsessiond out of process,
+        // which adds start-up latency to user-awaited preview downloads; reusing one session keeps
+        // HTTP/2 & TLS session tickets warm across consecutive media/file downloads.
+        let config = URLSessionConfiguration.default
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 900
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.httpCookieStorage = nil
+        config.protocolClasses = [DemoURLProtocol.self] + (config.protocolClasses ?? [])
+        let created = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        sessionLock.withLock { $0 = created }
+    }
+
+    private var session: URLSession {
+        sessionLock.withLock { $0! }
+    }
+
+    func makeDownloadTask(with request: URLRequest, handler: FileDownloadTaskHandler) -> URLSessionDownloadTask {
+        let task = session.downloadTask(with: request)
+        handlersLock.withLock { map in
+            map[task.taskIdentifier] = handler
+        }
+        return task
+    }
+
+    func unregister(taskIdentifier: Int) {
+        handlersLock.withLock { map in
+            _ = map.removeValue(forKey: taskIdentifier)
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        let handler = handlersLock.withLock { $0[downloadTask.taskIdentifier] }
+        handler?.handleWriteData(
+            downloadTask: downloadTask,
+            bytesWritten: bytesWritten,
+            totalBytesWritten: totalBytesWritten,
+            totalBytesExpectedToWrite: totalBytesExpectedToWrite
+        )
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        let handler = handlersLock.withLock { $0[downloadTask.taskIdentifier] }
+        handler?.handleDidFinishDownloading(downloadTask: downloadTask, location: location)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let handler = handlersLock.withLock { $0.removeValue(forKey: task.taskIdentifier) }
+        handler?.handleDidComplete(task: task, error: error)
+    }
+}
+
+private nonisolated final class FileDownloadTaskHandler: @unchecked Sendable {
     let onProgress: (@Sendable (Double, Int64, Int64) -> Void)?
     private let lock = NSLock()
     private var continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>?
@@ -2265,7 +2481,7 @@ private final class FileDownloadProgressDelegate: NSObject, URLSessionDownloadDe
         return accepted
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+    func handleWriteData(downloadTask: URLSessionDownloadTask, bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let onProgress = onProgress else { return }
         if let httpResp = downloadTask.response as? HTTPURLResponse,
            !(200...299).contains(httpResp.statusCode) {
@@ -2298,7 +2514,7 @@ private final class FileDownloadProgressDelegate: NSObject, URLSessionDownloadDe
         }
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+    func handleDidFinishDownloading(downloadTask: URLSessionDownloadTask, location: URL) {
         guard let httpResp = downloadTask.response as? HTTPURLResponse else {
             finish(with: .failure(URLError(.badServerResponse)))
             return
@@ -2323,7 +2539,7 @@ private final class FileDownloadProgressDelegate: NSObject, URLSessionDownloadDe
         }
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    func handleDidComplete(task: URLSessionTask, error: Error?) {
         if let error = error {
             finish(with: .failure(error))
         } else if let httpResp = task.response as? HTTPURLResponse, httpResp.statusCode == 304 {

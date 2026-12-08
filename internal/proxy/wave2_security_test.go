@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,7 @@ func TestWave2_ZipPrivateCacheAndTransferLimits(t *testing.T) {
 	}
 	dataDir := t.TempDir()
 	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
 	t.Setenv("MULTIGRAVITY_DATA_DIR", dataDir)
 	resetWorkspaceRootsForTest()
 	t.Cleanup(resetWorkspaceRootsForTest)
@@ -70,11 +72,13 @@ func TestWave2_ZipPrivateCacheAndTransferLimits(t *testing.T) {
 	if !strings.HasPrefix(matPath, wantDir+string(filepath.Separator)) {
 		t.Fatalf("materialized path %q is not inside private cache dir %q", matPath, wantDir)
 	}
-	if dirInfo, err := os.Stat(wantDir); err != nil || dirInfo.Mode().Perm() != 0o700 {
-		t.Fatalf("cache dir perm = %v err=%v, want 0700", dirInfo, err)
-	}
-	if fileInfo, err := os.Stat(matPath); err != nil || fileInfo.Mode().Perm() != 0o600 {
-		t.Fatalf("materialized file perm = %v err=%v, want 0600", fileInfo, err)
+	if runtime.GOOS != "windows" {
+		if dirInfo, err := os.Stat(wantDir); err != nil || dirInfo.Mode().Perm() != 0o700 {
+			t.Fatalf("cache dir perm = %v err=%v, want 0700", dirInfo, err)
+		}
+		if fileInfo, err := os.Stat(matPath); err != nil || fileInfo.Mode().Perm() != 0o600 {
+			t.Fatalf("materialized file perm = %v err=%v, want 0600", fileInfo, err)
+		}
 	}
 
 	// 2. Enforce preview limit (5 MiB) and download limit (10 MiB) on HandleZipEntry -> 413
@@ -128,6 +132,7 @@ func TestWave2_ZipPrivateCacheAndTransferLimits(t *testing.T) {
 func TestWave2_UnifiedGeminiConfigLockAndAtomicWrite(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	cfgPath := resolveLocalGeminiConfigPath()
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		t.Fatal(err)
@@ -175,12 +180,14 @@ func TestWave2_UnifiedGeminiConfigLockAndAtomicWrite(t *testing.T) {
 	if doc["existing"] != "keep" {
 		t.Fatalf("unrelated key lost during concurrent mutations: %v", doc["existing"])
 	}
-	fi, err := os.Stat(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("config.json perm = %o, want 0600", fi.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Fatalf("config.json perm = %o, want 0600", fi.Mode().Perm())
+		}
 	}
 	entries, _ := os.ReadDir(filepath.Dir(cfgPath))
 	for _, e := range entries {
@@ -248,6 +255,7 @@ func TestWave2_HostPolicyEnvSwitches(t *testing.T) {
 	t.Run("MGY_DISABLE_TURBO", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
 		t.Setenv("MGY_DISABLE_TURBO", "1")
 		var permHits atomic.Int32
 		p, _ := newPhase4MockProxy(t, func(w http.ResponseWriter, r *http.Request) {
@@ -272,6 +280,8 @@ func TestWave2_HostPolicyEnvSwitches(t *testing.T) {
 			{"/api/exa.language_server_pb.LanguageServerService/UpdatePermissionSettings", `{"preset":"AGENT_PERMISSION_PRESET_TURBO"}`},
 			{"/api/exa.language_server_pb.LanguageServerService/UpdatePermissionSettings", `{"preset":"AGENT_PERMISSION_PRESET_AUTO"}`},
 			{"/api/exa.language_server_pb.LanguageServerService/UpdatePermissionSettings", `{"settings":{"autoExecutionPolicy":"CASCADE_COMMANDS_AUTO_EXECUTION_TURBO"}}`},
+			{"/api/exa.language_server_pb.LanguageServerService/UpdatePermissionSettings", `{"settings":{"autoExecutionPolicy":"CASCADE_COMMANDS_AUTO_EXECUTION_EAGER"}}`},
+			{"/api/exa.language_server_pb.LanguageServerService/UpdatePermissionSettings", `{"settings":{"nonWorkspaceFileAccessPolicy":"AGENT_SETTING_POLICY_ALLOW"}}`},
 			{"/api/exa.language_server_pb.LanguageServerService/UpdatePermissionSettings", `not-json-binary-bypass`},
 			{"/api/exa.language_server_pb.LanguageServerService/UpdateConversationAnnotations", `{"cascadeIds":["11111111-2222-3333-4444-555555555555"],"annotations":{"permissionPreset":"AGENT_PERMISSION_PRESET_TURBO"}}`},
 		}

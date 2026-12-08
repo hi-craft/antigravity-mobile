@@ -1,8 +1,10 @@
 package e2ee
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -31,6 +33,7 @@ type WSOpenFrame struct {
 var e2eeWSUpgrader = websocket.Upgrader{
 	ReadBufferSize:  32 << 10,
 	WriteBufferSize: 32 << 10,
+	WriteBufferPool: &sync.Pool{},
 	CheckOrigin:     func(r *http.Request) bool { return true },
 }
 
@@ -46,8 +49,8 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		writeE2EEError(w, http.StatusUnauthorized, "missing_e2ee_device")
 		return
 	}
-	key, ok := h.LookupKey(deviceID)
-	if !ok || len(key) != KeySize {
+	aead, ok := h.lookupAEAD(deviceID)
+	if !ok || aead == nil {
 		writeE2EEError(w, http.StatusUnauthorized, "unknown_e2ee_device")
 		return
 	}
@@ -93,7 +96,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 
-	openPlain, err := Decrypt(key, frame0, FrameAAD(deviceID, "ws-open"))
+	openPlain, err := DecryptWithAEAD(aead, frame0, FrameAAD(deviceID, "ws-open"))
 	if err != nil {
 		h.recordDecryptFailure(r, deviceID)
 		_ = outerWS.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "e2ee_open_decrypt_failed"))
@@ -167,10 +170,10 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2.5. Track authenticated E2EE WebSocket under deviceID for instant revocation teardown.
-	// Re-check LookupKey after registering so concurrent RemoveDevice/ClearAll cannot slip through.
+	// Re-check lookupAEAD after registering so concurrent RemoveDevice/ClearAll cannot slip through.
 	unregisterWS := h.registerWS(deviceID, outerWS)
 	defer unregisterWS()
-	if curKey, ok := h.LookupKey(deviceID); !ok || len(curKey) != KeySize {
+	if curAEAD, ok := h.lookupAEAD(deviceID); !ok || curAEAD == nil {
 		_ = outerWS.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "device_revoked"))
 		return
 	}
@@ -221,7 +224,11 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	innerHeaders.Set("X-Forwarded-Proto", "https")
 
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second, Subprotocols: subprotocols}
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 10 * time.Second,
+		Subprotocols:     subprotocols,
+		WriteBufferPool:  e2eeWSUpgrader.WriteBufferPool,
+	}
 	innerWS, resp, err := dialer.Dial("ws://"+localAddr+openReq.Path, innerHeaders)
 	if err != nil {
 		code := websocket.CloseInternalServerErr
@@ -261,26 +268,40 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 
 	errCh := make(chan error, 2)
 
-	// Client -> Local Gateway (decrypt)
+	// Client -> Local Gateway (decrypt in-place using pooled buffers)
+	trimmedDevID := strings.TrimSpace(deviceID)
+	staticC2SAAD := FrameAAD(trimmedDevID, "ws-c2s")
 	go func() {
 		var c2sSeq uint64
+		var aadScratch [128]byte
 		for {
-			msgType, encData, rErr := outerWS.ReadMessage()
+			msgType, reader, rErr := outerWS.NextReader()
 			if rErr != nil {
 				errCh <- rErr
 				return
 			}
 			_ = outerWS.SetReadDeadline(time.Now().Add(e2eeWSReadTimeout))
 			if msgType != websocket.BinaryMessage {
+				_, _ = io.Copy(io.Discard, reader)
 				continue
 			}
-			aad := FrameAAD(deviceID, "ws-c2s")
+			inBuf, releaseIn := getE2EEBuf(e2eePoolMediumCap)
+			buf := bytes.NewBuffer(inBuf)
+			if _, copyErr := buf.ReadFrom(reader); copyErr != nil {
+				releaseIn()
+				errCh <- copyErr
+				return
+			}
+			encData := buf.Bytes()
+
+			aad := staticC2SAAD
 			if useSeq {
-				aad = FrameSeqAAD(deviceID, "ws-c2s", c2sSeq)
+				aad = appendFrameSeqAAD(aadScratch[:0], trimmedDevID, "ws-c2s", c2sSeq)
 				c2sSeq++
 			}
-			plain, dErr := Decrypt(key, encData, aad)
+			plain, dErr := DecryptWithAEADInPlace(aead, encData, aad)
 			if dErr != nil || len(plain) < 1 {
+				releaseIn()
 				reason := "e2ee_decrypt_failed"
 				if dErr != nil {
 					h.recordDecryptFailure(r, deviceID)
@@ -306,6 +327,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 			_ = innerWS.SetWriteDeadline(time.Now().Add(15 * time.Second))
 			wErr := innerWS.WriteMessage(innerType, plain[1:])
 			innerWriteMu.Unlock()
+			releaseIn()
 			if wErr != nil {
 				errCh <- wErr
 				return
@@ -313,36 +335,58 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Local Gateway -> Client (encrypt, with optional RFC 1951 raw deflate when negotiated in Frame 0)
+	// Local Gateway -> Client (read directly after [12B nonce | 1B type] header into pooled buffer
+	// and seal in-place, with optional RFC 1951 raw deflate when negotiated in Frame 0).
 	wsAllowFlate := headerContainsToken(openReq.Enc, "flate")
+	staticS2CAAD := FrameAAD(trimmedDevID, "ws-s2c")
 	go func() {
 		var s2cSeq uint64
+		var aadScratch [128]byte
+		overhead := aead.Overhead()
 		for {
-			msgType, rawData, rErr := innerWS.ReadMessage()
+			msgType, reader, rErr := innerWS.NextReader()
 			if rErr != nil {
 				errCh <- rErr
 				return
 			}
-			var buf []byte
-			if wsAllowFlate && len(rawData) >= compressMinBytes {
-				if comp, ok := deflateRaw(rawData); ok {
-					buf = make([]byte, 1+len(comp))
-					buf[0] = byte(msgType) | wsCompressedFlag
-					copy(buf[1:], comp)
-				}
+			rawPoolBuf, releaseRaw := getE2EEBuf(e2eePoolMediumCap)
+			rawPoolBuf = rawPoolBuf[:NonceSize+1]
+			rawPoolBuf[NonceSize] = byte(msgType)
+			buf := bytes.NewBuffer(rawPoolBuf)
+			if _, copyErr := buf.ReadFrom(reader); copyErr != nil {
+				releaseRaw()
+				errCh <- copyErr
+				return
 			}
-			if buf == nil {
-				buf = make([]byte, 1+len(rawData))
-				buf[0] = byte(msgType)
-				copy(buf[1:], rawData)
-			}
-			aad := FrameAAD(deviceID, "ws-s2c")
+			frameBuf := buf.Bytes()
+			rawLen := len(frameBuf) - (NonceSize + 1)
+
+			aad := staticS2CAAD
 			if useSeq {
-				aad = FrameSeqAAD(deviceID, "ws-s2c", s2cSeq)
+				aad = appendFrameSeqAAD(aadScratch[:0], trimmedDevID, "ws-s2c", s2cSeq)
 				s2cSeq++
 			}
-			enc, eErr := Encrypt(key, buf, aad)
+
+			var enc []byte
+			var eErr error
+			releaseOut := releaseRaw
+			if wsAllowFlate && rawLen >= compressMinBytes {
+				compPoolBuf, releaseComp := getE2EEBuf(NonceSize + 1 + rawLen/2 + 64 + overhead)
+				compPoolBuf = compPoolBuf[:NonceSize+1]
+				compPoolBuf[NonceSize] = byte(msgType) | wsCompressedFlag
+				if compOut, ok := deflateRawInto(compPoolBuf, frameBuf[NonceSize+1:]); ok {
+					releaseRaw()
+					releaseOut = releaseComp
+					enc, eErr = sealInPlaceWithNoncePrefix(aead, compOut, aad)
+				} else {
+					releaseComp()
+					enc, eErr = sealInPlaceWithNoncePrefix(aead, frameBuf, aad)
+				}
+			} else {
+				enc, eErr = sealInPlaceWithNoncePrefix(aead, frameBuf, aad)
+			}
 			if eErr != nil {
+				releaseOut()
 				errCh <- eErr
 				return
 			}
@@ -350,6 +394,7 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 			_ = outerWS.SetWriteDeadline(time.Now().Add(15 * time.Second))
 			wErr := outerWS.WriteMessage(websocket.BinaryMessage, enc)
 			outerWriteMu.Unlock()
+			releaseOut()
 			if wErr != nil {
 				errCh <- wErr
 				return

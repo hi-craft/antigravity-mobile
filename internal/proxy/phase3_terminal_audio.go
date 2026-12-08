@@ -183,15 +183,15 @@ func (p *Proxy) HandleTerminalStream(w http.ResponseWriter, r *http.Request) {
 	defer close(doneCh)
 
 	// Drain client control/close frames so disconnecting clients cancel the upstream HTTP/2 stream immediately.
-	go func() {
+	safeGo("terminalWS.readPump", func() {
+		defer cancel()
 		for {
 			if _, _, readErr := conn.ReadMessage(); readErr != nil {
-				cancel()
 				return
 			}
 			_ = conn.SetReadDeadline(time.Now().Add(70 * time.Second))
 		}
-	}()
+	})
 
 	var writeMu sync.Mutex
 	writeJSONMsg := func(v interface{}) error {
@@ -207,7 +207,7 @@ func (p *Proxy) HandleTerminalStream(w http.ResponseWriter, r *http.Request) {
 		return conn.WriteMessage(msgType, payload)
 	}
 
-	go func() {
+	safeGo("terminalWS.ping", func() {
 		pingTicker := time.NewTicker(20 * time.Second)
 		defer pingTicker.Stop()
 		for {
@@ -223,7 +223,7 @@ func (p *Proxy) HandleTerminalStream(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	}()
+	})
 
 	frame, _ := buildConnectFrame(map[string]interface{}{
 		"terminalId": terminalID,
@@ -246,6 +246,7 @@ func (p *Proxy) HandleTerminalStream(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
+	lastTitle := ""
 	for {
 		flag, body, err := readConnectEnvelope(resp.Body)
 		if err != nil {
@@ -258,6 +259,11 @@ func (p *Proxy) HandleTerminalStream(w http.ResponseWriter, r *http.Request) {
 		if err := writeRawMsg(websocket.TextMessage, body); err != nil {
 			cancel()
 			break
+		}
+		// Antigravity 2.39.0: forward live dynamic terminal titles (explicit field or OSC 0/2 sequence).
+		if title := extractTerminalStreamTitle(body); title != "" && title != lastTitle {
+			lastTitle = title
+			_ = writeJSONMsg(map[string]interface{}{"type": "title", "title": title})
 		}
 	}
 }
@@ -526,7 +532,7 @@ func (p *Proxy) HandleAudioDictate(w http.ResponseWriter, r *http.Request) {
 
 	pingStop := make(chan struct{})
 	defer close(pingStop)
-	go func() {
+	safeGo("dictateWS.ping", func() {
 		pingTicker := time.NewTicker(20 * time.Second)
 		defer pingTicker.Stop()
 		for {
@@ -543,7 +549,7 @@ func (p *Proxy) HandleAudioDictate(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	}()
+	})
 
 	frame, _ := buildConnectFrame(map[string]interface{}{
 		"cascadeId":  cascadeID,
@@ -572,7 +578,7 @@ func (p *Proxy) HandleAudioDictate(w http.ResponseWriter, r *http.Request) {
 
 	sessionCh := make(chan string, 1)
 	doneCh := make(chan struct{})
-	go func() {
+	safeGo("dictateWS.upstreamReader", func() {
 		defer close(doneCh)
 		defer cancel()
 		sentSession := false
@@ -618,7 +624,7 @@ func (p *Proxy) HandleAudioDictate(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-	}()
+	})
 
 	var sessionID string
 	var seq int64

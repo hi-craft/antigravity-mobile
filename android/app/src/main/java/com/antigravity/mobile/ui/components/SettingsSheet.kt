@@ -70,6 +70,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.antigravity.mobile.data.model.GeminiApiKeyStatusResponse
+import com.antigravity.mobile.data.model.HookEntrySummaryDto
+import com.antigravity.mobile.data.model.HooksListResponseDto
 import com.antigravity.mobile.data.model.ModelDefaults
 import com.antigravity.mobile.data.model.ModelOption
 import com.antigravity.mobile.data.model.ModelsResponse
@@ -80,6 +83,7 @@ import com.antigravity.mobile.data.service.AppUpdateInstaller
 import com.antigravity.mobile.data.service.AppUpdateParser
 import com.antigravity.mobile.data.service.AppUpdateState
 import com.antigravity.mobile.data.service.ConnectionManager
+import com.antigravity.mobile.data.service.DemoGateway
 import com.antigravity.mobile.data.service.DiagnosticHopResult
 import com.antigravity.mobile.data.service.E2eeCrypto
 import com.antigravity.mobile.data.service.ErrorDiagnostics
@@ -96,7 +100,11 @@ import com.antigravity.mobile.data.service.fetchAIAssistLogs
 import com.antigravity.mobile.data.service.fetchDesktopUpdateStatus
 import com.antigravity.mobile.data.service.fetchFileTransferLimits
 import com.antigravity.mobile.data.service.fetchGatewaySelfUpdateStatus
+import com.antigravity.mobile.data.service.fetchGeminiApiKeyStatus
+import com.antigravity.mobile.data.service.fetchLifecycleHooks
 import com.antigravity.mobile.data.service.fetchPermissionSettings
+import com.antigravity.mobile.data.service.setGeminiApiKey
+import com.antigravity.mobile.data.service.toggleLifecycleHook
 import com.antigravity.mobile.data.service.updateFileTransferLimits
 import com.antigravity.mobile.data.service.updatePermissionPreset
 import com.antigravity.mobile.ui.theme.AntigravityTheme
@@ -109,6 +117,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -176,6 +185,7 @@ fun SettingsSheet(
     onCreateAutomationWithPrompt: (() -> Unit)? = null,
     onLoadModels: suspend () -> Result<ModelsResponse> = { Result.failure(IllegalStateException("未提供模型目录".loc)) },
     onSaveFavoriteModels: ((String, String) -> Unit)? = null,
+    onSaveOrchestratorExecutorModel: ((String) -> Unit)? = null,
     onAddGateway: (() -> Unit)? = null
 ) {
     var showUnpairAlert by remember { mutableStateOf(false) }
@@ -638,7 +648,8 @@ fun SettingsSheet(
                                             onPromptClearCache = { showClearCacheAlert = true },
                                             onOpenMcpSkills = { showMcpSkillsSheet = true },
                                             onLoadModels = onLoadModels,
-                                            onSaveFavoriteModels = onSaveFavoriteModels
+                                            onSaveFavoriteModels = onSaveFavoriteModels,
+                                            onSaveOrchestratorExecutorModel = onSaveOrchestratorExecutorModel
                                         )
                                         SettingsSubpage.PAIRED_HOSTS -> PairedHostsSubpageContent(
                                             prefs = prefs,
@@ -679,29 +690,80 @@ fun SettingsSheet(
                                                 val prev = alertPrefs
                                                 alertPrefs = prev.withUpdated(key, value)
                                                 alertPrefsError = null
-                                                if (prefs.isPaired()) {
+                                                if (prefs.isPaired() && !DemoGateway.isEnabled) {
                                                     sheetScope.launch {
                                                         val res = ApiClient.defaultInstance?.updateAlertPreference(key, value)
                                                         if (res != null && res.isSuccess) {
-                                                            alertPrefs = res.getOrThrow()
+                                                            val decoded = res.getOrThrow()
+                                                            if (key.startsWith("desktop_") && !decoded.supportsDesktopActiveMute) {
+                                                                alertPrefs = prev
+                                                                alertPrefsError = alertPrefUnsupportedGatewayError()
+                                                            } else {
+                                                                alertPrefs = decoded
+                                                            }
                                                         } else {
                                                             alertPrefs = prev
-                                                            alertPrefsError = when (L10n.currentLang) {
-                                                                L10n.AppLang.EN -> "Sync failed. Check gateway connection."
-                                                                L10n.AppLang.JA -> "同期に失敗しました。接続を確認してください。"
-                                                                L10n.AppLang.TR -> "Eşitleme başarısız. Ağ geçidi bağlantısını kontrol edin."
-                                                                L10n.AppLang.VI -> "Đồng bộ thất bại. Hãy kiểm tra kết nối Gateway."
-                                                                L10n.AppLang.KO -> "동기화에 실패했어요. 게이트웨이 연결을 확인해 주세요."
-                                                                L10n.AppLang.PT_BR -> "Falha ao sincronizar. Verifique a conexão com o gateway."
-                                                                L10n.AppLang.RU -> "Ошибка синхронизации. Проверьте подключение к шлюзу."
-                                                                L10n.AppLang.ES -> "Error al sincronizar. Verifica la conexión con el gateway."
-                                                                L10n.AppLang.DE -> "Sync fehlgeschlagen. Gateway-Verbindung prüfen."
-                                                                L10n.AppLang.FR -> "Échec de synchronisation. Vérifiez la connexion au gateway."
-                                                                L10n.AppLang.ID -> "Sinkronisasi gagal. Periksa koneksi gateway."
-                                                                L10n.AppLang.TH -> "ซิงก์ไม่สำเร็จ โปรดตรวจสอบการเชื่อมต่อเกตเวย์"
-                                                                L10n.AppLang.ZH_HANT -> "同步失敗，請檢查閘道連線"
-                                                                L10n.AppLang.ZH -> "同步失败，请检查网关连接"
+                                                            alertPrefsError = alertPrefSyncFailedError()
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onUpdateDesktopIdle = { seconds ->
+                                                val prev = alertPrefs
+                                                alertPrefs = prev.withUpdatedInt("desktop_idle_seconds", seconds)
+                                                alertPrefsError = null
+                                                if (prefs.isPaired() && !DemoGateway.isEnabled) {
+                                                    sheetScope.launch {
+                                                        val res = ApiClient.defaultInstance?.updateAlertPreference("desktop_idle_seconds", seconds)
+                                                        if (res != null && res.isSuccess) {
+                                                            val decoded = res.getOrThrow()
+                                                            if (!decoded.supportsDesktopActiveMute) {
+                                                                alertPrefs = prev
+                                                                alertPrefsError = alertPrefUnsupportedGatewayError()
+                                                            } else {
+                                                                alertPrefs = decoded
                                                             }
+                                                        } else {
+                                                            alertPrefs = prev
+                                                            alertPrefsError = alertPrefSyncFailedError()
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onOpenDesktopApprovalStrategy = {
+                                                openSubpage(SettingsSubpage.DESKTOP_APPROVAL_STRATEGY)
+                                            }
+                                        )
+                                        SettingsSubpage.DESKTOP_APPROVAL_STRATEGY -> DesktopApprovalStrategySubpageContent(
+                                            alertPrefs = alertPrefs,
+                                            syncError = alertPrefsError,
+                                            onSelectStrategy = { muteApprovals, delaySeconds ->
+                                                val prev = alertPrefs
+                                                alertPrefs = prev.withUpdatedDesktopApprovalStrategy(muteApprovals, delaySeconds)
+                                                alertPrefsError = null
+                                                if (prefs.isPaired() && !DemoGateway.isEnabled) {
+                                                    sheetScope.launch {
+                                                        val fields = buildMap<String, JsonPrimitive> {
+                                                            put("desktop_active_mute_approvals", JsonPrimitive(muteApprovals))
+                                                            if (delaySeconds != null) {
+                                                                put("desktop_approval_delay_seconds", JsonPrimitive(delaySeconds))
+                                                            }
+                                                        }
+                                                        val res = ApiClient.defaultInstance?.updateAlertPreferences(fields)
+                                                        if (res != null && res.isSuccess) {
+                                                            val decoded = res.getOrThrow()
+                                                            if (!decoded.supportsDesktopActiveMute) {
+                                                                alertPrefs = prev
+                                                                alertPrefsError = alertPrefUnsupportedGatewayError()
+                                                            } else if (delaySeconds != null && !decoded.supportsDesktopApprovalDelay) {
+                                                                alertPrefs = decoded
+                                                                alertPrefsError = alertPrefUnsupportedDelayError()
+                                                            } else {
+                                                                alertPrefs = decoded
+                                                            }
+                                                        } else {
+                                                            alertPrefs = prev
+                                                            alertPrefsError = alertPrefSyncFailedError()
                                                         }
                                                     }
                                                 }
@@ -759,6 +821,8 @@ fun SettingsSheet(
                                             initialDesktopStatus = desktopUpdateStatus,
                                             initialGatewayStatus = gatewayUpdateStatus,
                                             refreshSignal = hostUpdatesRefreshSignal,
+                                            connectionManager = connectionManager,
+                                            prefs = prefs,
                                             onBusyChange = { isHostUpdatesBusy = it },
                                             onStatusUpdated = { dSt, gSt ->
                                                 if (dSt != null) desktopUpdateStatus = dSt
@@ -1029,7 +1093,8 @@ private fun MainSettingsContent(
     onPromptClearCache: () -> Unit,
     onOpenMcpSkills: () -> Unit,
     onLoadModels: suspend () -> Result<ModelsResponse>,
-    onSaveFavoriteModels: ((String, String) -> Unit)? = null
+    onSaveFavoriteModels: ((String, String) -> Unit)? = null,
+    onSaveOrchestratorExecutorModel: ((String) -> Unit)? = null
 ) {
     val colors = AntigravityTheme.colors
     val localContext = LocalContext.current
@@ -1164,8 +1229,25 @@ private fun MainSettingsContent(
         ?: gwProfiles.firstOrNull()?.resolvedDisplayName
         ?: gatewayDesc
 
+    var settingsSearchQuery by remember { mutableStateOf("") }
+    var showGeminiKeyDialog by remember { mutableStateOf(false) }
+    var showHooksDialog by remember { mutableStateOf(false) }
+    var geminiKeyStatus by remember { mutableStateOf<GeminiApiKeyStatusResponse?>(null) }
+    var hooksCount by remember { mutableStateOf<Int?>(null) }
+
     LaunchedEffect(Unit) {
         connectionManager.probeEndpoints(prefs)
+    }
+
+    LaunchedEffect(isPaired, isDemoMode) {
+        if (isPaired && !isDemoMode) {
+            ApiClient.defaultInstance?.fetchGeminiApiKeyStatus()?.onSuccess { st ->
+                geminiKeyStatus = st
+            }
+            ApiClient.defaultInstance?.fetchLifecycleHooks()?.onSuccess { res ->
+                hooksCount = res.hooks.size
+            }
+        }
     }
 
     Column(
@@ -1176,6 +1258,110 @@ private fun MainSettingsContent(
             .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
+        // MARK: - 0. Settings Search (2.39.0)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = settingsSearchQuery,
+                onValueChange = { settingsSearchQuery = it },
+                singleLine = true,
+                placeholder = { Text("搜索设置项…".loc, fontSize = 13.5.sp, color = colors.textMuted) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (settingsSearchQuery.isNotEmpty()) {
+                        IconButton(onClick = { settingsSearchQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "清除".loc,
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            val q = settingsSearchQuery.trim().lowercase()
+            if (q.isNotEmpty()) {
+                data class SearchTarget(val label: String, val keywords: String, val action: () -> Unit)
+                val allTargets = buildList {
+                    add(SearchTarget("Agent 权限模式".loc, "permission sandbox turbo auto strict review 权限 沙箱 审批") { onOpenAgentPermissions() })
+                    if (isPaired && !isDemoMode && geminiKeyStatus?.supported == true && geminiKeyStatus?.unsupported != true) {
+                        add(SearchTarget("Gemini API 密钥".loc, "gemini api key byok 密钥 个人") { showGeminiKeyDialog = true })
+                    }
+                    if (isPaired && !isDemoMode) {
+                        add(SearchTarget("生命周期 Hooks".loc, "hooks lifecycle plugin pretooluse fail-open 钩子 插件") { showHooksDialog = true })
+                    }
+                    add(SearchTarget("MCP 工具与技能看板".loc, "mcp skills plugins automations 技能 插件 定时任务") { onOpenMcpSkills() })
+                    add(SearchTarget("智能辅助".loc, "ai assist translate prompt compact rehydrate 翻译 辅助") { onOpenAIAssist() })
+                    if (isPaired && !isDemoMode) {
+                        add(SearchTarget("已配对主机".loc, "paired host gateway device 配对 主机 网关") { onOpenPairedHosts() })
+                    }
+                    add(SearchTarget("网络诊断".loc, "network lan custom url probe diagnostics 网络 诊断 地址") { onOpenNetworkDiagnostics() })
+                    add(SearchTarget("上下文压缩".loc, "compact context memory 压缩 上下文") { onOpenCompactSettings() })
+                    add(SearchTarget("文件与存储".loc, "files storage upload transfer cache 文件 存储 缓存") { onOpenFilesAndStorage() })
+                    add(SearchTarget("提醒类别".loc, "notification alert sound 通知 提醒 声音") { onOpenNotificationAlerts() })
+                    add(SearchTarget("桌面端与网关更新".loc, "update changelog version 更新 版本") { onOpenHostUpdates() })
+                }
+                val hits = allTargets.filter {
+                    it.label.lowercase().contains(q) || it.keywords.contains(q)
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surface)
+                        .border(0.5.dp, colors.border, RoundedCornerShape(12.dp))
+                ) {
+                    if (hits.isEmpty()) {
+                        Text(
+                            text = "未找到匹配的设置项".loc,
+                            color = colors.textMuted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        )
+                    } else {
+                        hits.forEachIndexed { idx, hit ->
+                            if (idx > 0) {
+                                HorizontalDivider(color = colors.separator.copy(alpha = 0.4f), thickness = 0.5.dp)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        settingsSearchQuery = ""
+                                        hit.action()
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = hit.label,
+                                    color = colors.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = null,
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // MARK: - 1. 设备配对与鉴权 (方案 B · 1:1 iOS 对齐)
         val hostCount = gwProfiles.size
         val canManageHosts = isPaired && !isDemoMode
@@ -1613,7 +1799,8 @@ private fun MainSettingsContent(
         DefaultModelSection(
             prefs = prefs,
             onLoadModels = onLoadModels,
-            onSaveFavoriteModels = onSaveFavoriteModels
+            onSaveFavoriteModels = onSaveFavoriteModels,
+            onSaveOrchestratorExecutorModel = onSaveOrchestratorExecutorModel
         )
 
         // MARK: - 4. 扩展与能力（Agent 权限模式二级入口 + MCP 工具与技能看板 + 智能辅助）
@@ -1686,6 +1873,79 @@ private fun MainSettingsContent(
                         tint = colors.textMuted,
                         modifier = Modifier.size(16.dp)
                     )
+                }
+                if (isPaired && !isDemoMode && geminiKeyStatus?.supported == true && geminiKeyStatus?.unsupported != true) {
+                    HorizontalDivider(color = colors.separator.copy(alpha = 0.4f), thickness = 0.5.dp)
+                    val isConfigured = geminiKeyStatus?.isConfigured == true
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showGeminiKeyDialog = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Gemini API 密钥".loc,
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "使用个人 AI Studio API Key 抵扣额度".loc,
+                                color = colors.textMuted,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                        Text(
+                            text = if (isConfigured) "已配置".loc else "未设置".loc,
+                            color = if (isConfigured) colors.accentGreen else colors.textSecondary,
+                            fontSize = 13.5.sp,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                if (isPaired && !isDemoMode) {
+                    HorizontalDivider(color = colors.separator.copy(alpha = 0.4f), thickness = 0.5.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showHooksDialog = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "生命周期 Hooks".loc,
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "全局、工作区与插件只读 Hooks · Fail-Open".loc,
+                                color = colors.textMuted,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                        Text(
+                            text = hooksCount?.let { "%d 项".loc(it) } ?: "查看".loc,
+                            color = colors.textSecondary,
+                            fontSize = 13.5.sp,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
                 HorizontalDivider(color = colors.separator.copy(alpha = 0.4f), thickness = 0.5.dp)
                 val summaryLocaleKey = LocalConfiguration.current.locales.toLanguageTags()
@@ -2902,6 +3162,405 @@ private fun MainSettingsContent(
 
         Spacer(modifier = Modifier.height(24.dp))
     }
+
+    if (showGeminiKeyDialog) {
+        GeminiApiKeySettingsDialog(
+            initialStatus = geminiKeyStatus,
+            onUpdated = { updated -> geminiKeyStatus = updated },
+            onDismiss = { showGeminiKeyDialog = false }
+        )
+    }
+
+    if (showHooksDialog) {
+        LifecycleHooksSettingsDialog(
+            onCountUpdated = { c -> hooksCount = c },
+            onDismiss = { showHooksDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun GeminiApiKeySettingsDialog(
+    initialStatus: GeminiApiKeyStatusResponse?,
+    onUpdated: (GeminiApiKeyStatusResponse) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = AntigravityTheme.colors
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf(initialStatus) }
+    var apiKeyInput by remember { mutableStateOf("") }
+    var isSaving by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var isError by remember { mutableStateOf(false) }
+    var showRestartHint by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        ApiClient.defaultInstance?.fetchGeminiApiKeyStatus()?.onSuccess { st ->
+            status = st
+            onUpdated(st)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        containerColor = colors.surface,
+        title = {
+            Text(
+                text = "Gemini API 密钥".loc,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val configured = status?.isConfigured == true
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (configured) colors.accentGreen else colors.textMuted)
+                    )
+                    Text(
+                        text = if (configured) {
+                            status?.maskedKey?.takeIf { it.isNotBlank() }?.let { "已配置 (%s)".loc(it) } ?: "已配置个人密钥".loc
+                        } else {
+                            "当前未设置个人密钥".loc
+                        },
+                        fontSize = 13.sp,
+                        color = colors.textSecondary
+                    )
+                }
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    placeholder = { Text("输入 AIza… 个人 Gemini API Key".loc, fontSize = 12.5.sp) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "仅用于个人 AI Studio 密钥抵扣；保存或清除后建议重启电脑端 Antigravity 使其完全生效。".loc,
+                    fontSize = 11.5.sp,
+                    color = colors.textMuted
+                )
+                if (showRestartHint) {
+                    Text(
+                        text = "配置已更新，请重启桌面端 Antigravity 使密钥变更完全生效。".loc,
+                        fontSize = 12.sp,
+                        color = colors.accentOrange,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                if (!notice.isNullOrBlank()) {
+                    Text(
+                        text = notice.orEmpty(),
+                        fontSize = 12.sp,
+                        color = if (isError) colors.accentRed else colors.accentGreen
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (status?.isConfigured == true) {
+                    TextButton(
+                        enabled = !isSaving,
+                        onClick = {
+                            isSaving = true
+                            notice = null
+                            scope.launch {
+                                ApiClient.defaultInstance?.setGeminiApiKey("")?.onSuccess { res ->
+                                    if (res.ok == true) {
+                                        val refreshed = res.status ?: GeminiApiKeyStatusResponse(supported = true, hasApiKey = false, configured = false)
+                                        status = refreshed
+                                        onUpdated(refreshed)
+                                        apiKeyInput = ""
+                                        showRestartHint = res.restartRequired == true
+                                        notice = "已清除个人 Gemini API 密钥".loc
+                                        isError = false
+                                    } else {
+                                        notice = res.error ?: "清除失败".loc
+                                        isError = true
+                                    }
+                                }?.onFailure { err ->
+                                    notice = err.message ?: "清除失败".loc
+                                    isError = true
+                                }
+                                isSaving = false
+                            }
+                        }
+                    ) {
+                        Text("清除".loc, color = colors.accentRed)
+                    }
+                }
+                Button(
+                    enabled = !isSaving && apiKeyInput.trim().isNotEmpty(),
+                    onClick = {
+                        val key = apiKeyInput.trim()
+                        isSaving = true
+                        notice = null
+                        scope.launch {
+                            ApiClient.defaultInstance?.setGeminiApiKey(key)?.onSuccess { res ->
+                                if (res.ok == true) {
+                                    val refreshed = res.status ?: GeminiApiKeyStatusResponse(supported = true, hasApiKey = true, configured = true)
+                                    status = refreshed
+                                    onUpdated(refreshed)
+                                    apiKeyInput = ""
+                                    showRestartHint = res.restartRequired == true
+                                    notice = "已保存个人 Gemini API 密钥".loc
+                                    isError = false
+                                } else {
+                                    notice = res.error ?: "保存失败".loc
+                                    isError = true
+                                }
+                            }?.onFailure { err ->
+                                notice = err.message ?: "保存失败".loc
+                                isError = true
+                            }
+                            isSaving = false
+                        }
+                    }
+                ) {
+                    Text("保存".loc)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isSaving, onClick = onDismiss) {
+                Text("关闭".loc, color = colors.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun LifecycleHooksSettingsDialog(
+    onCountUpdated: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = AntigravityTheme.colors
+    val scope = rememberCoroutineScope()
+    var resp by remember { mutableStateOf<HooksListResponseDto?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var busyKey by remember { mutableStateOf<String?>(null) }
+    var expandedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    fun loadHooks() {
+        scope.launch {
+            isLoading = true
+            errorMsg = null
+            ApiClient.defaultInstance?.fetchLifecycleHooks()?.onSuccess { data ->
+                resp = data
+                onCountUpdated(data.hooks.size)
+            }?.onFailure { err ->
+                errorMsg = err.message ?: "加载 Hooks 失败".loc
+            }
+            isLoading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        loadHooks()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "生命周期 Hooks".loc,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = { loadHooks() }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Refresh, contentDescription = "刷新".loc, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isLoading && resp == null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.accentIndigo)
+                        Text("正在加载 Hooks…".loc, fontSize = 13.sp, color = colors.textSecondary)
+                    }
+                } else if (!errorMsg.isNullOrBlank()) {
+                    Text(errorMsg.orEmpty(), fontSize = 13.sp, color = colors.accentRed)
+                } else {
+                    val allHooks = resp?.hooks.orEmpty()
+                    if (allHooks.isEmpty()) {
+                        Text(
+                            text = "尚未发现全局、工作区或插件生命周期 Hooks。".loc,
+                            fontSize = 13.sp,
+                            color = colors.textSecondary
+                        )
+                    } else {
+                        val groups = listOf(
+                            Triple("global", "全局 Hooks".loc, allHooks.filter { it.scope == "global" }),
+                            Triple("workspace", "工作区 Hooks".loc, allHooks.filter { it.scope == "workspace" }),
+                            Triple("plugin", "插件 Hooks (只读)".loc, allHooks.filter { it.scope == "plugin" || it.isReadOnly })
+                        ).filter { it.third.isNotEmpty() }
+
+                        groups.forEach { (_, groupTitle, items) ->
+                            Text(
+                                text = groupTitle,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textMuted
+                            )
+                            items.forEach { item ->
+                                val key = item.stableKey
+                                val isExpanded = expandedKeys.contains(key)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.surfaceVariant)
+                                        .clickable {
+                                            expandedKeys = if (isExpanded) expandedKeys - key else expandedKeys + key
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = item.name,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (item.isReadOnly) {
+                                                    Text(
+                                                        text = "只读".loc,
+                                                        fontSize = 10.sp,
+                                                        color = colors.accentBlue,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(colors.accentBlue.copy(alpha = 0.14f))
+                                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                                if (item.failMode == "fail_open") {
+                                                    Text(
+                                                        text = "Fail-Open",
+                                                        fontSize = 10.sp,
+                                                        color = colors.accentOrange,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(colors.accentOrange.copy(alpha = 0.14f))
+                                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                            val metaParts = buildList {
+                                                if (!item.pluginName.isNullOrBlank()) add(item.pluginName)
+                                                if (item.events.isNotEmpty()) add(item.events.joinToString(" · "))
+                                            }
+                                            if (metaParts.isNotEmpty()) {
+                                                Text(
+                                                    text = metaParts.joinToString(" · "),
+                                                    fontSize = 11.sp,
+                                                    color = colors.textSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (!item.isReadOnly) {
+                                            Switch(
+                                                checked = item.enabled,
+                                                enabled = busyKey != key,
+                                                onCheckedChange = { nextEnabled ->
+                                                    busyKey = key
+                                                    scope.launch {
+                                                        ApiClient.defaultInstance?.toggleLifecycleHook(
+                                                            scope = item.scope,
+                                                            name = item.name,
+                                                            enabled = nextEnabled,
+                                                            sourceDir = item.sourceDir
+                                                        )?.onSuccess { updated ->
+                                                            resp = updated
+                                                            onCountUpdated(updated.hooks.size)
+                                                        }?.onFailure { err ->
+                                                            errorMsg = err.message ?: "切换失败".loc
+                                                        }
+                                                        busyKey = null
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                    if (isExpanded && item.handlers.isNotEmpty()) {
+                                        HorizontalDivider(color = colors.separator.copy(alpha = 0.3f), thickness = 0.5.dp)
+                                        item.handlers.forEach { h ->
+                                            Text(
+                                                text = buildString {
+                                                    append(h.event)
+                                                    if (!h.matcher.isNullOrBlank()) append(" [").append(h.matcher).append("]")
+                                                    if (h.commandPreview.isNotBlank()) append(": ").append(h.commandPreview)
+                                                },
+                                                fontSize = 10.5.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = colors.textSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val warnings = resp?.warnings.orEmpty()
+                    if (warnings.isNotEmpty()) {
+                        warnings.forEach { w ->
+                            Text(
+                                text = "⚠ ${w.message}",
+                                fontSize = 11.sp,
+                                color = colors.accentOrange
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭".loc, color = colors.accentIndigo)
+            }
+        }
+    )
 }
 
 @Composable
@@ -3317,7 +3976,8 @@ private fun SettingsMenuPickerRow(
 private fun DefaultModelSection(
     prefs: PreferencesManager,
     onLoadModels: suspend () -> Result<ModelsResponse>,
-    onSaveFavoriteModels: ((String, String) -> Unit)? = null
+    onSaveFavoriteModels: ((String, String) -> Unit)? = null,
+    onSaveOrchestratorExecutorModel: ((String) -> Unit)? = null
 ) {
     val colors = AntigravityTheme.colors
     val context = LocalContext.current
@@ -3327,6 +3987,12 @@ private fun DefaultModelSection(
     val allOptions = remember(catalog) {
         ModelDefaults.allSortedOptions(catalog?.models.orEmpty())
     }
+    val orchestratorExecutorOptions = catalog?.orchestratorExecutorOptions.orEmpty()
+    val orchestratorExecutorModel = (
+        catalog?.orchestratorExecutorModel?.takeIf { it.isNotBlank() }
+            ?: catalog?.modelPreferences?.orchestratorExecutorModel?.takeIf { it.isNotBlank() }
+            ?: ""
+    ).trim()
     var loadState by remember { mutableStateOf(if (catalog != null) "ok" else "loading") } // loading | ok | failed
 
     LaunchedEffect(Unit) {
@@ -3339,10 +4005,15 @@ private fun DefaultModelSection(
             }
     }
 
-    val footer = when (loadState) {
+    val baseFooter = when (loadState) {
         "loading" -> "正在读取可用模型...".loc
         "failed" -> "暂时无法读取实时模型列表，可先从内置列表中选择模型；新会话默认使用首选模型，已有会话自动同步电脑端最新模型；短按模型胶囊切换首选与次选，长按可任选模型。".loc
         else -> "新会话默认使用首选模型，已有会话自动同步电脑端最新模型；短按模型胶囊切换首选与次选，长按可任选模型。".loc
+    }
+    val footer = if (orchestratorExecutorOptions.isNotEmpty() && loadState != "loading") {
+        "$baseFooter\n${"编排执行模型与电脑端 Antigravity 全局同步，若与当前编排模型相同将自动顺延。".loc}"
+    } else {
+        baseFooter
     }
 
     SettingsSection(title = "模型".loc, footer = footer) {
@@ -3386,8 +4057,92 @@ private fun DefaultModelSection(
                     }
                 }
             )
+            if (orchestratorExecutorOptions.isNotEmpty()) {
+                HorizontalDivider(color = colors.separator.copy(alpha = 0.4f), thickness = 0.5.dp)
+                OrchestratorExecutorModelPickerRow(
+                    selectedId = orchestratorExecutorModel,
+                    options = orchestratorExecutorOptions,
+                    onSelect = { selected ->
+                        if (onSaveOrchestratorExecutorModel != null) {
+                            onSaveOrchestratorExecutorModel(selected)
+                        } else {
+                            prefs.updateOrchestratorExecutorModel(selected)
+                        }
+                    }
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun OrchestratorExecutorModelPickerRow(
+    selectedId: String,
+    options: List<ModelOption>,
+    onSelect: (String) -> Unit
+) {
+    val colors = AntigravityTheme.colors
+    val currentLang = L10n.currentLang
+    val autoLabel = "自动（默认）".loc
+    val selectedName = if (selectedId.isBlank()) {
+        autoLabel
+    } else {
+        options.firstOrNull { it.id == selectedId }?.let {
+            ModelDefaults.formatPickerLabel(it.name, it.tag)
+        } ?: ModelDefaults.displayName(selectedId, options)
+    }
+    val selectedColor = if (selectedId.isBlank()) {
+        colors.textSecondary
+    } else {
+        colors.modelProviderAccent(ModelDefaults.providerKind(selectedId))
+    }
+    val menuOptions = remember(options, colors, currentLang) {
+        val list = mutableListOf<PickerMenuOption>()
+        list.add(
+            PickerMenuOption(
+                id = "",
+                label = autoLabel,
+                accentColor = colors.textSecondary,
+                isGroupStart = false,
+                groupHeader = null
+            )
+        )
+        var prevGroup: String? = null
+        for (opt in options) {
+            val kind = ModelDefaults.providerKind(opt.id)
+            val isNewGroup = prevGroup != kind
+            val header = if (isNewGroup) {
+                when (kind.lowercase()) {
+                    "gemini" -> "Gemini"
+                    "claude" -> "Claude"
+                    else -> "其他模型".loc
+                }
+            } else {
+                null
+            }
+            prevGroup = kind
+            list.add(
+                PickerMenuOption(
+                    id = opt.id,
+                    label = ModelDefaults.formatPickerLabel(opt.name, opt.tag),
+                    accentColor = colors.modelProviderAccent(kind),
+                    isGroupStart = isNewGroup,
+                    groupHeader = header
+                )
+            )
+        }
+        list
+    }
+    SettingsMenuPickerRow(
+        label = "编排执行模型".loc,
+        subtitle = null,
+        selectedLabel = selectedName,
+        selectedId = selectedId,
+        selectedColor = selectedColor,
+        options = menuOptions,
+        onMenuOpened = null,
+        onSelect = onSelect
+    )
 }
 
 @Composable
@@ -3502,18 +4257,149 @@ private fun ThemeModeSegmentedRow(
     }
 }
 
+private fun t14Alerts(
+    zh: String,
+    zhHant: String,
+    en: String,
+    ja: String,
+    tr: String,
+    vi: String,
+    ko: String,
+    ptBR: String,
+    ru: String,
+    es: String,
+    de: String,
+    fr: String,
+    id: String,
+    th: String
+): String = when (L10n.currentLang) {
+    L10n.AppLang.EN -> en
+    L10n.AppLang.JA -> ja
+    L10n.AppLang.TR -> tr
+    L10n.AppLang.VI -> vi
+    L10n.AppLang.KO -> ko
+    L10n.AppLang.PT_BR -> ptBR
+    L10n.AppLang.RU -> ru
+    L10n.AppLang.ES -> es
+    L10n.AppLang.DE -> de
+    L10n.AppLang.FR -> fr
+    L10n.AppLang.ID -> id
+    L10n.AppLang.TH -> th
+    L10n.AppLang.ZH_HANT -> zhHant
+    L10n.AppLang.ZH -> zh
+}
+
+private fun alertPrefSyncFailedError(): String = t14Alerts(
+    "同步失败，请检查网关连接",
+    "同步失敗，請檢查閘道連線",
+    "Sync failed. Check gateway connection.",
+    "同期に失敗しました。接続を確認してください。",
+    "Eşitleme başarısız. Ağ geçidi bağlantısını kontrol edin.",
+    "Đồng bộ thất bại. Hãy kiểm tra kết nối Gateway.",
+    "동기화에 실패했어요. 게이트웨이 연결을 확인해 주세요.",
+    "Falha ao sincronizar. Verifique a conexão com o gateway.",
+    "Ошибка синхронизации. Проверьте подключение к шлюзу.",
+    "Error al sincronizar. Verifica la conexión con el gateway.",
+    "Sync fehlgeschlagen. Gateway-Verbindung prüfen.",
+    "Échec de synchronisation. Vérifiez la connexion au gateway.",
+    "Sinkronisasi gagal. Periksa koneksi gateway.",
+    "ซิงก์ไม่สำเร็จ โปรดตรวจสอบการเชื่อมต่อเกตเวย์"
+)
+
+private fun alertPrefUnsupportedGatewayError(): String = t14Alerts(
+    "当前网关版本暂不支持此选项，请升级网关",
+    "目前閘道版本暫不支援此選項，請升級閘道",
+    "This gateway version does not support this option yet. Please update mgy.",
+    "現在のゲートウェイではこの項目に未対応です。mgy をアップデートしてください。",
+    "Bu ağ geçidi sürümü bu seçeneği henüz desteklemiyor. Lütfen mgy sürümünü güncelleyin.",
+    "Phiên bản Gateway hiện tại chưa hỗ trợ tùy chọn này. Vui lòng cập nhật mgy.",
+    "현재 게이트웨이 버전은 이 옵션을 지원하지 않습니다. mgy를 업데이트해 주세요.",
+    "Esta versão do gateway ainda não suporta esta opção. Atualize o mgy.",
+    "Текущая версия шлюза не поддерживает эту опцию. Обновите mgy.",
+    "Esta versión del gateway aún no admite esta opción. Actualiza mgy.",
+    "Diese Gateway-Version unterstützt diese Option noch nicht. Bitte mgy aktualisieren.",
+    "Cette version du gateway ne prend pas encore en charge cette option. Mettez à jour mgy.",
+    "Versi gateway ini belum mendukung opsi ini. Harap perbarui mgy.",
+    "เกตเวย์เวอร์ชันนี้ยังไม่รองรับตัวเลือกนี้ โปรดอัปเดต mgy"
+)
+
+private fun alertPrefUnsupportedDelayError(): String = t14Alerts(
+    "当前网关版本暂不支持延时补推，请升级网关",
+    "目前閘道版本暫不支援延時補推，請升級閘道",
+    "This gateway version does not support delayed fallback pushes yet. Please update mgy.",
+    "現在のゲートウェイは遅延再送に未対応です。mgy をアップデートしてください。",
+    "Bu ağ geçidi sürümü gecikmeli bildirimi desteklemiyor. Lütfen mgy sürümünü güncelleyin.",
+    "Phiên bản Gateway hiện tại chưa hỗ trợ gửi bù theo độ trễ. Vui lòng cập nhật mgy.",
+    "현재 게이트웨이 버전은 지연 재알림을 지원하지 않습니다. mgy를 업데이트해 주세요.",
+    "Esta versão do gateway ainda não suporta reenvio atrasado. Atualize o mgy.",
+    "Текущая версия шлюза ещё не поддерживает отложенную досылку. Обновите mgy.",
+    "Esta versión del gateway aún no admite reenvío diferido. Actualiza mgy.",
+    "Diese Gateway-Version unterstützt noch kein verzögertes Nachsenden. Bitte mgy aktualisieren.",
+    "Cette version du gateway ne prend pas encore en charge la relance différée. Mettez à jour mgy.",
+    "Versi gateway ini belum mendukung notifikasi susulan tertunda. Harap perbarui mgy.",
+    "เกตเวย์เวอร์ชันนี้ยังไม่รองรับการแจ้งเตือนซ้ำแบบหน่วงเวลา โปรดอัปเดต mgy"
+)
+
+private fun desktopIdleLabel14(seconds: Int): String {
+    if (seconds >= 60 && seconds % 60 == 0) {
+        val mins = seconds / 60
+        return t14Alerts(
+            "$mins 分钟", "$mins 分鐘", "$mins min", "${mins} 分", "$mins dk",
+            "$mins phút", "${mins}분", "$mins min", "$mins мин", "$mins min",
+            "$mins Min.", "$mins min", "$mins mnt", "$mins นาที"
+        )
+    }
+    return t14Alerts(
+        "$seconds 秒", "$seconds 秒", "${seconds}s", "${seconds} 秒", "$seconds sn",
+        "$seconds giây", "${seconds}초", "$seconds s", "$seconds с", "$seconds s",
+        "$seconds Sek.", "$seconds s", "$seconds dtk", "$seconds วินาที"
+    )
+}
+
+private fun desktopApprovalDelaySummary14(seconds: Int): String {
+    if (seconds >= 60 && seconds % 60 == 0) {
+        val mins = seconds / 60
+        return t14Alerts(
+            "$mins 分钟后补推", "$mins 分鐘後補推", "After $mins min", "${mins}分後に通知", "$mins dk sonra",
+            "Bù sau $mins phút", "${mins}분 후 재알림", "Após $mins min", "Через $mins мин", "Tras $mins min",
+            "Nach $mins Min.", "Après $mins min", "Susulan $mins mnt", "แจ้งซ้ำหลัง $mins นาที"
+        )
+    }
+    return t14Alerts(
+        "$seconds 秒后补推", "$seconds 秒後補推", "After ${seconds}s", "${seconds}秒後に通知", "$seconds sn sonra",
+        "Bù sau $seconds giây", "${seconds}초 후 재알림", "Após $seconds s", "Через $seconds с", "Tras $seconds s",
+        "Nach $seconds Sek.", "Après $seconds s", "Susulan $seconds dtk", "แจ้งซ้ำหลัง $seconds วินาที"
+    )
+}
+
 @Composable
 private fun NotificationAlertsSubpageContent(
     prefs: PreferencesManager,
     alertPrefs: ApiClient.AlertPreferencesPayload,
     syncError: String?,
     isPaired: Boolean,
-    onToggle: (String, Boolean) -> Unit
+    onToggle: (String, Boolean) -> Unit,
+    onUpdateDesktopIdle: (Int) -> Unit,
+    onOpenDesktopApprovalStrategy: () -> Unit
 ) {
     val colors = AntigravityTheme.colors
     val haptic = rememberHaptic()
     val stallMins = if (alertPrefs.stallMinutes > 0) alertPrefs.stallMinutes else 8
     val summaryVisibility by prefs.liveActivitySummaryVisibilityFlow.collectAsState()
+    val isDemo = DemoGateway.isEnabled
+    val showDesktopMuteSection = isDemo || alertPrefs.supportsDesktopActiveMute
+    val supportsDelayPicker = isDemo || alertPrefs.supportsDesktopApprovalDelay
+    val isDesktopMuteHostUnsupported = !isDemo && !alertPrefs.isDesktopPresenceSupported
+    val effectiveDesktopIdleSeconds = if (alertPrefs.desktopIdleSeconds > 0) alertPrefs.desktopIdleSeconds else 60
+    val presetDesktopIdleSeconds = listOf(30, 60, 120, 300, 600)
+    val desktopIdleOptions = remember(effectiveDesktopIdleSeconds) {
+        if (presetDesktopIdleSeconds.contains(effectiveDesktopIdleSeconds)) {
+            presetDesktopIdleSeconds
+        } else {
+            (presetDesktopIdleSeconds + effectiveDesktopIdleSeconds).sorted()
+        }
+    }
+    var showDesktopIdleMenu by remember { mutableStateOf(false) }
 
     fun t14(
         zh: String,
@@ -3530,21 +4416,62 @@ private fun NotificationAlertsSubpageContent(
         fr: String,
         id: String,
         th: String
-    ): String = when (L10n.currentLang) {
-        L10n.AppLang.EN -> en
-        L10n.AppLang.JA -> ja
-        L10n.AppLang.TR -> tr
-        L10n.AppLang.VI -> vi
-        L10n.AppLang.KO -> ko
-        L10n.AppLang.PT_BR -> ptBR
-        L10n.AppLang.RU -> ru
-        L10n.AppLang.ES -> es
-        L10n.AppLang.DE -> de
-        L10n.AppLang.FR -> fr
-        L10n.AppLang.ID -> id
-        L10n.AppLang.TH -> th
-        L10n.AppLang.ZH_HANT -> zhHant
-        L10n.AppLang.ZH -> zh
+    ): String = t14Alerts(zh, zhHant, en, ja, tr, vi, ko, ptBR, ru, es, de, fr, id, th)
+
+    val taskSectionFooter = if (alertPrefs.desktopActiveMute && alertPrefs.desktopActiveMuteApprovals) {
+        if (supportsDelayPicker && alertPrefs.desktopApprovalDelaySeconds > 0) {
+            val summary = desktopApprovalDelaySummary14(alertPrefs.desktopApprovalDelaySeconds)
+            t14(
+                "已开启在席待审批延时补推（$summary），Antigravity 在前台时暂缓，超时未批或离席自动补推。",
+                "已開啟在席待審核延時補推（$summary），Antigravity 在前景時暫緩，逾時未審或離席自動補推。",
+                "Delayed approval fallback ($summary) is active: defers while Antigravity is in front and pushes on timeout or when you step away.",
+                "在席時の承認遅延再送（$summary）が有効です。Antigravity 最前面時は保留し、タイムアウトや離席時に自動通知します。",
+                "Gecikmeli onay bildirimi ($summary) açık: Antigravity öndeyken ertelenir, süre dolunca veya ayrılınca otomatik gönderilir.",
+                "Đang bật gửi bù phê duyệt ($summary): tạm hoãn khi Antigravity ở nền trước, tự gửi bù khi quá giờ hoặc rời máy.",
+                "승인 지연 재알림($summary)이 켜져 있습니다. Antigravity 전면 시 보류되며 시간 초과나 자리 비움 시 자동 전송됩니다.",
+                "Reenvio atrasado de aprovações ($summary) ativo: adia com Antigravity em primeiro plano e notifica no tempo limite ou ao sair.",
+                "Включена отложенная досылка одобрений ($summary): ждёт, пока Antigravity в фокусе, и отправляет по таймеру или при уходе.",
+                "Reenvío diferido de aprobaciones ($summary) activo: pospone con Antigravity en primer plano y avisa al vencer o al ausentarte.",
+                "Verzögertes Nachsenden für Freigaben ($summary) aktiv: pausiert mit Antigravity im Vordergrund und sendet bei Zeitablauf oder Abwesenheit.",
+                "Relance différée des approbations ($summary) active : diffère si Antigravity est au premier plan et notifie après délai ou en absence.",
+                "Notifikasi susulan persetujuan ($summary) aktif: tunda saat Antigravity di depan, kirim otomatis saat waktu habis atau pergi.",
+                "เปิดการแจ้งเตือนอนุมัติซ้ำแบบหน่วงเวลา ($summary) อยู่ จะชะลอเมื่อ Antigravity อยู่ด้านหน้าและแจ้งเตือนเมื่อครบเวลาหรือลุกออกจากเครื่อง"
+            )
+        } else {
+            t14(
+                "已开启「待审批也一起静默」，人在电脑前时审批与提问也会暂停推送，锁屏或离席后自动恢复。",
+                "已開啟「待審核也一起靜音」，人在電腦前時審核與提問也會暫停推播，鎖定或離席後自動恢復。",
+                "Approval muting is active: approvals and questions pause while you are at your desk and resume after locking or stepping away.",
+                "「承認通知もミュート」がオンです。PC操作中は承認・質問の通知も一時停止し、ロックや離席で自動再開します。",
+                "Onayları da sessize alma açık: bilgisayar başındayken onay ve sorular da duraklar, kilitte veya ayrılınca devam eder.",
+                "Đã bật tắt tiếng cả phê duyệt: thông báo phê duyệt và câu hỏi sẽ tạm dừng khi bạn ngồi máy và tự bật lại khi khóa/rời máy.",
+                "승인 알림 음소거가 켜져 있어 컴퓨터 사용 중에는 승인·질문 알림도 일시 중지되며 잠금·자리 비움 후 자동 재개돼요.",
+                "Silenciamento de aprovações ativo: aprovações e perguntas pausam enquanto você está no PC e retornam ao bloquear ou sair.",
+                "Заглушение одобрений включено: запросы и вопросы на паузе, пока вы за ПК, и вернутся после блокировки или ухода.",
+                "El silencio de aprobaciones está activo: se pausan mientras estás en el equipo y se reanudan al bloquear o ausentarte.",
+                "Freigabe-Stummschaltung aktiv: Anfragen pausieren am Desktop und setzen sich nach Sperren oder Abwesenheit fort.",
+                "Mise en sourdine des approbations active : elles sont suspendues au bureau et reprennent au verrouillage ou en absence.",
+                "Senyapkan persetujuan aktif: persetujuan & pertanyaan dijeda saat di komputer dan aktif kembali saat terkunci atau pergi.",
+                "เปิดปิดเสียงคำขออนุมัติอยู่ การแจ้งเตือนคำขอและคำถามจะหยุดชั่วคราวขณะอยู่หน้าคอม และกลับมาเมื่อล็อกจอหรือไม่อยู่"
+            )
+        }
+    } else {
+        t14(
+            "审批请求与 Agent 提问在通知开启时始终提醒，确保离席不漏批。",
+            "審核請求與 Agent 提問在通知開啟時始終提醒，確保離席不漏審。",
+            "Approval requests and agent questions always notify while notifications are enabled.",
+            "承認リクエストと Agent からの質問は、通知がオンの間は常に通知されます。",
+            "Bildirimler açıkken onay istekleri ve agent soruları her zaman bildirilir.",
+            "Yêu cầu phê duyệt và câu hỏi từ Agent luôn được thông báo khi bật thông báo.",
+            "알림이 켜져 있는 동안 승인 요청과 에이전트 질문은 항상 알림이 울립니다.",
+            "Solicitações de aprovação e perguntas do agente sempre notificam enquanto as notificações estiverem ativas.",
+            "Запросы на одобрение и вопросы агента всегда отправляют уведомления, пока уведомления включены.",
+            "Las solicitudes de aprobación y preguntas del agente siempre notifican mientras las notificaciones estén activadas.",
+            "Freigabeanfragen und Agenten-Fragen benachrichtigen immer, solange Benachrichtigungen aktiv sind.",
+            "Les demandes d'approbation et questions de l'agent notifient toujours tant que les notifications sont activées.",
+            "Permintaan persetujuan dan pertanyaan agen selalu memberi notifikasi saat notifikasi aktif.",
+            "คำขออนุมัติและคำถามจากเอเจนต์จะแจ้งเตือนเสมอตราบใดที่เปิดการแจ้งเตือนไว้"
+        )
     }
 
     Column(
@@ -3557,22 +4484,7 @@ private fun NotificationAlertsSubpageContent(
     ) {
         SettingsSection(
             title = t14("任务与会话提醒", "任務與對話提醒", "Tasks & Sessions", "タスクとセッション", "Görevler ve Oturumlar", "Tác vụ & Phiên", "작업 및 세션", "Tarefas e Sessões", "Задачи и чаты", "Tareas y sesiones", "Aufgaben & Chats", "Tâches et sessions", "Tugas & Sesi", "งานและเซสชัน"),
-            footer = t14(
-                "审批请求与 Agent 提问在通知开启时始终提醒，确保离席不漏批。",
-                "審核請求與 Agent 提問在通知開啟時始終提醒，確保離席不漏審。",
-                "Approval requests and agent questions always notify while notifications are enabled.",
-                "承認リクエストと Agent からの質問は、通知がオンの間は常に通知されます。",
-                "Bildirimler açıkken onay istekleri ve agent soruları her zaman bildirilir.",
-                "Yêu cầu phê duyệt và câu hỏi từ Agent luôn được thông báo khi bật thông báo.",
-                "알림이 켜져 있는 동안 승인 요청과 에이전트 질문은 항상 알림이 울립니다.",
-                "Solicitações de aprovação e perguntas do agente sempre notificam enquanto as notificações estiverem ativas.",
-                "Запросы на одобрение и вопросы агента всегда отправляют уведомления, пока уведомления включены.",
-                "Las solicitudes de aprobación y preguntas del agente siempre notifican mientras las notificaciones estén activadas.",
-                "Freigabeanfragen und Agenten-Fragen benachrichtigen immer, solange Benachrichtigungen aktiv sind.",
-                "Les demandes d'approbation et questions de l'agent notifient toujours tant que les notifications sont activées.",
-                "Permintaan persetujuan dan pertanyaan agen selalu memberi notifikasi saat notifikasi aktif.",
-                "คำขออนุมัติและคำถามจากเอเจนต์จะแจ้งเตือนเสมอตราบใดที่เปิดการแจ้งเตือนไว้"
-            )
+            footer = taskSectionFooter
         ) {
             Column(
                 modifier = Modifier
@@ -3730,7 +4642,7 @@ private fun NotificationAlertsSubpageContent(
                         "Уведомлять при падении любой квоты ниже 20% или 5%",
                         "Notificar cuando cualquier cuota baje del 20% o 5%",
                         "Melden, wenn ein Kontingent unter 20% oder 5% fällt",
-                        "Notifier quand un quota passe sous 20 % ou 5 %",
+                        "Notifier quand un quota passe sous 20\u00A0% ou 5\u00A0%",
                         "Beri tahu saat kuota mana pun turun di bawah 20% atau 5%",
                         "แจ้งเตือนเมื่อโควตากลุ่มใดลดต่ำกว่า 20% หรือ 5%"
                     ),
@@ -3801,6 +4713,277 @@ private fun NotificationAlertsSubpageContent(
                         onToggle("quota_anomaly", it)
                     }
                 )
+            }
+        }
+
+        if (showDesktopMuteSection) {
+            val currentApprovalSummary = when {
+                !alertPrefs.desktopActiveMuteApprovals -> t14(
+                    "立即提醒", "立即提醒", "Notify Immediately", "すぐに通知", "Hemen Bildir",
+                    "Báo ngay", "즉시 알림", "Notificar Agora", "Сразу", "Al instante",
+                    "Sofort melden", "Alerter aussitôt", "Beri Tahu Segera", "แจ้งเตือนทันที"
+                )
+                alertPrefs.desktopApprovalDelaySeconds <= 0 -> t14(
+                    "始终静默", "始終靜音", "Always Mute", "常にミュート", "Her Zaman Sessiz",
+                    "Luôn tắt tiếng", "항상 음소거", "Sempre Silenciar", "Всегда тихо", "Siempre silenciar",
+                    "Immer stumm", "Toujours muet", "Selalu Senyapkan", "ปิดเสียงเสมอ"
+                )
+                else -> desktopApprovalDelaySummary14(alertPrefs.desktopApprovalDelaySeconds)
+            }
+            SettingsSection(
+                title = t14(
+                    "电脑在席静音", "電腦在席靜音", "Mute While at Desktop", "PC在席時のミュート", "Masaüstü Etkin Sessize Alma",
+                    "Tắt tiếng khi dùng máy tính", "PC 사용 중 음소거", "Silenciar no Computador", "Тишина за ПК", "Silenciar al usar el PC",
+                    "Am Desktop stummschalten", "Silence au bureau", "Senyapkan Saat di Komputer", "ปิดเสียงเมื่ออยู่หน้าคอม"
+                ),
+                footer = syncError ?: when {
+                    isDesktopMuteHostUnsupported -> t14(
+                        "当前宿主机不支持桌面活跃检测（如无头 Linux 服务器），开启后将自动保持正常推送。",
+                        "目前宿主機不支援桌面活躍偵測（如無頭 Linux 伺服器），開啟後將自動保持正常推播。",
+                        "This host does not support desktop activity detection (e.g. headless Linux). Notifications will continue normally.",
+                        "このホストはデスクトップ活動検知に未対応（ヘッドレス Linux 等）のため、通常どおり通知されます。",
+                        "Bu ana bilgisayar masaüstü etkinlik algılamayı desteklemiyor (ör. başlıksız Linux). Bildirimler normal şekilde sürer.",
+                        "Máy chủ này chưa hỗ trợ phát hiện hoạt động máy tính (ví dụ Linux không giao diện). Thông báo vẫn hoạt động bình thường.",
+                        "이 호스트는 데스크톱 활동 감지를 지원하지 않아(예: 헤드리스 Linux) 알림이 정상 전송됩니다.",
+                        "Este host não suporta detecção de atividade na área de trabalho (ex.: Linux headless). As notificações continuam normalmente.",
+                        "Этот хост не поддерживает определение активности рабочего стола (например, headless Linux). Уведомления продолжат приходить.",
+                        "Este equipo no admite detección de actividad de escritorio (p. ej. Linux sin entorno gráfico). Las notificaciones seguirán con normalidad.",
+                        "Dieser Host unterstützt keine Desktop-Aktivitätserkennung (z. B. Headless-Linux). Hinweise werden weiterhin normal gesendet.",
+                        "Cet hôte ne prend pas en charge la détection d'activité du bureau (ex. Linux sans interface). Les alertes continuent normalement.",
+                        "Host ini tidak mendukung deteksi aktivitas desktop (mis. Linux headless). Notifikasi akan tetap berjalan normal.",
+                        "โฮสต์นี้ไม่รองรับการตรวจจับการใช้งานเดสก์ท็อป (เช่น Linux แบบไม่มีหน้าจอ) ระบบจะแจ้งเตือนตามปกติ"
+                    )
+                    supportsDelayPicker -> t14(
+                        "电脑未锁屏且有键鼠操作时自动静默；待审批仅在 Antigravity 位于前台时暂缓，超时未批、切离窗口或锁屏将立即补推。",
+                        "電腦未鎖定且有鍵鼠操作時自動靜音；待審核僅在 Antigravity 位於前景時暫緩，逾時未審、切換視窗或鎖定將立即補推。",
+                        "Automatically mutes while unlocked with recent input. Approvals defer only when Antigravity is in front and fall back immediately on timeout, window switch, or lock.",
+                        "ロック解除中でキーボード・マウス操作がある間は自動ミュート。承認通知は Antigravity が最前面の時のみ保留し、タイムアウト・切替・ロックで即座に通知します。",
+                        "Kilit açık ve klavye/fare etkinken otomatik sessize alır. Onaylar yalnızca Antigravity öndeyken ertelenir; süre dolunca, geçişte veya kilitte hemen gönderilir.",
+                        "Tự động tắt tiếng khi máy mở khóa và có thao tác phím/chuột. Phê duyệt chỉ hoãn khi Antigravity ở nền trước và gửi bù ngay khi quá giờ, chuyển cửa sổ hoặc khóa máy.",
+                        "잠금 해제 및 키보드·마우스 활동 시 자동 음소거됩니다. 승인 알림은 Antigravity가 전면에 있을 때만 보류되며 시간 초과·창 전환·잠금 시 즉시 전송됩니다.",
+                        "Silencia automaticamente com o PC desbloqueado e ativo. Aprovações só são adiadas com o Antigravity em primeiro plano e reenviadas ao vencer o tempo, trocar de janela ou bloquear.",
+                        "Автоматически заглушает при активной работе за ПК. Одобрения откладываются только когда Antigravity в фокусе и досылаются по таймеру, при переключении окна или блокировке.",
+                        "Silencia automáticamente con el equipo desbloqueado y activo. Las aprobaciones solo se posponen con Antigravity en primer plano y se envían al vencer, cambiar de ventana o bloquear.",
+                        "Schaltet bei entsperrtem, aktivem Desktop stumm. Freigaben pausieren nur mit Antigravity im Vordergrund und werden bei Zeitablauf, Fensterwechsel oder Sperre sofort gesendet.",
+                        "Coupe automatiquement les alertes sur poste actif. Les approbations ne sont différées que si Antigravity est au premier plan, puis relancées après délai, changement de fenêtre ou verrouillage.",
+                        "Senyapkan otomatis saat layar terbuka dan ada aktivitas. Persetujuan hanya ditunda saat Antigravity di depan, dan segera dikirim saat waktu habis, pindah jendela, atau terkunci.",
+                        "ปิดเสียงอัตโนมัติเมื่อไม่ได้ล็อกจอและมีการใช้งาน ส่วนคำขออนุมัติจะชะลอเฉพาะเมื่อ Antigravity อยู่ด้านหน้า และแจ้งเตือนทันทีเมื่อครบเวลา สลับหน้าต่าง หรือล็อกจอ"
+                    )
+                    else -> t14(
+                        "电脑未锁屏且最近有键鼠操作时自动静默；锁屏或离开超时后自动恢复。",
+                        "電腦未鎖定且最近有鍵鼠操作時自動靜音；鎖定或離開逾時後自動恢復。",
+                        "Mutes pushes while the desktop is unlocked and recently active; resumes when locked or idle.",
+                        "ロック解除中で最近操作がある間は通知をミュートし、ロックや離席で自動再開します。",
+                        "Masaüstü kilitli değilken ve yakın zamanda kullanım varken sessize alır; kilitlenince veya boşta kalınca devam eder.",
+                        "Tự động tắt tiếng khi máy mở khóa và có thao tác gần đây; tự bật lại khi khóa hoặc rời máy.",
+                        "컴퓨터 잠금이 해제되고 최근 활동이 있으면 자동 음소거되며 잠금 또는 자리 비움 시 자동 재개돼요.",
+                        "Silencia notificações enquanto o PC estiver desbloqueado e ativo; retoma ao bloquear ou ficar ocioso.",
+                        "Заглушает уведомления при активном разблокированном ПК; возобновляет при блокировке или простое.",
+                        "Silencia avisos con el equipo desbloqueado y activo; se reanuda al bloquear o quedar inactivo.",
+                        "Schaltet bei entsperrtem aktivem Desktop stumm; setzt sich nach Sperre oder Leerlauf fort.",
+                        "Coupe les notifications sur ordinateur actif ; reprend au verrouillage ou après inactivité.",
+                        "Senyapkan notifikasi saat desktop tidak terkunci dan aktif; lanjut otomatis saat terkunci atau menganggur.",
+                        "ปิดเสียงเมื่อคอมไม่ล็อกและมีการใช้งานล่าสุด และกลับมาแจ้งเตือนเมื่อล็อกหรือปล่อยว่าง"
+                    )
+                }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surface)
+                        .border(0.5.dp, colors.border, RoundedCornerShape(12.dp))
+                ) {
+                    CompactSubpageToggleRow(
+                        title = t14(
+                            "电脑活跃时静默手机推送", "電腦活躍時靜音手機推播", "Mute Push While Desktop Active", "PC作業中はスマホ通知をミュート", "Masaüstü Etkinken Bildirimleri Sessize Al",
+                            "Tắt thông báo khi dùng máy tính", "PC 사용 중 모바일 알림 끄기", "Silenciar Push no PC Ativo", "Без уведомлений за ПК", "Silenciar móvil con PC activo",
+                            "Handy-Push am Desktop stumm", "Couper les alertes au bureau", "Senyapkan Ponsel Saat PC Aktif", "ปิดแจ้งเตือนมือถือขณะใช้คอม"
+                        ),
+                        subtitle = t14(
+                            "人在电脑前时暂停手机推送", "人在電腦前時暫停手機推播", "Pause mobile pushes while you are at your computer", "PC の前にいる間はスマホ通知を一時停止", "Bilgisayar başındayken telefon bildirimlerini duraklat",
+                            "Tạm dừng thông báo điện thoại khi bạn đang ngồi máy", "컴퓨터 앞에 있을 때 휴대폰 알림을 일시 중지합니다", "Pausar notificações no celular enquanto usa o PC", "Приостанавливать пуши на телефон, пока вы за ПК", "Pausar notificaciones móviles mientras usas el PC",
+                            "Mobile Hinweise pausieren, solange du am Computer bist", "Mettre en pause les alertes mobiles au bureau", "Jeda notifikasi ponsel saat Anda di depan komputer", "พักแจ้งเตือนมือถือชั่วคราวขณะใช้งานคอมพิวเตอร์"
+                        ),
+                        checked = alertPrefs.desktopActiveMute,
+                        enabled = !(isDesktopMuteHostUnsupported && !alertPrefs.desktopActiveMute),
+                        onCheckedChange = {
+                            haptic.light()
+                            onToggle("desktop_active_mute", it)
+                        }
+                    )
+                    if (alertPrefs.desktopActiveMute) {
+                        HorizontalDivider(
+                            color = colors.separator.copy(alpha = 0.35f),
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(start = 16.dp)
+                        )
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        haptic.light()
+                                        showDesktopIdleMenu = true
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = t14(
+                                        "离开判定时长", "離開判定時長", "Away After", "離席判定時間", "Uzaklaşma Süresi",
+                                        "Thời gian tính rời máy", "자리 비움 기준", "Ausente Após", "Считать отошедшим через", "Ausente tras",
+                                        "Abwesend nach", "Absent après", "Dianggap Pergi Setelah", "ถือว่าไม่อยู่หลัง"
+                                    ),
+                                    color = colors.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = desktopIdleLabel14(effectiveDesktopIdleSeconds),
+                                        color = colors.accentBlue,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        softWrap = false
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.UnfoldMore,
+                                        contentDescription = null,
+                                        tint = colors.accentBlue,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showDesktopIdleMenu,
+                                onDismissRequest = { showDesktopIdleMenu = false }
+                            ) {
+                                desktopIdleOptions.forEach { sec ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = desktopIdleLabel14(sec),
+                                                color = if (sec == effectiveDesktopIdleSeconds) colors.accentBlue else colors.textPrimary,
+                                                fontWeight = if (sec == effectiveDesktopIdleSeconds) FontWeight.SemiBold else FontWeight.Normal
+                                            )
+                                        },
+                                        onClick = {
+                                            showDesktopIdleMenu = false
+                                            haptic.light()
+                                            onUpdateDesktopIdle(sec)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(
+                            color = colors.separator.copy(alpha = 0.35f),
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(start = 16.dp)
+                        )
+                        if (supportsDelayPicker) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        haptic.light()
+                                        onOpenDesktopApprovalStrategy()
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = t14(
+                                            "在席待审批", "在席待審核", "Approvals While Active", "在席時の承認通知", "Etkin İken Onaylar",
+                                            "Phê duyệt khi dùng máy", "자리 있을 때 승인 알림", "Aprovações no Computador", "Одобрения за ПК", "Aprobaciones al estar activo",
+                                            "Freigaben am Desktop", "Approbations au bureau", "Persetujuan Saat Aktif", "การอนุมัติขณะอยู่หน้าคอม"
+                                        ),
+                                        color = colors.textPrimary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = t14(
+                                            "仅 Antigravity 在前台时暂缓，切离或锁屏立即提醒",
+                                            "僅 Antigravity 在前景時暫緩，切換或鎖定立即提醒",
+                                            "Defer only while Antigravity is in front; notify immediately on switch or lock",
+                                            "Antigravity が最前面の時のみ一時保留。切替やロック時は即通知",
+                                            "Yalnızca Antigravity öndeyken ertele; geçişte veya kilitte hemen bildir",
+                                            "Chỉ tạm hoãn khi Antigravity ở nền trước; chuyển cửa sổ hoặc khóa máy sẽ báo ngay",
+                                            "Antigravity가 전면에 있을 때만 보류하며 전환·잠금 시 즉시 알림",
+                                            "Adia apenas com o Antigravity em primeiro plano; notifica na hora ao alternar ou bloquear",
+                                            "Откладывать только пока Antigravity на переднем плане; при переключении или блокировке — сразу",
+                                            "Pospone solo con Antigravity en primer plano; avisa al instante al cambiar o bloquear",
+                                            "Nur pausieren, wenn Antigravity im Vordergrund ist; bei Wechsel oder Sperre sofort melden",
+                                            "Diffère uniquement si Antigravity est au premier plan ; alerte aussitôt sinon",
+                                            "Tunda hanya saat Antigravity di depan; beri tahu segera saat beralih atau terkunci",
+                                            "ชะลอเฉพาะเมื่อ Antigravity อยู่ด้านหน้า หากสลับหน้าต่างหรือล็อกจอจะแจ้งเตือนทันที"
+                                        ),
+                                        color = colors.textSecondary,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = currentApprovalSummary,
+                                        color = colors.textSecondary,
+                                        fontSize = 14.sp,
+                                        softWrap = false
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            CompactSubpageToggleRow(
+                                title = t14(
+                                    "待审批也一起静默", "待審核也一起靜音", "Also Mute Approvals", "承認通知もミュート", "Onayları da Sessize Al",
+                                    "Tắt tiếng cả phê duyệt", "승인 알림도 함께 음소거", "Silenciar Aprovações Também", "Заглушать и одобрения", "Silenciar también aprobaciones",
+                                    "Freigaben ebenfalls stumm", "Couper aussi les approbations", "Senyapkan Persetujuan Juga", "ปิดเสียงคำขออนุมัติด้วย"
+                                ),
+                                subtitle = t14(
+                                    "开启后全部静默；关闭则仍会推送待审批提醒",
+                                    "開啟後全部靜音；關閉則仍會推播待審核提醒",
+                                    "Mute all pushes when on; keep approval alerts when off",
+                                    "オンで全通知を停止、オフなら承認通知のみ継続",
+                                    "Açıkken tümünü sessize alır; kapalıyken onay uyarıları sürer",
+                                    "Bật để tắt tất cả; tắt thì vẫn báo yêu cầu phê duyệt",
+                                    "켜면 모두 음소거되며 끄면 승인 알림은 계속 울립니다",
+                                    "Silencia tudo quando ligado; mantém alertas de aprovação quando desligado",
+                                    "Если включено — тишина для всего; если выключено — одобрения приходят",
+                                    "Silencia todo al activarlo; desactivado mantiene avisos de aprobación",
+                                    "Alle Hinweise stumm wenn aktiv; sonst bleiben Freigabe-Hinweise an",
+                                    "Coupe tout si activé ; conserve les approbations si désactivé",
+                                    "Senyapkan semua saat aktif; tetap kirim peringatan persetujuan saat mati",
+                                    "เปิดเพื่อปิดเสียงทั้งหมด ปิดเพื่อรับแจ้งเตือนคำขออนุมัติตามปกติ"
+                                ),
+                                checked = alertPrefs.desktopActiveMuteApprovals,
+                                enabled = true,
+                                onCheckedChange = {
+                                    haptic.light()
+                                    onToggle("desktop_active_mute_approvals", it)
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -3944,6 +5127,342 @@ private fun NotificationAlertsSubpageContent(
                         }
                     }
                     if (idx < privacyOptions.lastIndex) {
+                        HorizontalDivider(
+                            color = colors.separator.copy(alpha = 0.35f),
+                            thickness = 0.5.dp,
+                            modifier = Modifier.padding(start = 16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopApprovalStrategySubpageContent(
+    alertPrefs: ApiClient.AlertPreferencesPayload,
+    syncError: String?,
+    onSelectStrategy: (muteApprovals: Boolean, delaySeconds: Int?) -> Unit
+) {
+    val colors = AntigravityTheme.colors
+    val haptic = rememberHaptic()
+    data class StrategyOption(
+        val muteApprovals: Boolean,
+        val delaySeconds: Int?,
+        val title: String,
+        val subtitle: String,
+        val isRecommended: Boolean = false
+    )
+    val presetDelays = listOf(15, 30, 60, 120, 300)
+    val options = buildList {
+        add(
+            StrategyOption(
+                muteApprovals = false,
+                delaySeconds = null,
+                title = t14Alerts(
+                    "立即提醒", "立即提醒", "Notify Immediately", "すぐに通知", "Hemen Bildir",
+                    "Báo ngay", "즉시 알림", "Notificar Agora", "Сразу", "Al instante",
+                    "Sofort melden", "Alerter aussitôt", "Beri Tahu Segera", "แจ้งเตือนทันที"
+                ),
+                subtitle = t14Alerts(
+                    "在电脑前也照常实时推送审批与提问，零延迟",
+                    "在電腦前也照常即時推送審核與提問，零延遲",
+                    "Always push approvals and agent questions right away, even at your desk",
+                    "PC作業中でも承認リクエストと質問を遅延なく即時通知します",
+                    "Bilgisayar başındayken bile onay ve soruları anında gönderir",
+                    "Luôn đẩy ngay phê duyệt và câu hỏi từ Agent dù đang ngồi máy",
+                    "컴퓨터 앞에 있어도 승인 요청과 질문을 지연 없이 즉시 보냅니다",
+                    "Envia aprovações e perguntas na hora mesmo com você no computador",
+                    "Всегда отправлять одобрения и вопросы сразу, даже если вы за ПК",
+                    "Envía aprobaciones y preguntas al instante incluso frente al ordenador",
+                    "Freigaben und Fragen auch am Desktop sofort senden",
+                    "Envoie toujours les approbations et questions immédiatement, même au bureau",
+                    "Selalu kirim persetujuan dan pertanyaan seketika meski di depan komputer",
+                    "ส่งคำขออนุมัติและคำถามทันทีแม้กำลังใช้งานคอมพิวเตอร์อยู่"
+                )
+            )
+        )
+        add(
+            StrategyOption(
+                muteApprovals = true,
+                delaySeconds = 15,
+                title = desktopApprovalDelaySummary14(15),
+                subtitle = t14Alerts(
+                    "适合盯着屏幕快速确认，15 秒未点即通知手机",
+                    "適合盯著螢幕快速確認，15 秒未點即通知手機",
+                    "Best for quick clicks while watching the screen; notifies mobile after 15s",
+                    "画面を見ながら素早く承認する方向け。15秒未対応でスマホへ通知",
+                    "Ekrana bakarken hızlı onay için ideal; 15 sn işlem yoksa telefona bildirir",
+                    "Phù hợp thao tác nhanh trên màn hình; quá 15 giây chưa bấm sẽ báo điện thoại",
+                    "화면을 보며 빠르게 승인할 때 적합하며 15초 미응답 시 휴대폰에 알립니다",
+                    "Ideal para aprovações rápidas; avisa no celular se não responder em 15 s",
+                    "Для быстрого подтверждения на экране; если не нажать за 15 с — придёт на телефон",
+                    "Ideal para aprobar rápido en pantalla; avisa al móvil tras 15 s sin respuesta",
+                    "Ideal für schnelles Bestätigen; meldet sich nach 15 Sek. am Handy",
+                    "Idéal pour valider vite à l'écran ; alerte sur mobile après 15 s",
+                    "Cocok untuk konfirmasi cepat di layar; notifikasi ke ponsel setelah 15 dtk",
+                    "เหมาะกับการกดยืนยันเร็วบนหน้าจอ หากไม่กดภายใน 15 วินาทีจะแจ้งเตือนที่มือถือ"
+                )
+            )
+        )
+        add(
+            StrategyOption(
+                muteApprovals = true,
+                delaySeconds = 30,
+                title = desktopApprovalDelaySummary14(30),
+                subtitle = t14Alerts(
+                    "足够读完命令并点击允许，漏看半分钟内兜底提醒",
+                    "足夠讀完指令並點擊允許，漏看半分鐘內兜底提醒",
+                    "Enough time to review and approve on desktop; catches missed prompts within 30s",
+                    "コマンド確認に十分な猶予を保ちつつ、見落としは30秒以内に通知",
+                    "Komutu okuyup onaylamaya yeter; gözden kaçarsa 30 sn içinde telefona düşer",
+                    "Đủ thời gian xem lệnh và bấm cho phép; nếu bỏ lỡ sẽ nhắc trong 30 giây",
+                    "명령을 읽고 승인하기 충분하며 놓쳐도 30초 안에 휴대폰으로 알려줍니다",
+                    "Tempo ideal para revisar e aprovar; alerta em 30 s se passar despercebido",
+                    "Хватит времени прочитать команду; если пропустили — придёт через 30 с",
+                    "Tiempo suficiente para revisar y aprobar; avisa en 30 s si se te pasa",
+                    "Genug Zeit zum Prüfen und Freigeben; meldet übersehene Anfragen nach 30 Sek.",
+                    "Laisse le temps de lire et valider ; rattrape les oublis sous 30 s",
+                    "Cukup untuk membaca perintah dan menyetujui; pengingat cadangan dalam 30 dtk",
+                    "มีเวลาพออ่านคำสั่งและกดอนุญาต หากพลาดจะแจ้งเตือนสำรองภายใน 30 วินาที"
+                ),
+                isRecommended = true
+            )
+        )
+        add(
+            StrategyOption(
+                muteApprovals = true,
+                delaySeconds = 60,
+                title = desktopApprovalDelaySummary14(60),
+                subtitle = t14Alerts(
+                    "适合细看代码改动或审阅长命令后再审批",
+                    "適合細看程式碼改動或審閱長指令後再審核",
+                    "Great if you prefer carefully reviewing diffs or long commands before approving",
+                    "コード差分や長いコマンドをじっくり確認してから承認したい方向け",
+                    "Kod farklarını veya uzun komutları dikkatle inceleyip onaylamak için ideal",
+                    "Phù hợp khi cần xem kỹ thay đổi mã hoặc lệnh dài trước khi duyệt",
+                    "코드 변경이나 긴 명령을 꼼꼼히 검토한 뒤 승인할 때 적합합니다",
+                    "Bom para revisar diffs ou comandos longos com calma antes de aprovar",
+                    "Подходит, если вы внимательно проверяете diff и длинные команды",
+                    "Ideal si revisas diffs o comandos largos con calma antes de aprobar",
+                    "Gut zum sorgfältigen Prüfen von Diffs oder langen Befehlen vor der Freigabe",
+                    "Adapté si vous examinez attentivement les diffs ou commandes longues",
+                    "Cocok bila suka meninjau perubahan kode atau perintah panjang sebelum menyetujui",
+                    "เหมาะกับการตรวจดูโค้ดที่แก้หรือคำสั่งยาวๆ อย่างละเอียดก่อนอนุมัติ"
+                )
+            )
+        )
+        add(
+            StrategyOption(
+                muteApprovals = true,
+                delaySeconds = 120,
+                title = desktopApprovalDelaySummary14(120),
+                subtitle = t14Alerts(
+                    "允许短暂切去查资料，减少短时中断",
+                    "允許短暫切換查資料，減少短時中斷",
+                    "Reduces short interruptions while still catching unhandled prompts in 2 minutes",
+                    "一時的な調査などでの細かい通知を抑え、2分未対応で通知します",
+                    "Kısa kesintileri azaltır, 2 dakika içinde yanıtlanmazsa bildirir",
+                    "Giảm gián đoạn ngắn, sau 2 phút chưa xử lý sẽ tự động nhắc",
+                    "짧은 방해를 줄이고 2분간 미처리 시 휴대폰으로 알려줍니다",
+                    "Reduz interrupções curtas e avisa após 2 minutos sem ação",
+                    "Меньше лишних отвлечений; напомнит на телефон через 2 минуты",
+                    "Reduce interrupciones breves y avisa tras 2 minutos sin respuesta",
+                    "Weniger kurze Unterbrechungen; erinnert nach 2 Min. ohne Reaktion",
+                    "Limite les interruptions brèves et relance après 2 minutes sans action",
+                    "Kurangi gangguan singkat, tetap ingatkan setelah 2 menit belum ditangani",
+                    "ลดการรบกวนช่วงสั้นๆ และแจ้งเตือนหากยังไม่จัดการภายใน 2 นาที"
+                )
+            )
+        )
+        add(
+            StrategyOption(
+                muteApprovals = true,
+                delaySeconds = 300,
+                title = desktopApprovalDelaySummary14(300),
+                subtitle = t14Alerts(
+                    "深度专注模式，仅在长时间未处理时兜底提醒",
+                    "深度專注模式，僅在長時間未處理時兜底提醒",
+                    "Deep-focus mode; falls back to mobile only if left pending for 5 minutes",
+                    "集中作業向け。5分間未対応のまま放置された場合のみ通知します",
+                    "Derin odak modu; yalnızca 5 dakika boyunca beklemede kalırsa bildirir",
+                    "Chế độ tập trung sâu, chỉ nhắc dự phòng khi chờ quá 5 phút",
+                    "깊은 집중 모드로 5분 이상 미처리된 경우에만 휴대폰으로 알립니다",
+                    "Modo foco profundo; só avisa no celular após 5 minutos pendente",
+                    "Режим глубокого фокуса; пришлёт на телефон только через 5 минут ожидания",
+                    "Modo concentración profunda; solo avisa al móvil tras 5 minutos pendiente",
+                    "Fokusmodus; sendet erst nach 5 Min. ohne Bearbeitung ans Handy",
+                    "Mode concentration : relance sur mobile uniquement après 5 min d'attente",
+                    "Mode fokus penuh; kirim pengingat cadangan hanya jika tertunda 5 menit",
+                    "โหมดโฟกัสขั้นสุด แจ้งเตือนสำรองเฉพาะเมื่อค้างไว้นานถึง 5 นาที"
+                )
+            )
+        )
+        if (alertPrefs.desktopActiveMuteApprovals &&
+            alertPrefs.desktopApprovalDelaySeconds > 0 &&
+            !presetDelays.contains(alertPrefs.desktopApprovalDelaySeconds)
+        ) {
+            add(
+                StrategyOption(
+                    muteApprovals = true,
+                    delaySeconds = alertPrefs.desktopApprovalDelaySeconds,
+                    title = desktopApprovalDelaySummary14(alertPrefs.desktopApprovalDelaySeconds),
+                    subtitle = t14Alerts(
+                        "来自宿主机自定义配置的延时补推间隔",
+                        "來自宿主機自訂設定的延時補推間隔",
+                        "Custom delayed fallback interval configured on the host gateway",
+                        "ホストゲートウェイでカスタム設定された遅延再送間隔",
+                        "Ana ağ geçidinde yapılandırılmış özel gecikmeli bildirim aralığı",
+                        "Khoảng trễ gửi bù tùy chỉnh từ cấu hình máy chủ Gateway",
+                        "호스트 게이트웨이에 사용자 지정된 지연 재알림 간격",
+                        "Intervalo personalizado configurado no gateway do computador",
+                        "Пользовательская задержка досылки из настроек шлюза",
+                        "Intervalo personalizado configurado en el gateway del equipo",
+                        "Benutzerdefinierte Verzögerung aus der Gateway-Konfiguration",
+                        "Délai personnalisé configuré sur le gateway hôte",
+                        "Jeda susulan kustom dari konfigurasi gateway host",
+                        "ระยะเวลารอแจ้งเตือนซ้ำแบบกำหนดเองจากเกตเวย์โฮสต์"
+                    )
+                )
+            )
+        }
+        add(
+            StrategyOption(
+                muteApprovals = true,
+                delaySeconds = 0,
+                title = t14Alerts(
+                    "始终静默（不补推）", "始終靜音（不補推）", "Always Mute (No Fallback)", "常にミュート（再送なし）", "Her Zaman Sessiz (Yedek Yok)",
+                    "Luôn im lặng (Không gửi bù)", "항상 음소거 (지연 재전송 안 함)", "Sempre Silenciar (Sem Reenvio)", "Всегда тихо (без досылки)", "Siempre silenciar (sin reenvío)",
+                    "Immer stumm (kein Nachsenden)", "Toujours muet (sans relance)", "Selalu Senyapkan (Tanpa Susulan)", "ปิดเสียงเสมอ (ไม่แจ้งเตือนซ้ำ)"
+                ),
+                subtitle = t14Alerts(
+                    "在席期间不补推审批，仅锁屏或离席后恢复提醒",
+                    "在席期間不補推審核，僅鎖定或離席後恢復提醒",
+                    "Never fall back to mobile while active; resumes only after locking or stepping away",
+                    "在席中は承認通知を再送せず、ロックまたは離席後に通知を再開します",
+                    "Masa başındayken yedek bildirim göndermez; kilitlenince veya ayrılınca açılır",
+                    "Không gửi bù phê duyệt khi đang ngồi máy; chỉ bật lại khi khóa hoặc rời máy",
+                    "자리 있을 때 지연 재알림을 보내지 않으며 잠금·자리 비움 후에만 재개합니다",
+                    "Não reenvia aprovações enquanto ativo; retoma apenas ao bloquear ou se ausentar",
+                    "Не досылать одобрения пока вы за ПК; возобновляется после блокировки или ухода",
+                    "No reenvía aprobaciones mientras estás activo; se reanuda al bloquear o ausentarte",
+                    "Kein Nachsenden am Desktop; erst nach Sperren oder Abwesenheit wieder aktiv",
+                    "Aucune relance au bureau ; reprend uniquement au verrouillage ou en absence",
+                    "Tanpa notifikasi susulan saat aktif; aktif kembali saat terkunci atau ditinggal",
+                    "ไม่ส่งแจ้งเตือนซ้ำขณะใช้งานคอม จะกลับมาแจ้งเตือนเมื่อล็อกจอหรือไม่อยู่หน้าเครื่อง"
+                )
+            )
+        )
+    }
+
+    val recommendedLabel = t14Alerts(
+        "推荐", "推薦", "Recommended", "推奨", "Önerilen",
+        "Khuyên dùng", "권장", "Recomendado", "Рек.", "Rec.",
+        "Empfohlen", "Recommandé", "Disarankan", "แนะนำ"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .navigationBarsPadding(),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        SettingsSection(
+            title = t14Alerts(
+                "延时补推间隔", "延時補推間隔", "Delayed Fallback Interval", "遅延再送の間隔", "Gecikmeli Bildirim Aralığı",
+                "Khoảng trễ gửi bù", "지연 재알림 간격", "Intervalo de Reenvio", "Задержка досылки", "Intervalo de reenvío",
+                "Verzögerung zum Nachsenden", "Délai avant relance", "Jeda Notifikasi Susulan", "ระยะเวลารอแจ้งเตือนซ้ำ"
+            ),
+            footer = syncError ?: t14Alerts(
+                "仅在 Antigravity 位于桌面最前台时暂缓推送；若在电脑端完成审批则静默取消，若切离窗口、锁屏或离开电脑则立即补推，绝不漏批。",
+                "僅在 Antigravity 位於桌面最前景時暫緩推送；若在電腦端完成審核則靜默取消，若切換視窗、鎖定或離開電腦則立即補推，絕不漏審。",
+                "Defers only while Antigravity is the frontmost desktop window. Approving on desktop cancels silently; switching windows, locking, or stepping away pushes immediately.",
+                "Antigravity が最前面ウィンドウにある間のみ保留します。PC側で処理すると静かにキャンセルされ、別アプリへの切替・ロック・離席時は即座にスマホへ通知されます。",
+                "Yalnızca Antigravity en öndeyken erteler. Bilgisayarda onaylanırsa sessizce iptal edilir; pencere değiştirir, kilitler veya ayrılırsanız hemen bildirilir.",
+                "Chỉ tạm hoãn khi Antigravity ở cửa sổ trên cùng. Xử lý trên máy tính sẽ tự hủy im lặng; chuyển cửa sổ, khóa hoặc rời máy sẽ gửi bù ngay.",
+                "Antigravity가 최상단 창일 때만 보류합니다. PC에서 처리하면 조용히 취소되며 창 전환·잠금·자리 비움 시 즉시 휴대폰으로 보냅니다.",
+                "Adia apenas com o Antigravity em primeiro plano. Aprovar no PC cancela em silêncio; trocar de janela, bloquear ou sair envia na hora.",
+                "Откладывает только пока Antigravity активен на переднем плане. Одобрение на ПК тихо отменяет отправку; переключение окна, блокировка или уход сразу шлют уведомление.",
+                "Pospone solo mientras Antigravity está en primer plano. Aprobar en el equipo cancela en silencio; cambiar de ventana, bloquear o ausentarte notifica al instante.",
+                "Pausiert nur, solange Antigravity im Vordergrund ist. Freigabe am Desktop bricht still ab; Fensterwechsel, Sperren oder Abwesenheit senden sofort.",
+                "Diffère uniquement tant qu'Antigravity est au premier plan. Valider sur l'ordinateur annule en silence ; changer de fenêtre, verrouiller ou partir alerte aussitôt.",
+                "Hanya menunda saat Antigravity di jendela terdepan. Persetujuan di komputer otomatis membatalkan; pindah jendela, kunci layar, atau pergi akan mengirim segera.",
+                "ชะลอเฉพาะเมื่อหน้าต่าง Antigravity อยู่ด้านหน้าสุด หากอนุมัติบนคอมจะยกเลิกเงียบๆ และจะแจ้งเตือนมือถือทันทีเมื่อสลับหน้าต่าง ล็อกจอ หรือลุกออกจากเครื่อง"
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.surface)
+                    .border(0.5.dp, colors.border, RoundedCornerShape(12.dp))
+            ) {
+                options.forEachIndexed { idx, opt ->
+                    val selected = if (!opt.muteApprovals) {
+                        !alertPrefs.desktopActiveMuteApprovals
+                    } else {
+                        alertPrefs.desktopActiveMuteApprovals &&
+                            opt.delaySeconds != null &&
+                            alertPrefs.desktopApprovalDelaySeconds == opt.delaySeconds
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                haptic.light()
+                                onSelectStrategy(opt.muteApprovals, opt.delaySeconds)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = opt.title,
+                                    color = colors.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                if (opt.isRecommended) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(colors.accentBlue.copy(alpha = 0.14f))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = recommendedLabel,
+                                            color = colors.accentBlue,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = opt.subtitle,
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = colors.accentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (idx < options.lastIndex) {
                         HorizontalDivider(
                             color = colors.separator.copy(alpha = 0.35f),
                             thickness = 0.5.dp,
@@ -7382,15 +8901,8 @@ private fun AgentPermissionsSubpageContent(
     val options = listOf(
         PermOpt(
             id = "strict",
-            title = "严格审批".loc,
-            subtitle = t14Perm("命令与文件修改前均需确认", "執行指令與修改檔案前均須確認", "Ask before running commands or editing files", "コマンド実行やファイル編集の前に確認する", "Komut çalıştırmadan veya dosya düzenlemeden önce sor", "Luôn hỏi trước khi chạy lệnh hoặc sửa tệp", "명령 실행 또는 파일 편집 전 항상 확인", "Perguntar antes de executar comandos ou editar arquivos", "Запрашивать подтверждение команд и правок файлов", "Preguntar antes de ejecutar comandos o editar archivos", "Vor Befehlen oder Dateibearbeitungen fragen", "Demander avant d'exécuter une commande ou modifier un fichier", "Tanya sebelum menjalankan perintah atau mengedit file", "ถามก่อนรันคำสั่งหรือแก้ไขไฟล์ทุกครั้ง"),
-            icon = Icons.Default.Lock,
-            tint = colors.textSecondary
-        ),
-        PermOpt(
-            id = "default",
-            title = "默认沙箱".loc,
-            subtitle = t14Perm("安全命令自动执行，其余需确认", "安全指令自動執行，其餘須確認", "Auto-run safe commands; confirm others", "安全なコマンドは自動実行、その他は確認", "Güvenli komutları otomatik çalıştır; diğerlerini sor", "Tự chạy lệnh an toàn; xác nhận các lệnh khác", "안전한 명령은 자동 실행, 나머지는 확인", "Executar comandos seguros automaticamente; confirmar outros", "Безопасные команды автоматически, остальные — с подтверждением", "Ejecutar comandos seguros automáticamente; confirmar los demás", "Sichere Befehle automatisch, andere bestätigen", "Exécuter les commandes sûres ; confirmer le reste", "Jalankan otomatis perintah aman; konfirmasi lainnya", "รันคำสั่งปลอดภัยอัตโนมัติ และยืนยันคำสั่งอื่น"),
+            title = "请求审批 (沙箱)".loc,
+            subtitle = t14Perm("命令与关键写入前请求审批（沙箱保护）", "指令與關鍵寫入前請求審批（沙盒保護）", "Request review before running commands or key edits (sandboxed)", "コマンド実行や主要な編集の前に承認を求める（サンドボックス保護）", "Komut çalıştırmadan veya önemli düzenlemelerden önce onay iste (sanal alan)", "Yêu cầu duyệt trước khi chạy lệnh hoặc chỉnh sửa quan trọng (Sandbox)", "명령 실행 또는 주요 편집 전 승인 요청 (샌드박스)", "Solicitar revisão antes de executar comandos ou edições principais (sandbox)", "Запрашивать проверку перед командами и важными правками (песочница)", "Solicitar revisión antes de ejecutar comandos o cambios clave (sandbox)", "Vor Befehlen oder wichtigen Änderungen Prüfung anfordern (Sandbox)", "Demander une validation avant les commandes ou modifications clés (bac à sable)", "Minta persetujuan sebelum menjalankan perintah atau edit penting (sandbox)", "ขออนุมัติก่อนรันคำสั่งหรือแก้ไขสำคัญ (แซนด์บ็อกซ์)"),
             icon = Icons.Default.Shield,
             tint = colors.accentBlue
         ),
@@ -7452,7 +8964,8 @@ private fun AgentPermissionsSubpageContent(
                             modifier = Modifier.padding(start = 48.dp)
                         )
                     }
-                    val selected = globalPermMode == opt.id
+                    val normalizedPermMode = if (globalPermMode == "default" || globalPermMode == "sandbox") "strict" else globalPermMode
+                    val selected = normalizedPermMode == opt.id
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -7676,6 +9189,7 @@ private fun NetworkDiagnosticsSubpageContent(
     var diagnosticHops by remember { mutableStateOf<List<DiagnosticHopResult>>(emptyList()) }
     var isCopyingDiagnostic by remember { mutableStateOf(false) }
     var copiedDiagnostic by remember { mutableStateOf(false) }
+    var copiedFixedWebUrl by remember { mutableStateOf(false) }
 
     val nowMs by produceState(System.currentTimeMillis()) {
         while (true) {
@@ -7801,6 +9315,21 @@ private fun NetworkDiagnosticsSubpageContent(
         list
     }
     val activeIsReachableLan = route?.kind == GatewayRouteKind.LAN && activeStatus?.isReachable == true
+    val fixedWebLink = remember(
+        activeUrl,
+        prefs.primaryCloudUrl,
+        prefs.relayServerUrl,
+        prefs.customServerUrl,
+        prefs.lanServerUrl
+    ) {
+        ConnectionManager.resolveFixedWebAccessLink(
+            primaryCloudUrl = prefs.primaryCloudUrl,
+            relayUrl = prefs.relayServerUrl,
+            customUrl = prefs.customServerUrl,
+            lanUrl = prefs.lanServerUrl,
+            activeUrl = activeUrl
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -7994,6 +9523,139 @@ private fun NetworkDiagnosticsSubpageContent(
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.Medium
                         )
+                    }
+                }
+            }
+        }
+
+        // Section 1.5: 网页工作台与 PWA 固定链接
+        if (fixedWebLink != null) {
+            SettingsSection(
+                title = "网页工作台与 PWA".loc,
+                footer = if (fixedWebLink.isPermanentPortal) {
+                    "固定专属公网入口，切换中继节点免重配；电脑浏览器打开进入桌面工作台，手机或平板浏览器打开进入 PWA。".loc
+                } else {
+                    "使用此地址可在电脑浏览器打开桌面工作台，或在手机或平板浏览器打开 PWA。".loc
+                }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surface)
+                        .border(0.5.dp, colors.border, RoundedCornerShape(12.dp))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = null,
+                                tint = colors.accentIndigo,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "固定访问链接".loc,
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Text(
+                            text = fixedWebLink.urlString,
+                            color = colors.textSecondary,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    HorizontalDivider(color = colors.separator.copy(alpha = 0.4f), thickness = 0.5.dp)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    haptic.light()
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Multigravity Web URL", fixedWebLink.urlString))
+                                    Toast.makeText(context, "已复制链接".loc, Toast.LENGTH_SHORT).show()
+                                    copiedFixedWebUrl = true
+                                    scope.launch {
+                                        delay(1_800L)
+                                        copiedFixedWebUrl = false
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = if (copiedFixedWebUrl) Icons.Default.Check else Icons.Default.ContentCopy,
+                                contentDescription = null,
+                                tint = if (copiedFixedWebUrl) colors.accentGreen else colors.accentIndigo,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (copiedFixedWebUrl) "已复制".loc else "复制链接".loc,
+                                color = if (copiedFixedWebUrl) colors.accentGreen else colors.accentIndigo,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(vertical = 10.dp)
+                                .width(0.5.dp)
+                                .background(colors.separator.copy(alpha = 0.55f))
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    haptic.light()
+                                    openExternalUrl(context, fixedWebLink.urlString)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                tint = colors.accentIndigo,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "浏览器打开".loc,
+                                color = colors.accentIndigo,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -8353,6 +10015,7 @@ private fun PairedHostsSubpageContent(
     val profiles by (gwStore?.profilesFlow ?: emptyProfiles).collectAsState()
     val activeId by (gwStore?.activeProfileIdFlow ?: emptyActiveId).collectAsState()
     val summaries by (gwStore?.summariesFlow ?: emptySummaries).collectAsState()
+    val showActiveHostAsHomeTitle by prefs.showActiveHostAsHomeTitleFlow.collectAsState()
 
     var renamingTarget by remember { mutableStateOf<com.antigravity.mobile.data.model.GatewayProfile?>(null) }
     var renameText by remember { mutableStateOf("") }
@@ -8555,6 +10218,8 @@ private fun PairedHostsSubpageContent(
                                     color = colors.accentGreen,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(colors.accentGreen.copy(alpha = 0.14f))
@@ -8567,6 +10232,8 @@ private fun PairedHostsSubpageContent(
                                             text = "离线".loc,
                                             color = colors.textSecondary,
                                             fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(999.dp))
                                                 .background(colors.textPrimary.copy(alpha = 0.06f))
@@ -8579,6 +10246,8 @@ private fun PairedHostsSubpageContent(
                                             color = colors.accentOrange,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(999.dp))
                                                 .background(colors.accentOrange.copy(alpha = 0.14f))
@@ -8591,6 +10260,8 @@ private fun PairedHostsSubpageContent(
                                             color = colors.accentBlue,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(999.dp))
                                                 .background(colors.accentBlue.copy(alpha = 0.14f))
@@ -8603,6 +10274,8 @@ private fun PairedHostsSubpageContent(
                                             color = colors.accentIndigo,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(999.dp))
                                                 .background(colors.accentIndigo.copy(alpha = 0.14f))
@@ -8613,7 +10286,9 @@ private fun PairedHostsSubpageContent(
                                         Text(
                                             text = "空闲".loc,
                                             color = colors.textSecondary,
-                                            fontSize = 11.sp
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                 }
@@ -8727,15 +10402,61 @@ private fun PairedHostsSubpageContent(
                     text = "添加新主机".loc,
                     color = colors.accentIndigo,
                     fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(modifier = Modifier.weight(1f))
                 Text(
                     text = "扫码或链接配对".loc,
                     color = colors.textSecondary,
                     fontSize = 13.sp,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+
+        if (isMulti) {
+            SettingsSection(
+                title = "首页显示".loc,
+                footer = "开启后，首页顶部大标题将直接显示当前活跃主机名称；仅保留 1 台主机时自动恢复为 Multigravity。".loc
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surface)
+                        .border(0.5.dp, colors.border, RoundedCornerShape(12.dp))
+                        .clickable {
+                            haptic.light()
+                            prefs.showActiveHostAsHomeTitle = !showActiveHostAsHomeTitle
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "首页大标题显示当前主机名".loc,
+                        color = colors.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    )
+                    Switch(
+                        checked = showActiveHostAsHomeTitle,
+                        onCheckedChange = {
+                            haptic.light()
+                            prefs.showActiveHostAsHomeTitle = it
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = colors.accentIndigo
+                        )
+                    )
+                }
             }
         }
 

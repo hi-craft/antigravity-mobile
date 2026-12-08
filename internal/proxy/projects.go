@@ -45,6 +45,9 @@ func (p *Proxy) invalidateProjectsListCache() {
 	p.cachedProjectsList = nil
 	p.cachedProjectsAt = time.Time{}
 	p.projectsCacheMu.Unlock()
+	if p != nil {
+		p.enrichedList.bumpPerIDGen()
+	}
 }
 
 func (p *Proxy) invalidateProjectsCache() {
@@ -680,10 +683,10 @@ func (p *Proxy) BuildWorkspaceResolver() func(projectID string, workspaceURIs []
 		normURI := normalizeURI(uri)
 		cleanPath := ""
 		if path != "" {
-			cleanPath = filepath.Clean(path)
+			cleanPath = canonicalLocalPathKey(path)
 		} else if normURI != "" {
 			if parsed := uriToPath(normURI); parsed != "" {
-				cleanPath = filepath.Clean(parsed)
+				cleanPath = canonicalLocalPathKey(parsed)
 			}
 		}
 		if len(aliases) > 0 {
@@ -827,7 +830,7 @@ func (p *Proxy) BuildWorkspaceResolver() func(projectID string, workspaceURIs []
 				return resolvedWorkspaceInfo{ProjectID: resolvedID, WorkspaceName: e.name}
 			}
 			if tPath := uriToPath(norm); tPath != "" {
-				cleanT := filepath.Clean(tPath)
+				cleanT := canonicalLocalPathKey(tPath)
 				if e, ok := byPath[cleanT]; ok && accept(e) {
 					if resolvedID == "" {
 						resolvedID = e.id
@@ -835,7 +838,7 @@ func (p *Proxy) BuildWorkspaceResolver() func(projectID string, workspaceURIs []
 					return resolvedWorkspaceInfo{ProjectID: resolvedID, WorkspaceName: e.name}
 				}
 				if len(aliases) > 0 {
-					if a, ok := aliases[normalizeWorkspaceKey(cleanT)]; ok && a != "" {
+					if a, ok := aliases[normalizeWorkspaceKey(tPath)]; ok && a != "" {
 						return resolvedWorkspaceInfo{ProjectID: resolvedID, WorkspaceName: a}
 					}
 				}
@@ -881,12 +884,12 @@ func matchProjectIDFromProjects(workspaceURIs []string, projects []ProjectItem, 
 		}
 		targetNorm := normalizeURI(wsURI)
 		targetPath := uriToPath(targetNorm)
-		cleanTarget := filepath.Clean(targetPath)
+		cleanTarget := canonicalLocalPathKey(targetPath)
 		for _, prj := range projects {
 			if prj.ID == "" {
 				continue
 			}
-			if normalizeURI(prj.URI) == targetNorm || uriToPath(prj.URI) == targetPath || (prj.Path != "" && filepath.Clean(prj.Path) == cleanTarget) {
+			if normalizeURI(prj.URI) == targetNorm || sameLocalPath(uriToPath(prj.URI), targetPath) || (prj.Path != "" && canonicalLocalPathKey(prj.Path) == cleanTarget) {
 				return prj.ID
 			}
 		}
@@ -894,7 +897,7 @@ func matchProjectIDFromProjects(workspaceURIs []string, projects []ProjectItem, 
 			if prj.ID == "" {
 				continue
 			}
-			if normalizeURI(prj.URI) == targetNorm || uriToPath(prj.URI) == targetPath || (prj.Path != "" && filepath.Clean(prj.Path) == cleanTarget) {
+			if normalizeURI(prj.URI) == targetNorm || sameLocalPath(uriToPath(prj.URI), targetPath) || (prj.Path != "" && canonicalLocalPathKey(prj.Path) == cleanTarget) {
 				return prj.ID
 			}
 		}

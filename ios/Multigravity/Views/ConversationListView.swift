@@ -60,6 +60,7 @@ public struct ConversationListView: View {
     @State private var scrollToTopAnimatedToken: Int = 0
     @State private var scrollToBottomToken: Int = 0
     @State private var listEdgeJumpState = ListEdgeJumpState()
+    @State private var workbenchChromePinState = WorkbenchChromePinState()
     @State private var gatewayToRename: GatewayProfile? = nil
     @State private var gatewayRenameText = ""
     @State private var showGatewayRenameAlert = false
@@ -601,19 +602,11 @@ public struct ConversationListView: View {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 DispatchQueue.main.async {
-                    handleScenePhaseChange(.active)
+                    handleAppDidBecomeActive()
                 }
-            } else {
-                handleScenePhaseChange(newPhase)
+            } else if newPhase == .background {
+                viewModel.stopAutoRefresh()
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            DispatchQueue.main.async {
-                handleAppDidBecomeActive()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            viewModel.stopAutoRefresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: .deviceTokenRevoked)) { notif in
             handleTokenRevoked(notif)
@@ -627,6 +620,7 @@ public struct ConversationListView: View {
             chatSessionStore.clearAll()
             AIAssistManager.shared.resetForGatewaySwitch()
             viewModel.resetForGatewaySwitch()
+            workbenchChromePinState.reset()
             scrollToTopToken += 1
             Task {
                 async let projects = ProjectCacheManager.shared.fetchAndCacheProjects()
@@ -1535,6 +1529,15 @@ public struct ConversationListView: View {
         settings.isPaired && !settings.isDemoMode && gatewayStore.hasMultipleGateways
     }
 
+    private var resolvedHomeLargeTitle: String {
+        guard settings.showActiveHostAsHomeTitle, shouldUseCollapsedHostHeader else {
+            return "Multigravity"
+        }
+        let hostName = gatewayStore.activeProfile?.resolvedDisplayName
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return hostName.isEmpty ? "Multigravity" : hostName
+    }
+
     private var collapsedNavigationTitleView: some View {
         let isMultiHost = shouldUseCollapsedHostHeader
         let titleText = isMultiHost
@@ -1797,6 +1800,7 @@ public struct ConversationListView: View {
             }
             .background(
                 NavigationBarTapHelper(
+                    expectedLargeTitle: resolvedHomeLargeTitle,
                     scrollToTopToken: scrollToTopToken,
                     scrollToTopAnimatedToken: scrollToTopAnimatedToken,
                     scrollToBottomToken: scrollToBottomToken,
@@ -2185,30 +2189,16 @@ public struct ConversationListView: View {
     }
 
     private var listView: some View {
-        let _ = draftsVersion
-        let activeDraftIDs: Set<String> = {
-            var set = CacheManager.shared.activeDraftKeys()
-            for item in viewModel.visibleConversations where item.isDraft {
-                set.insert(item.id)
-            }
-            return set
-        }()
-        let statusCounts = viewModel.computeStatusFilterCounts(activeDraftIDs: activeDraftIDs)
-        let isQueryEmpty = viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let filtered = viewModel.filteredConversations
-        let allUnfilteredSections = (viewModel.isGroupedByWorkspace && viewModel.selectedStatusFilter != .all)
-            ? viewModel.makeWorkspaceSections(from: viewModel.workspaceFilteredConversations)
-            : []
-        let workspaceSections = viewModel.isGroupedByWorkspace
-            ? viewModel.makeWorkspaceSections(from: filtered)
-            : []
-        let headerSections = allUnfilteredSections.isEmpty ? workspaceSections : allUnfilteredSections
-        let displayRows = makeDisplayRows(sections: workspaceSections, filteredConversations: filtered, activeDraftIDs: activeDraftIDs)
-        let firstConversationId = displayRows.lazy.compactMap { row -> String? in
-            if case .conversation(let item, _, _, _, _, _) = row { return item.id }
-            return nil
-        }.first
-        let overflowExpandedFolderIDs = Set(workspaceSections.filter { !$0.isCollapsed && $0.isOverflowExpanded }.map(\.id))
+        let snapshot = viewModel.derivedListSnapshot(draftsVersion: draftsVersion)
+        let activeDraftIDs = snapshot.activeDraftIDs
+        let statusCounts = snapshot.statusCounts
+        let isQueryEmpty = snapshot.isQueryEmpty
+        let filtered = snapshot.filtered
+        let workspaceSections = snapshot.workspaceSections
+        let headerSections = snapshot.headerSections
+        let displayRows = snapshot.displayRows
+        let firstConversationId = snapshot.firstConversationId
+        let overflowExpandedFolderIDs = snapshot.overflowExpandedFolderIDs
         let showWorkbenchToolbar = viewModel.isGroupedByWorkspace
         let showStatusFilter = settings.showHomeStatusFilterBar
         let showPinnedWorkbenchChrome = isQueryEmpty && (!viewModel.conversations.isEmpty || viewModel.selectedWorkspaceFilter == .archived) && (showWorkbenchToolbar || showStatusFilter)
@@ -2216,8 +2206,28 @@ public struct ConversationListView: View {
 
         return ScrollViewReader { listScrollProxy in
         List {
-            // Section 1: Scrolls away naturally (Quota bar, active workspace filter capsule, sync warnings, background tasks)
+            // Section 1: Scrolls away naturally (Workbench chrome inline row, Quota bar, active workspace filter capsule, sync warnings, background tasks)
+            // Keep the workbench toolbar inside Section 1 instead of `List.safeAreaInset(edge: .top)`:
+            // on iOS 26/27 `UIKit.NavigationBarLargeTitleView` is pulled downward inside the scroll view
+            // during pull-to-refresh, so any top `safeAreaInset` / `safeAreaBar` stays fixed while the
+            // large title slides behind/below it and slices the vertical scroll indicator in half.
+            // Once scrolled past the collapsed navigation bar, `PinnedWorkbenchChromeOverlay` pins it cleanly.
             Section {
+                if showPinnedWorkbenchChrome {
+                    InlineWorkbenchChromeRow(pinState: workbenchChromePinState) {
+                        workbenchChromeContent(
+                            showWorkbenchToolbar: showWorkbenchToolbar,
+                            showStatusFilter: showStatusFilter,
+                            headerSections: headerSections,
+                            statusCounts: statusCounts
+                        )
+                    }
+                    .id("inline-workbench-chrome")
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
+
                 if viewModel.quotaResponse?.currentAccount?.resolvedQuotaDisplay(preferred: AppSettings.shared.selectedQuotaBucket) != nil {
                     QuotaStatusBarView(account: viewModel.quotaResponse?.currentAccount, linkMonitor: viewModel.linkMonitor) {
                         showAccountQuota = true
@@ -2621,29 +2631,15 @@ public struct ConversationListView: View {
         .listRowSpacing(0)
         .listSectionSpacing(0)
         .environment(\.defaultMinListRowHeight, 0)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        .overlay(alignment: .top) {
             if showPinnedWorkbenchChrome {
-                VStack(alignment: .leading, spacing: 8) {
-                    if showWorkbenchToolbar {
-                        workspaceSectionsToolbar(sections: headerSections)
-                    }
-                    if showStatusFilter {
-                        statusQuickFilterBar(counts: statusCounts)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // Do NOT ignore top safe area — on iOS 26/27 `_UINavigationBarLargeTitleView` is
-                // reparented inside the List's collection view below safeAreaInset in z-order, so
-                // a default `.background(...)` (which ignores all safe-area edges) would paint over
-                // the expanded large title.
-                .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: .horizontal)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.06))
-                        .frame(height: 0.5)
+                PinnedWorkbenchChromeOverlay(pinState: workbenchChromePinState) {
+                    workbenchChromeContent(
+                        showWorkbenchToolbar: showWorkbenchToolbar,
+                        showStatusFilter: showStatusFilter,
+                        headerSections: headerSections,
+                        statusCounts: statusCounts
+                    )
                 }
             }
         }
@@ -2652,7 +2648,10 @@ public struct ConversationListView: View {
             await viewModel.pullToRefresh()
         }
         .background(
-            ListScrollMetricsBridge(state: listEdgeJumpState)
+            ListScrollMetricsBridge(
+                state: listEdgeJumpState,
+                workbenchPinState: workbenchChromePinState
+            )
         )
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ListBottomFloatingOverlayView(
@@ -2686,17 +2685,54 @@ public struct ConversationListView: View {
         .onChange(of: viewModel.selectedStatusFilter) { _, _ in
             overflowCollapseBarState.clearAll()
         }
+        .onChange(of: showPinnedWorkbenchChrome) { _, isShown in
+            if !isShown {
+                workbenchChromePinState.reset()
+            }
+        }
         .onChange(of: pendingFolderScrollTargetID) { _, targetID in
             guard let targetID else { return }
             let anchor = pendingFolderScrollAnchor
+            let shouldClearPinnedBar = (anchor == .top) && showPinnedWorkbenchChrome
+            let isFirstSection = workspaceSections.first?.id == targetID
+            let pinnedBarHeight: CGFloat = (showWorkbenchToolbar && showStatusFilter) ? 84 : 44
+            let availableH = max(360, (layoutGeometry.height > 0 ? layoutGeometry.height : 700) - 200)
+            let resolvedAnchor: UnitPoint = shouldClearPinnedBar
+                ? UnitPoint(x: 0.5, y: min(0.24, max(0.06, pinnedBarHeight / availableH)))
+                : anchor
             DispatchQueue.main.async {
                 withAnimation(.snappy(duration: 0.32, extraBounce: 0)) {
-                    listScrollProxy.scrollTo("ws-header-\(targetID)", anchor: anchor)
+                    if shouldClearPinnedBar && isFirstSection {
+                        listScrollProxy.scrollTo("inline-workbench-chrome", anchor: .top)
+                    } else {
+                        listScrollProxy.scrollTo("ws-header-\(targetID)", anchor: resolvedAnchor)
+                    }
                 }
                 pendingFolderScrollTargetID = nil
             }
         }
         }
+    }
+
+    @ViewBuilder
+    private func workbenchChromeContent(
+        showWorkbenchToolbar: Bool,
+        showStatusFilter: Bool,
+        headerSections: [ConversationListViewModel.WorkspaceSection],
+        statusCounts: ConversationListViewModel.StatusFilterCounts
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showWorkbenchToolbar {
+                workspaceSectionsToolbar(sections: headerSections)
+            }
+            if showStatusFilter {
+                statusQuickFilterBar(counts: statusCounts)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func presentRowConfirmation(_ confirmation: ConversationRowConfirmation, delay: TimeInterval = 0) {
@@ -2835,6 +2871,7 @@ public struct ConversationListView: View {
             scheduleHomeDiscoveryTooltipIfNeeded()
         }
         if settings.isPaired {
+            ActivityManager.shared.reconcileActiveActivities()
             ConnectionManager.shared.ensureStarted()
             if shouldKeepListAutoRefreshActive {
                 viewModel.startAutoRefresh()
@@ -2854,25 +2891,6 @@ public struct ConversationListView: View {
         PushNotificationManager.shared.hasBlockingModalPresented = hasBlockingModalPresented
     }
 
-    private func handleScenePhaseChange(_ newPhase: ScenePhase) {
-        if newPhase == .active {
-            if AppSettings.shared.isPaired {
-                ConnectionManager.shared.ensureStarted()
-                if shouldKeepListAutoRefreshActive {
-                    viewModel.startAutoRefresh()
-                }
-                Task {
-                    if shouldKeepListAutoRefreshActive {
-                        await viewModel.resumeActive()
-                    }
-                    await ProjectCacheManager.shared.fetchAndCacheProjects()
-                }
-            }
-        } else if newPhase == .background {
-            viewModel.stopAutoRefresh()
-        }
-    }
-    
     private func handleAppDidBecomeActive() {
         ActivityManager.shared.reconcileActiveActivities()
         handleShareExtensionHandoff()
@@ -2904,6 +2922,7 @@ public struct ConversationListView: View {
         isPairingInProgress = false
         navTitleState.isCollapsed = false
         navTitleState.isPressed = false
+        workbenchChromePinState.reset()
         viewModel.stopAutoRefresh()
         viewModel.conversations.removeAll()
         viewModel.resetBranchExpansionState()
@@ -3179,46 +3198,7 @@ public struct ConversationListView: View {
         }
     }
     
-    private enum ConversationListRow: Identifiable {
-        case workspaceHeader(ConversationListViewModel.WorkspaceSection, isFirstSection: Bool)
-        case workspaceOverflow(ConversationListViewModel.WorkspaceSection)
-        case conversation(
-            ConversationItem,
-            hasAttachedBranches: Bool,
-            isInWorkspaceFolder: Bool,
-            overflowFolderID: String?,
-            peerIndex: Int,
-            peerCount: Int
-        )
-        case branchDrawer(
-            parentId: String,
-            branches: [ConversationItem],
-            isExpanded: Bool,
-            aggregateStatus: BranchAggregateStatus
-        )
-
-        var id: String {
-            switch self {
-            case .workspaceHeader(let section, _):
-                return "ws-header-\(section.id)"
-            case .workspaceOverflow(let section):
-                return "ws-overflow-\(section.id)"
-            case .conversation(let item, _, _, _, _, _):
-                return item.id
-            case .branchDrawer(let parentId, _, _, _):
-                return "btw-drawer-\(parentId)"
-            }
-        }
-    }
-
-    private func aggregateBranchStatus(for branches: [ConversationItem], activeDraftIDs: Set<String>) -> BranchAggregateStatus {
-        if branches.contains(where: { $0.status.needsAction }) { return .action }
-        if branches.contains(where: { $0.status.isError }) { return .error }
-        if branches.contains(where: { $0.isWorking }) { return .working }
-        if branches.contains(where: { $0.isDraft || activeDraftIDs.contains($0.id) }) { return .draft }
-        if branches.contains(where: { $0.isUnread }) { return .unread }
-        return .none
-    }
+    private typealias ConversationListRow = ConversationListViewModel.ListDisplayRow
 
     private func aggregateFolderStatus(
         for groups: [ConversationListViewModel.BranchGroup],
@@ -3247,53 +3227,6 @@ public struct ConversationListView: View {
             return (.unread, unreadCount, workingCount)
         }
         return (.none, 0, 0)
-    }
-
-    private func appendGroupRows(
-        _ groups: [ConversationListViewModel.BranchGroup],
-        allFolderGroups: [ConversationListViewModel.BranchGroup],
-        isInWorkspaceFolder: Bool,
-        overflowFolderID: String? = nil,
-        activeDraftIDs: Set<String>,
-        into rows: inout [ConversationListRow]
-    ) {
-        var peerBucketIDs: [Bool: [String]] = [true: [], false: []]
-        for g in allFolderGroups where !g.root.isDraft {
-            peerBucketIDs[g.root.isPinned, default: []].append(g.root.id)
-        }
-        var peerIndexByID: [String: (index: Int, count: Int)] = [:]
-        for (_, ids) in peerBucketIDs {
-            let cnt = ids.count
-            for (i, id) in ids.enumerated() {
-                peerIndexByID[id] = (i, cnt)
-            }
-        }
-
-        for group in groups {
-            let hasBranches = !group.branches.isEmpty
-            let meta = peerIndexByID[group.root.id] ?? (0, 0)
-            rows.append(.conversation(
-                group.root,
-                hasAttachedBranches: hasBranches,
-                isInWorkspaceFolder: isInWorkspaceFolder,
-                overflowFolderID: overflowFolderID,
-                peerIndex: meta.index,
-                peerCount: meta.count
-            ))
-            if hasBranches {
-                let agg = aggregateBranchStatus(for: group.branches, activeDraftIDs: activeDraftIDs)
-                let isExpanded = viewModel.isBranchGroupExpanded(
-                    parentId: group.root.id,
-                    hasAction: agg == .action
-                )
-                rows.append(.branchDrawer(
-                    parentId: group.root.id,
-                    branches: group.branches,
-                    isExpanded: isExpanded,
-                    aggregateStatus: agg
-                ))
-            }
-        }
     }
 
     private func handleDisplayRowMove(
@@ -3381,104 +3314,25 @@ public struct ConversationListView: View {
         }
     }
 
-    private func makeDisplayRows(
-        sections: [ConversationListViewModel.WorkspaceSection],
-        filteredConversations: [ConversationItem],
-        activeDraftIDs: Set<String>
-    ) -> [ConversationListRow] {
-        if viewModel.isGroupedByWorkspace {
-            var rows: [ConversationListRow] = []
-            rows.reserveCapacity(sections.count * 4)
-            for (idx, section) in sections.enumerated() {
-                rows.append(.workspaceHeader(section, isFirstSection: idx == 0))
-                if !section.isCollapsed {
-                    appendGroupRows(
-                        section.visibleGroups,
-                        allFolderGroups: section.groups,
-                        isInWorkspaceFolder: true,
-                        overflowFolderID: section.isOverflowExpanded ? section.id : nil,
-                        activeDraftIDs: activeDraftIDs,
-                        into: &rows
-                    )
-                    if section.hiddenOverflowCount > 0 || section.isOverflowExpanded {
-                        if !section.isOverflowExpanded,
-                           case .conversation(let lastItem, false, let inFolder, let overflowID, let peerIdx, let peerCnt) = rows.last {
-                            rows[rows.count - 1] = .conversation(
-                                lastItem,
-                                hasAttachedBranches: true,
-                                isInWorkspaceFolder: inFolder,
-                                overflowFolderID: overflowID,
-                                peerIndex: peerIdx,
-                                peerCount: peerCnt
-                            )
-                        }
-                        rows.append(.workspaceOverflow(section))
-                    }
-                }
-            }
-            return rows
-        }
-
-        let groups = ConversationListViewModel.groupConversationsWithBranches(filteredConversations)
-        var rows: [ConversationListRow] = []
-        rows.reserveCapacity(groups.count * 2)
-        // Group peer buckets by folderID + isPinned when ungrouped
-        var byFolder: [String: [ConversationListViewModel.BranchGroup]] = [:]
-        for g in groups {
-            byFolder[g.root.manualFolderID, default: []].append(g)
-        }
-        var peerIndexByID: [String: (index: Int, count: Int)] = [:]
-        for (_, folderGroups) in byFolder {
-            for pinned in [true, false] {
-                let ids = folderGroups.filter { !$0.root.isDraft && $0.root.isPinned == pinned }.map(\.root.id)
-                for (i, id) in ids.enumerated() {
-                    peerIndexByID[id] = (i, ids.count)
-                }
-            }
-        }
-        for group in groups {
-            let hasBranches = !group.branches.isEmpty
-            let meta = peerIndexByID[group.root.id] ?? (0, 0)
-            rows.append(.conversation(
-                group.root,
-                hasAttachedBranches: hasBranches,
-                isInWorkspaceFolder: false,
-                overflowFolderID: nil,
-                peerIndex: meta.index,
-                peerCount: meta.count
-            ))
-            if hasBranches {
-                let agg = aggregateBranchStatus(for: group.branches, activeDraftIDs: activeDraftIDs)
-                let isExpanded = viewModel.isBranchGroupExpanded(
-                    parentId: group.root.id,
-                    hasAction: agg == .action
-                )
-                rows.append(.branchDrawer(
-                    parentId: group.root.id,
-                    branches: group.branches,
-                    isExpanded: isExpanded,
-                    aggregateStatus: agg
-                ))
-            }
-        }
-        return rows
+    private var compactBackgroundTasksPill: some View {
+        compactBackgroundTasksPillView(iconOnlyCount: false)
     }
 
-    private var compactBackgroundTasksPill: some View {
+    private func compactBackgroundTasksPillView(iconOnlyCount: Bool) -> some View {
         let total = viewModel.globalBackgroundTasks.count
         return Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             showBackgroundTasksSheet = true
         } label: {
-            HStack(spacing: 4.5) {
+            HStack(spacing: iconOnlyCount ? 3.5 : 4.5) {
                 TerminalRunningIndicator(size: 11, color: .indigo)
-                Text(String(localized: "\(total) 后台"))
+                Text(iconOnlyCount ? "\(total)" : String(localized: "\(total) 后台"))
                     .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.indigo)
                     .lineLimit(1)
             }
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 8.5)
+            .padding(.horizontal, iconOnlyCount ? 7 : 8.5)
             .padding(.vertical, 5)
             .background(Color.indigo.opacity(colorScheme == .dark ? 0.16 : 0.11), in: Capsule())
             .overlay(
@@ -3621,6 +3475,22 @@ public struct ConversationListView: View {
             )
         }
 
+        if currentGroupBy == .project && !isCreation {
+            let projectsFollowActivity = settings.sortProjectFoldersByRecentActivity
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                conversationDragState.reset()
+                withAnimation(.snappy(duration: 0.26, extraBounce: 0)) {
+                    settings.sortProjectFoldersByRecentActivity.toggle()
+                }
+            } label: {
+                Label(
+                    String(localized: "项目按最近活动排序"),
+                    systemImage: projectsFollowActivity ? "checkmark.circle.fill" : "lock.open"
+                )
+            }
+        }
+
         Divider()
 
         Button {
@@ -3732,7 +3602,8 @@ public struct ConversationListView: View {
             }
         }
 
-        let collapseControl = Group {
+        @ViewBuilder
+        func collapseControlView(iconOnly: Bool) -> some View {
             if isGrouped && sections.count > 1 && viewModel.selectedStatusFilter == .all {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -3744,13 +3615,15 @@ public struct ConversationListView: View {
                     HStack(spacing: 3.5) {
                         Image(systemName: allCollapsed ? "chevron.down.2" : "chevron.up.2")
                             .font(.system(size: 9.5, weight: .bold))
-                        Text(allCollapsed ? String(localized: "展开") : String(localized: "收起"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .lineLimit(1)
+                        if !iconOnly {
+                            Text(allCollapsed ? String(localized: "展开") : String(localized: "收起"))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                        }
                     }
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8.5)
+                    .padding(.horizontal, iconOnly ? 7.5 : 8.5)
                     .padding(.vertical, 5)
                     .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
                     .overlay(
@@ -3764,51 +3637,75 @@ public struct ConversationListView: View {
             }
         }
 
-        let sortMenu = Menu {
-            groupingDisplayMenuContent()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: groupBy.iconName)
-                    .font(.system(size: 10, weight: .semibold))
-                Text("\(groupBy.displayName) · \(isCreation ? String(localized: "手动") : String(localized: "最近"))")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
+        func sortMenuView(compact: Bool) -> some View {
+            Menu {
+                groupingDisplayMenuContent()
+            } label: {
+                HStack(spacing: compact ? 3.5 : 4) {
+                    Image(systemName: groupBy.iconName)
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("\(groupBy.displayName) · \(isCreation ? String(localized: "手动") : String(localized: "最近"))")
+                        .font(.system(size: compact ? 11 : 11.5, weight: .semibold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, compact ? 7.5 : 9)
+                .padding(.vertical, 5)
+                .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(Color.primary.opacity(0.06), lineWidth: 0.7)
+                )
+                .contentShape(Capsule())
             }
-            .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(Color.primary.opacity(0.06), lineWidth: 0.7)
-            )
-            .contentShape(Capsule())
+            .buttonStyle(.borderless)
         }
-        .buttonStyle(.borderless)
 
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) {
                 leadingControl
                 if !viewModel.globalBackgroundTasks.isEmpty {
-                    compactBackgroundTasksPill
+                    compactBackgroundTasksPillView(iconOnlyCount: false)
                 }
                 Spacer(minLength: 4)
-                collapseControl
-                sortMenu
+                collapseControlView(iconOnly: false)
+                sortMenuView(compact: false)
+            }
+            .padding(.vertical, 1)
+
+            HStack(spacing: 5) {
+                leadingControl
+                if !viewModel.globalBackgroundTasks.isEmpty {
+                    compactBackgroundTasksPillView(iconOnlyCount: false)
+                }
+                Spacer(minLength: 4)
+                collapseControlView(iconOnly: true)
+                sortMenuView(compact: false)
+            }
+            .padding(.vertical, 1)
+
+            HStack(spacing: 5) {
+                leadingControl
+                if !viewModel.globalBackgroundTasks.isEmpty {
+                    compactBackgroundTasksPillView(iconOnlyCount: true)
+                }
+                Spacer(minLength: 4)
+                collapseControlView(iconOnly: true)
+                sortMenuView(compact: true)
             }
             .padding(.vertical, 1)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     leadingControl
                     if !viewModel.globalBackgroundTasks.isEmpty {
-                        compactBackgroundTasksPill
+                        compactBackgroundTasksPillView(iconOnlyCount: true)
                     }
-                    collapseControl
-                    sortMenu
+                    collapseControlView(iconOnly: true)
+                    sortMenuView(compact: true)
                 }
                 .padding(.vertical, 1)
             }
@@ -4719,19 +4616,17 @@ public struct ConversationListView: View {
         let indent = CGFloat(min(item.nestingDepth, 3) * 14)
         
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
                 if item.isPinned {
                     Image(systemName: "pin.fill")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundColor(.orange)
-                        .padding(.top, 3)
                 }
                 
                 if item.nestingDepth > 0 || (item.parentConversationId != nil && !item.parentConversationId!.isEmpty) {
                     Image(systemName: "arrow.turn.down.right")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundColor(.indigo)
-                        .padding(.top, 2)
                 }
 
                 if item.hasSwarm {
@@ -4742,7 +4637,6 @@ public struct ConversationListView: View {
                         height: 18
                     )
                     .fixedSize()
-                    .padding(.top, 0.5)
                     .accessibilityLabel(String(localized: "蜂群会话"))
                 }
                 
@@ -4857,7 +4751,6 @@ public struct ConversationListView: View {
                             .frame(width: 6, height: 6)
                     }
                     .frame(width: 16, height: 16)
-                    .padding(.top, 2)
                 } else if hasDraft {
                     Text(ConversationStatusBadgeStrings.draft)
                         .font(.system(size: 11, weight: .bold))
@@ -5708,6 +5601,7 @@ private final class NavigationBarHookView: UIView {
 }
 
 private struct NavigationBarTapHelper: UIViewRepresentable {
+    let expectedLargeTitle: String
     let scrollToTopToken: Int
     let scrollToTopAnimatedToken: Int
     let scrollToBottomToken: Int
@@ -5725,6 +5619,7 @@ private struct NavigationBarTapHelper: UIViewRepresentable {
     
     func makeCoordinator() -> Coordinator {
         Coordinator(
+            expectedLargeTitle: expectedLargeTitle,
             onTap: onTap,
             canOpenCollapsedDropdown: canOpenCollapsedDropdown,
             onCollapsedTitleTap: onCollapsedTitleTap,
@@ -5751,6 +5646,7 @@ private struct NavigationBarTapHelper: UIViewRepresentable {
     }
     
     func updateUIView(_ uiView: NavigationBarHookView, context: Context) {
+        context.coordinator.expectedLargeTitle = expectedLargeTitle
         context.coordinator.onTap = onTap
         context.coordinator.canOpenCollapsedDropdown = canOpenCollapsedDropdown
         context.coordinator.onCollapsedTitleTap = onCollapsedTitleTap
@@ -5773,6 +5669,7 @@ private struct NavigationBarTapHelper: UIViewRepresentable {
         weak var hookView: NavigationBarHookView?
         weak var navigationController: UINavigationController?
 
+        var expectedLargeTitle: String
         var onTap: () -> Void
         var canOpenCollapsedDropdown: () -> Bool
         var onCollapsedTitleTap: (CGRect, CGSize, CGRect) -> Void
@@ -5789,6 +5686,7 @@ private struct NavigationBarTapHelper: UIViewRepresentable {
         private var hasTriggeredHorizontalSwitch = false
 
         init(
+            expectedLargeTitle: String,
             onTap: @escaping () -> Void,
             canOpenCollapsedDropdown: @escaping () -> Bool,
             onCollapsedTitleTap: @escaping (CGRect, CGSize, CGRect) -> Void,
@@ -5801,6 +5699,7 @@ private struct NavigationBarTapHelper: UIViewRepresentable {
             onHorizontalSwipe: @escaping (Int) -> Void,
             onTitleCollapsedChanged: @escaping (Bool) -> Void
         ) {
+            self.expectedLargeTitle = expectedLargeTitle
             self.onTap = onTap
             self.canOpenCollapsedDropdown = canOpenCollapsedDropdown
             self.onCollapsedTitleTap = onCollapsedTitleTap
@@ -6088,13 +5987,20 @@ private struct NavigationBarTapHelper: UIViewRepresentable {
             return true
         }
 
-        private func findLargeTitleLabels(in view: UIView) -> [UILabel] {
+        private func findLargeTitleLabels(in view: UIView, insideLargeTitleContainer: Bool = false) -> [UILabel] {
             var results: [UILabel] = []
-            if let label = view as? UILabel, let text = label.text, text.contains("Multigravity") {
-                results.append(label)
+            let clsName = NSStringFromClass(type(of: view))
+            let inLargeTitle = insideLargeTitleContainer || clsName.contains("NavigationBarLargeTitleView")
+            if let label = view as? UILabel,
+               let rawText = label.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawText.isEmpty {
+                let target = expectedLargeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                if inLargeTitle || (!target.isEmpty && rawText == target) || rawText.contains("Multigravity") {
+                    results.append(label)
+                }
             }
             for subview in view.subviews {
-                results.append(contentsOf: findLargeTitleLabels(in: subview))
+                results.append(contentsOf: findLargeTitleLabels(in: subview, insideLargeTitleContainer: inLargeTitle))
             }
             return results
         }
@@ -7513,14 +7419,7 @@ private struct ConversationRowConfirmationDialogModifier: ViewModifier {
     }
 }
 
-fileprivate enum BranchAggregateStatus: Equatable {
-    case action
-    case error
-    case working
-    case draft
-    case unread
-    case none
-}
+fileprivate typealias BranchAggregateStatus = ConversationListViewModel.BranchAggregateStatus
 
 @Observable
 @MainActor
@@ -7630,9 +7529,10 @@ private struct ListScrollMetrics: Equatable {
 /// never trigger `Geometry action is cycling between duplicate values.` or per-frame faults.
 private struct ListScrollMetricsBridge: UIViewRepresentable {
     let state: ListEdgeJumpState
+    let workbenchPinState: WorkbenchChromePinState
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(state: state)
+        Coordinator(state: state, workbenchPinState: workbenchPinState)
     }
 
     func makeUIView(context: Context) -> BridgeView {
@@ -7645,6 +7545,7 @@ private struct ListScrollMetricsBridge: UIViewRepresentable {
 
     func updateUIView(_ uiView: BridgeView, context: Context) {
         context.coordinator.state = state
+        context.coordinator.workbenchPinState = workbenchPinState
         uiView.coordinator = context.coordinator
         uiView.scheduleAttachIfNeeded()
     }
@@ -7736,14 +7637,19 @@ private struct ListScrollMetricsBridge: UIViewRepresentable {
     @MainActor
     final class Coordinator {
         var state: ListEdgeJumpState
+        var workbenchPinState: WorkbenchChromePinState
         private weak var scrollView: UIScrollView?
+        private weak var observedNavBar: UINavigationBar?
         private var contentOffsetObs: NSKeyValueObservation?
         private var contentSizeObs: NSKeyValueObservation?
         private var boundsObs: NSKeyValueObservation?
+        private var navBarBoundsObs: NSKeyValueObservation?
         private var lastMetrics: ListScrollMetrics? = nil
+        private var lastPinned: Bool = false
 
-        init(state: ListEdgeJumpState) {
+        init(state: ListEdgeJumpState, workbenchPinState: WorkbenchChromePinState) {
             self.state = state
+            self.workbenchPinState = workbenchPinState
         }
 
         var needsAttach: Bool {
@@ -7752,6 +7658,7 @@ private struct ListScrollMetricsBridge: UIViewRepresentable {
 
         func attach(to sv: UIScrollView) {
             if scrollView === sv {
+                attachNavBarIfNeeded(for: sv)
                 emitMetrics(from: sv)
                 return
             }
@@ -7775,18 +7682,38 @@ private struct ListScrollMetricsBridge: UIViewRepresentable {
                     self?.emitMetrics(from: scrollView)
                 }
             }
+            attachNavBarIfNeeded(for: sv)
             emitMetrics(from: sv)
+        }
+
+        private func attachNavBarIfNeeded(for sv: UIScrollView) {
+            guard let navBar = sv.nearestViewController?.navigationController?.navigationBar else { return }
+            guard observedNavBar !== navBar else { return }
+            navBarBoundsObs?.invalidate()
+            observedNavBar = navBar
+            navBarBoundsObs = navBar.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                guard Thread.isMainThread else { return }
+                MainActor.assumeIsolated {
+                    guard let self, let sv = self.scrollView else { return }
+                    self.emitMetrics(from: sv)
+                }
+            }
         }
 
         func detach() {
             contentOffsetObs?.invalidate()
             contentSizeObs?.invalidate()
             boundsObs?.invalidate()
+            navBarBoundsObs?.invalidate()
             contentOffsetObs = nil
             contentSizeObs = nil
             boundsObs = nil
+            navBarBoundsObs = nil
+            observedNavBar = nil
             scrollView = nil
             lastMetrics = nil
+            lastPinned = false
+            workbenchPinState.reset()
         }
 
         private func emitMetrics(from sv: UIScrollView) {
@@ -7795,6 +7722,9 @@ private struct ListScrollMetricsBridge: UIViewRepresentable {
             let minY = -sv.adjustedContentInset.top
             let maxY = max(minY, sv.contentSize.height + sv.adjustedContentInset.bottom - visibleH)
             let rawY = sv.contentOffset.y
+
+            updateWorkbenchPinState(for: sv, rawY: rawY, minY: minY)
+
             let distTop = max(0, ((rawY - minY) / 4).rounded() * 4)
             let distBottom = max(0, ((maxY - rawY) / 4).rounded() * 4)
             let maxS = max(0, ((maxY - minY) / 4).rounded() * 4)
@@ -7807,6 +7737,119 @@ private struct ListScrollMetricsBridge: UIViewRepresentable {
                 lastMetrics = next
                 state.update(oldMetrics: next, newMetrics: next)
             }
+        }
+
+        private func updateWorkbenchPinState(for sv: UIScrollView, rawY: CGFloat, minY: CGFloat) {
+            attachNavBarIfNeeded(for: sv)
+            let isNavBarCollapsed: Bool
+            if let navBar = observedNavBar ?? sv.nearestViewController?.navigationController?.navigationBar,
+               navBar.bounds.height > 1 {
+                let contentRowMaxY = navBar.agy_topContentRowMaxY()
+                let effectiveHeight = navBar.agy_effectiveTitleBarHeight()
+                let largeTitleVisible = navBar.agy_visibleLargeTitleContainerFrame(minY: contentRowMaxY) != nil
+                isNavBarCollapsed = !largeTitleVisible && effectiveHeight <= contentRowMaxY + 6
+            } else {
+                isNavBarCollapsed = true
+            }
+
+            let firstRowTopY: CGFloat
+            if let cv = sv as? UICollectionView,
+               cv.numberOfSections > 0,
+               cv.numberOfItems(inSection: 0) > 0,
+               let attrs = cv.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)) {
+                firstRowTopY = attrs.frame.minY
+            } else {
+                firstRowTopY = 0
+            }
+
+            // Position of Section 1 Row 0 relative to `sv`'s top safe area (where the pinned overlay sits).
+            // Negative means the inline row has scrolled above the collapsed navigation bar's bottom edge.
+            let inlineTopRelativeToSafeTop = firstRowTopY - (rawY - minY)
+            let nextPinned: Bool
+            if lastPinned {
+                nextPinned = isNavBarCollapsed && inlineTopRelativeToSafeTop <= 0.5
+            } else {
+                nextPinned = isNavBarCollapsed && inlineTopRelativeToSafeTop < -0.5
+            }
+
+            if nextPinned != lastPinned {
+                lastPinned = nextPinned
+                workbenchPinState.update(isPinned: nextPinned)
+            }
+        }
+    }
+}
+
+/// Isolated pin state for the home workbench chrome (workspace toolbar + optional status filter).
+/// Only observed by `InlineWorkbenchChromeRow` and `PinnedWorkbenchChromeOverlay` so scrolling
+/// never triggers `ConversationListView.body` recomputation.
+@Observable
+@MainActor
+private final class WorkbenchChromePinState {
+    private(set) var isPinned: Bool = false
+    @ObservationIgnored private var pendingPinned: Bool? = nil
+    @ObservationIgnored private var commitWorkItem: DispatchWorkItem? = nil
+
+    func update(isPinned next: Bool) {
+        if pendingPinned == next { return }
+        if pendingPinned == nil && isPinned == next { return }
+        pendingPinned = next
+        guard commitWorkItem == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.commitWorkItem = nil
+            guard let target = self.pendingPinned else { return }
+            self.pendingPinned = nil
+            if self.isPinned != target {
+                self.isPinned = target
+            }
+        }
+        commitWorkItem = work
+        DispatchQueue.main.async(execute: work)
+    }
+
+    func reset() {
+        commitWorkItem?.cancel()
+        commitWorkItem = nil
+        pendingPinned = nil
+        if isPinned {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pendingPinned == nil else { return }
+                self.isPinned = false
+            }
+        }
+    }
+}
+
+private struct InlineWorkbenchChromeRow<Content: View>: View {
+    let pinState: WorkbenchChromePinState
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .opacity(pinState.isPinned ? 0 : 1)
+            .allowsHitTesting(!pinState.isPinned)
+            .accessibilityHidden(pinState.isPinned)
+    }
+}
+
+private struct PinnedWorkbenchChromeOverlay<Content: View>: View {
+    let pinState: WorkbenchChromePinState
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if pinState.isPinned {
+            content()
+                // Safe to extend behind the collapsed navigation bar because this overlay only
+                // mounts after the large title has collapsed (`pinState.isPinned == true`).
+                // Extending `.top` prevents scrolled cards from bleeding behind iOS 26/27's
+                // translucent Liquid Glass navigation buttons above the pinned bar.
+                .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: [.top, .horizontal])
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(height: 0.5)
+                }
         }
     }
 }

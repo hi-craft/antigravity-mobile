@@ -67,6 +67,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -145,23 +146,26 @@ fun ConversationListScreen(
     val compat by com.antigravity.mobile.data.model.GatewayCompatStore.state.collectAsStateWithLifecycle()
     val linkSnapshot by viewModel.linkSnapshot.collectAsStateWithLifecycle()
     val isSearchingContent by viewModel.isSearchingContent.collectAsStateWithLifecycle()
-    val quotaData by viewModel.quotaData.collectAsStateWithLifecycle()
-    val isRefreshingQuota by viewModel.isRefreshingQuota.collectAsStateWithLifecycle()
-    val switchingAccountId by viewModel.switchingAccountId.collectAsStateWithLifecycle()
-    val switchAccountError by viewModel.switchAccountError.collectAsStateWithLifecycle()
-    val tokenHistory by viewModel.tokenHistory.collectAsStateWithLifecycle()
-    val isLoadingTokenHistory by viewModel.isLoadingTokenHistory.collectAsStateWithLifecycle()
     val globalBackgroundTasks by viewModel.globalBackgroundTasks.collectAsStateWithLifecycle()
-    val projects by viewModel.projects.collectAsStateWithLifecycle()
-    val isLoadingProjects by viewModel.isLoadingProjects.collectAsStateWithLifecycle()
-    val projectsError by viewModel.projectsError.collectAsStateWithLifecycle()
-    val showWeeklyPaceCursor by viewModel.prefs.weeklyPaceCursorFlow.collectAsStateWithLifecycle()
-    val selectedQuotaBucket by viewModel.prefs.selectedQuotaBucketFlow.collectAsStateWithLifecycle()
-    val isEmailMasked by viewModel.prefs.cockpitEmailMaskedFlow.collectAsStateWithLifecycle()
+    // 1-bit distinctUntilChanged gate so periodic 30s quota updates only recompose QuotaStatusBar, never root/list.
+    val hasQuotaBar by remember(viewModel) {
+        kotlinx.coroutines.flow.combine(
+            viewModel.quotaData,
+            viewModel.prefs.selectedQuotaBucketFlow
+        ) { q, bucket ->
+            q?.currentAccount?.resolvedQuotaDisplay(bucket) != null
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = viewModel.quotaData.value?.currentAccount?.resolvedQuotaDisplay(
+            viewModel.prefs.selectedQuotaBucketFlow.value
+        ) != null
+    )
     val conversationSortOrder by viewModel.prefs.conversationSortOrderFlow.collectAsStateWithLifecycle()
     val groupConversationsByWorkspace by viewModel.prefs.groupConversationsByWorkspaceFlow.collectAsStateWithLifecycle()
     val showHomeStatusFilterBar by viewModel.prefs.showHomeStatusFilterBarFlow.collectAsStateWithLifecycle()
     val showConversationBranchBadge by viewModel.prefs.showConversationBranchBadgeFlow.collectAsStateWithLifecycle()
+    val showActiveHostAsHomeTitle by viewModel.prefs.showActiveHostAsHomeTitleFlow.collectAsStateWithLifecycle()
+    val isDemoMode by viewModel.prefs.isDemoModeFlow.collectAsStateWithLifecycle()
     val selectedStatusFilter by viewModel.selectedStatusFilter.collectAsStateWithLifecycle()
     val statusFilterCounts by viewModel.statusFilterCounts.collectAsStateWithLifecycle()
     val isGroupedByWorkspace by viewModel.isGroupedByWorkspace.collectAsStateWithLifecycle()
@@ -171,12 +175,6 @@ fun ConversationListScreen(
     val syncWarningMessage by viewModel.syncWarningMessage.collectAsStateWithLifecycle()
     val textToolbar = LocalTextToolbar.current
     val screenContext = LocalContext.current
-    val appUpdateState by AppUpdateInstaller.state.collectAsStateWithLifecycle()
-    val hasPendingAppUpdate = AppUpdateInstaller.isSupported && (
-        appUpdateState is AppUpdateState.Available ||
-            appUpdateState is AppUpdateState.ReadyToInstall ||
-            appUpdateState is AppUpdateState.NeedsInstallPermission
-        )
     LaunchedEffect(Unit) {
         com.antigravity.mobile.data.service.DiagnosticLogStore.setCurrentScreen("ConversationList")
         textToolbar.hide()
@@ -276,6 +274,18 @@ fun ConversationListScreen(
         gatewayProfiles.firstOrNull { it.id == activeGatewayId } ?: gatewayProfiles.firstOrNull()
     }
     val hasMultipleGateways = gatewayProfiles.size > 1
+    val resolvedHomeLargeTitle = remember(
+        showActiveHostAsHomeTitle,
+        isDemoMode,
+        hasMultipleGateways,
+        activeGateway?.resolvedDisplayName
+    ) {
+        if (showActiveHostAsHomeTitle && !isDemoMode && hasMultipleGateways) {
+            activeGateway?.resolvedDisplayName?.trim()?.takeIf { it.isNotEmpty() } ?: "Multigravity"
+        } else {
+            "Multigravity"
+        }
+    }
     val hasInactivePendingAction = remember(gatewayProfiles, activeGatewayId, gatewaySummaries) {
         val aid = activeGateway?.id
         gatewayProfiles.size > 1 && gatewaySummaries.any { (pid, snap) ->
@@ -548,7 +558,7 @@ fun ConversationListScreen(
     }
 
     LaunchedEffect(Unit) {
-        if (projects.isEmpty()) {
+        if (viewModel.projects.value.isEmpty()) {
             viewModel.loadProjects()
         }
     }
@@ -559,27 +569,32 @@ fun ConversationListScreen(
     val topBarHeight = statusBarTop + 52.dp
     val scrollThresholdPx = with(density) { 48.dp.toPx() }
 
-    val scrollProgress by remember {
-        derivedStateOf {
+    // Isolated scroll progress lambdas: read ONLY inside graphicsLayer / narrow derivedStateOf scopes,
+    // preventing ConversationListScreen root recompositions during scroll.
+    val scrollProgressProvider: () -> Float = remember(listState, scrollThresholdPx) {
+        {
             if (listState.firstVisibleItemIndex > 0) {
                 1f
             } else {
-                val offset = listState.firstVisibleItemScrollOffset
-                (offset / scrollThresholdPx).coerceIn(0f, 1f)
+                (listState.firstVisibleItemScrollOffset / scrollThresholdPx).coerceIn(0f, 1f)
             }
         }
     }
-
-    val inlineTitleAlpha = remember(scrollProgress) {
-        if (scrollProgress < 0.25f) 0f else ((scrollProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+    val inlineTitleAlphaProvider: () -> Float = remember(scrollProgressProvider) {
+        {
+            val p = scrollProgressProvider()
+            if (p < 0.25f) 0f else ((p - 0.25f) / 0.75f).coerceIn(0f, 1f)
+        }
     }
-
-    val largeTitleAlpha = remember(scrollProgress) {
-        (1f - scrollProgress * 1.5f).coerceIn(0f, 1f)
+    val largeTitleAlphaProvider: () -> Float = remember(scrollProgressProvider) {
+        {
+            (1f - scrollProgressProvider() * 1.5f).coerceIn(0f, 1f)
+        }
     }
-
-    val topBarDividerAlpha = remember(scrollProgress) {
-        (scrollProgress * 1.2f).coerceIn(0f, 1f)
+    val topBarDividerAlphaProvider: () -> Float = remember(scrollProgressProvider) {
+        {
+            (scrollProgressProvider() * 1.2f).coerceIn(0f, 1f)
+        }
     }
 
     Box(
@@ -689,7 +704,10 @@ fun ConversationListScreen(
                                 viewModel.toggleBranchGroup(parentId, hasAction)
                             },
                             listState = listState,
-                            quotaData = quotaData,
+                            hasQuotaBar = hasQuotaBar,
+                            quotaDataFlow = viewModel.quotaData,
+                            selectedQuotaBucketFlow = viewModel.prefs.selectedQuotaBucketFlow,
+                            showWeeklyPaceCursorFlow = viewModel.prefs.weeklyPaceCursorFlow,
                             linkSnapshot = linkSnapshot,
                             globalBackgroundTasks = globalBackgroundTasks,
                             compat = compat,
@@ -829,7 +847,8 @@ fun ConversationListScreen(
                                     )
                                 }
                             },
-                            largeTitleAlpha = largeTitleAlpha,
+                            largeTitleText = resolvedHomeLargeTitle,
+                            largeTitleAlphaProvider = largeTitleAlphaProvider,
                             largeTitleDragOffsetX = animatedLargeDragX,
                             topPadding = topBarHeight,
                             onEasterEggTap = handleEasterEggTap,
@@ -880,8 +899,6 @@ fun ConversationListScreen(
                                 }
                             },
                             swipedConversationId = swipedConversationId,
-                            showWeeklyPaceCursor = showWeeklyPaceCursor,
-                            selectedQuotaBucket = selectedQuotaBucket,
                             onSwipedConversationIdChange = { swipedConversationId = it }
                         )
                     }
@@ -1023,17 +1040,9 @@ fun ConversationListScreen(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                if (hasPendingAppUpdate) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 4.dp, end = 4.dp)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(colors.accentIndigo)
-                            .border(1.5.dp, colors.background, CircleShape)
-                    )
-                }
+                AppUpdateBadgeDot(
+                    modifier = Modifier.align(Alignment.TopEnd)
+                )
             }
 
             if (showWorkspaceFilterTip && firstCardWorkspaceIconBoundsInRoot.width > 0f && firstCardWorkspaceIconBoundsInRoot.top > 120f) {
@@ -1046,25 +1055,29 @@ fun ConversationListScreen(
                 )
             }
 
-            // Centered Title (Transitions in when scrolling up; switches to [Host ▾] with 2+ gateways)
+            // Centered Title (Transitions in when scrolling up; isolated from root composition)
             val chevronRotation by animateFloatAsState(
                 targetValue = if (gatewayPickerState.isPresented) 180f else 0f,
                 animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
                 label = "inlineHostChevronRotation"
             )
+            val inlineTitleGestureEnabled by remember(inlineTitleAlphaProvider) {
+                derivedStateOf { inlineTitleAlphaProvider() > 0.5f }
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 66.dp)
                     .onGloballyPositioned { inlineTitleBounds = it.boundsInRoot() }
                     .graphicsLayer {
-                        alpha = inlineTitleAlpha
+                        val a = inlineTitleAlphaProvider()
+                        alpha = a
                         translationX = animatedInlineDragX
-                        translationY = (1f - inlineTitleAlpha) * 8.dp.toPx()
+                        translationY = (1f - a) * 8.dp.toPx()
                     }
                     .clip(RoundedCornerShape(10.dp))
                     .heroGatewayLongPressGesture(
-                        enabled = inlineTitleAlpha > 0.5f && viewModel.prefs.isPaired(),
+                        enabled = inlineTitleGestureEnabled && viewModel.prefs.isPaired(),
                         pickerState = gatewayPickerState,
                         anchorRectProvider = { inlineTitleBounds },
                         profileCountProvider = { gatewayProfiles.size },
@@ -1176,13 +1189,14 @@ fun ConversationListScreen(
                 }
             }
 
-            // Bottom hairline border when scrolled
+            // Bottom hairline border when scrolled (pure draw-phase alpha via graphicsLayer)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(0.6.dp)
                     .align(Alignment.BottomCenter)
-                    .background(colors.border.copy(alpha = topBarDividerAlpha))
+                    .graphicsLayer { alpha = topBarDividerAlphaProvider() }
+                    .background(colors.border)
             )
         }
 
@@ -1453,7 +1467,8 @@ fun ConversationListScreen(
                     },
                     onDismiss = { showSettingsSheet = false },
                     onLoadModels = { viewModel.loadModelCatalog(force = true) },
-                    onSaveFavoriteModels = { f1, f2 -> viewModel.saveFavoriteModels(f1, f2) }
+                    onSaveFavoriteModels = { f1, f2 -> viewModel.saveFavoriteModels(f1, f2) },
+                    onSaveOrchestratorExecutorModel = { id -> viewModel.saveOrchestratorExecutorModel(id) }
                 )
             }
         }
@@ -1553,22 +1568,31 @@ fun ConversationListScreen(
     }
 
     if (showQuotaSheet) {
+        val sheetQuotaData by viewModel.quotaData.collectAsStateWithLifecycle()
+        val sheetIsRefreshingQuota by viewModel.isRefreshingQuota.collectAsStateWithLifecycle()
+        val sheetShowWeeklyPaceCursor by viewModel.prefs.weeklyPaceCursorFlow.collectAsStateWithLifecycle()
+        val sheetSelectedQuotaBucket by viewModel.prefs.selectedQuotaBucketFlow.collectAsStateWithLifecycle()
+        val sheetIsEmailMasked by viewModel.prefs.cockpitEmailMaskedFlow.collectAsStateWithLifecycle()
+        val sheetTokenHistory by viewModel.tokenHistory.collectAsStateWithLifecycle()
+        val sheetIsLoadingTokenHistory by viewModel.isLoadingTokenHistory.collectAsStateWithLifecycle()
+        val sheetSwitchingAccountId by viewModel.switchingAccountId.collectAsStateWithLifecycle()
+        val sheetSwitchAccountError by viewModel.switchAccountError.collectAsStateWithLifecycle()
         AccountQuotaSheet(
-            quotaData = quotaData,
-            isRefreshing = isRefreshingQuota,
-            showWeeklyPaceCursor = showWeeklyPaceCursor,
-            selectedQuotaBucket = selectedQuotaBucket,
+            quotaData = sheetQuotaData,
+            isRefreshing = sheetIsRefreshingQuota,
+            showWeeklyPaceCursor = sheetShowWeeklyPaceCursor,
+            selectedQuotaBucket = sheetSelectedQuotaBucket,
             onSelectQuotaBucket = { viewModel.prefs.selectedQuotaBucket = it },
-            isMasked = isEmailMasked,
-            onToggleMask = { viewModel.prefs.cockpitEmailMasked = !isEmailMasked },
-            tokenHistory = tokenHistory,
-            isLoadingTokenHistory = isLoadingTokenHistory,
+            isMasked = sheetIsEmailMasked,
+            onToggleMask = { viewModel.prefs.cockpitEmailMasked = !sheetIsEmailMasked },
+            tokenHistory = sheetTokenHistory,
+            isLoadingTokenHistory = sheetIsLoadingTokenHistory,
             onLoadTokenHistory = { force -> viewModel.loadTokenHistory(force) },
             onLazyRefresh = { viewModel.refreshQuotas(lazy = true) },
             onRefresh = { viewModel.refreshQuotas(lazy = false) },
             onSwitchAccount = { viewModel.switchCockpitAccount(it) },
-            switchingAccountId = switchingAccountId,
-            switchAccountError = switchAccountError,
+            switchingAccountId = sheetSwitchingAccountId,
+            switchAccountError = sheetSwitchAccountError,
             onDismissSwitchError = { viewModel.clearSwitchAccountError() },
             onDismiss = { showQuotaSheet = false }
         )
@@ -1610,10 +1634,13 @@ fun ConversationListScreen(
     }
 
     if (showNewConvSheet) {
+        val sheetProjects by viewModel.projects.collectAsStateWithLifecycle()
+        val sheetIsLoadingProjects by viewModel.isLoadingProjects.collectAsStateWithLifecycle()
+        val sheetProjectsError by viewModel.projectsError.collectAsStateWithLifecycle()
         NewConversationSheet(
-            projects = projects,
-            isLoading = isLoadingProjects,
-            errorMessage = projectsError,
+            projects = sheetProjects,
+            isLoading = sheetIsLoadingProjects,
+            errorMessage = sheetProjectsError,
             onRefreshProjects = { viewModel.loadProjects() },
             onSelectProject = { project ->
                 showNewConvSheet = false
@@ -2298,7 +2325,10 @@ private fun ConversationListContent(
     manuallyCollapsedActionBranchParentIds: Set<String>,
     onToggleBranchGroup: (parentId: String, hasAction: Boolean) -> Unit,
     listState: LazyListState,
-    quotaData: CockpitQuotaResponse?,
+    hasQuotaBar: Boolean,
+    quotaDataFlow: kotlinx.coroutines.flow.StateFlow<CockpitQuotaResponse?>,
+    selectedQuotaBucketFlow: kotlinx.coroutines.flow.StateFlow<com.antigravity.mobile.data.model.QuotaBucketKind>,
+    showWeeklyPaceCursorFlow: kotlinx.coroutines.flow.StateFlow<Boolean>,
     linkSnapshot: com.antigravity.mobile.data.service.LinkSnapshot?,
     globalBackgroundTasks: List<com.antigravity.mobile.data.model.GlobalBackgroundTaskItem>,
     compat: com.antigravity.mobile.data.model.GatewayCompat,
@@ -2342,7 +2372,8 @@ private fun ConversationListContent(
     contentResults: List<com.antigravity.mobile.data.model.ConversationSearchResult>,
     isSearchingContent: Boolean,
     onSelectContentHit: (com.antigravity.mobile.data.model.ConversationSearchResult) -> Unit,
-    largeTitleAlpha: Float,
+    largeTitleText: String = "Multigravity",
+    largeTitleAlphaProvider: () -> Float,
     largeTitleDragOffsetX: Float = 0f,
     topPadding: Dp,
     onEasterEggTap: () -> Unit,
@@ -2365,8 +2396,6 @@ private fun ConversationListContent(
     onPin: (ConversationItem) -> Unit,
     onArchive: (ConversationItem) -> Unit = {},
     swipedConversationId: String?,
-    showWeeklyPaceCursor: Boolean = true,
-    selectedQuotaBucket: com.antigravity.mobile.data.model.QuotaBucketKind = com.antigravity.mobile.data.model.QuotaBucketKind.GEMINI_5H,
     onSwipedConversationIdChange: (String?) -> Unit
 ) {
     val colors = AntigravityTheme.colors
@@ -2446,7 +2475,6 @@ private fun ConversationListContent(
         }
     }
     val isSearchingBranches = searchQuery.trim().isNotEmpty()
-    val hasQuotaBar = quotaData?.currentAccount?.resolvedQuotaDisplay(selectedQuotaBucket) != null
     val hasSyncWarning = !syncWarningMessage.isNullOrBlank()
     val showWorkbenchToolbar = groupConversationsByWorkspace && selectedWorkspaceFilter == null
     val showStatusFilter = showHomeStatusFilterBar
@@ -2523,23 +2551,28 @@ private fun ConversationListContent(
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         // Large Title Header (matches iOS large title below settings button)
-        item(key = "header_large_title") {
+        item(key = "header_large_title", contentType = "header_large_title") {
             val titleDensity = LocalDensity.current
             val titleHaptic = LocalHapticFeedback.current
+            val largeTitleGestureEnabled by remember(largeTitleAlphaProvider) {
+                derivedStateOf { largeTitleAlphaProvider() > 0.5f }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 2.dp, bottom = 2.dp)
                     .graphicsLayer {
-                        alpha = largeTitleAlpha
+                        alpha = largeTitleAlphaProvider()
                     }
             ) {
                 Text(
-                    text = "Multigravity",
+                    text = largeTitleText,
                     fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.5).sp,
                     color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .onGloballyPositioned { onLargeTitleBoundsChanged(it.boundsInRoot()) }
                         .graphicsLayer {
@@ -2547,7 +2580,7 @@ private fun ConversationListContent(
                         }
                         .clip(RoundedCornerShape(8.dp))
                         .heroGatewayLongPressGesture(
-                            enabled = largeTitleAlpha > 0.5f,
+                            enabled = largeTitleGestureEnabled,
                             pickerState = gatewayPickerState,
                             anchorRectProvider = largeTitleBoundsProvider,
                             profileCountProvider = { gatewayProfilesProvider().size },
@@ -2577,21 +2610,16 @@ private fun ConversationListContent(
             }
         }
 
-        // Quota Status Bar (matches iOS QuotaStatusBarView directly below large title)
-        quotaData?.currentAccount?.let { acc ->
-            if (acc.resolvedQuotaDisplay(selectedQuotaBucket) != null) {
-                item(key = "header_quota") {
-                    QuotaStatusBar(
-                        account = acc,
-                        onTap = onQuotaTap,
-                        selectedBucket = selectedQuotaBucket,
-                        showPaceCursor = showWeeklyPaceCursor,
-                        linkSnapshot = linkSnapshot,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                    )
-                }
+        // Quota Status Bar (scoped collector inside header item so quota refreshes never recompose home list)
+        if (hasQuotaBar) {
+            item(key = "header_quota", contentType = "header_quota") {
+                ConversationListQuotaHeaderSlot(
+                    quotaDataFlow = quotaDataFlow,
+                    selectedQuotaBucketFlow = selectedQuotaBucketFlow,
+                    showWeeklyPaceCursorFlow = showWeeklyPaceCursorFlow,
+                    linkSnapshot = linkSnapshot,
+                    onQuotaTap = onQuotaTap
+                )
             }
         }
 
@@ -2869,7 +2897,7 @@ private fun ConversationListContent(
             }
         } else if (isGroupedByWorkspace) {
             workspaceSections.forEachIndexed { secIdx, section ->
-                item(key = "folder_header_${section.folderId}") {
+                item(key = "folder_header_${section.folderId}", contentType = "folder_header") {
                     WorkspaceFolderHeaderRow(
                         section = section,
                         isHighlighted = highlightedFolderId == section.folderId,
@@ -2890,7 +2918,11 @@ private fun ConversationListContent(
                 }
 
                 if (!section.isCollapsed) {
-                    items(section.visibleGroups, key = { it.root.id }) { group ->
+                    items(
+                        section.visibleGroups,
+                        key = { it.root.id },
+                        contentType = { if (it.branches.isNotEmpty()) "conv_group_branches" else "conv_row" }
+                    ) { group ->
                         val conversation = group.root
                         val hasDraft = conversation.isDraft || hasDraftFor(conversation.id)
                         val isFirst = conversation.id == firstConversationId
@@ -3027,7 +3059,7 @@ private fun ConversationListContent(
                     }
 
                     if (section.hiddenOverflowCount > 0 || section.isExpandedOverflow) {
-                        item(key = "folder_overflow_${section.folderId}") {
+                        item(key = "folder_overflow_${section.folderId}", contentType = "folder_overflow") {
                             WorkspaceOverflowRow(
                                 section = section,
                                 hasLocalDraft = hasDraftFor,
@@ -3051,7 +3083,11 @@ private fun ConversationListContent(
                 }
             }
         } else {
-            items(displayGroups, key = { it.root.id }) { group ->
+            items(
+                displayGroups,
+                key = { it.root.id },
+                contentType = { if (it.branches.isNotEmpty()) "conv_group_branches" else "conv_row" }
+            ) { group ->
                 val conversation = group.root
                 val hasDraft = conversation.isDraft || hasDraftFor(conversation.id)
                 val isFirst = conversation.id == firstConversationId
@@ -3228,7 +3264,7 @@ private fun ConversationListContent(
 
         // 对话内容命中（language_server 全文搜索），与上面的标题/工作区匹配并列
         if (searchQuery.isNotBlank() && (uniqueContentResults.isNotEmpty() || isSearchingContent)) {
-            item(key = "content_hits_header") {
+            item(key = "content_hits_header", contentType = "content_hits_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -3249,7 +3285,11 @@ private fun ConversationListContent(
                     }
                 }
             }
-            items(uniqueContentResults, key = { "hit_${it.cascadeId.trim()}" }) { hit ->
+            items(
+                uniqueContentResults,
+                key = { "hit_${it.cascadeId.trim()}" },
+                contentType = { "content_hit" }
+            ) { hit ->
                 ContentHitCard(
                     hit = hit,
                     onClick = {
@@ -5103,7 +5143,7 @@ private fun ArchivedConversationsModalDialog(
                             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(filteredArchived, key = { it.id }) { item ->
+                            items(filteredArchived, key = { it.id }, contentType = { "archived_row" }) { item ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -5193,5 +5233,49 @@ private fun ArchivedConversationsModalDialog(
                 Text("完成".loc, color = colors.accentIndigo, fontWeight = FontWeight.SemiBold)
             }
         }
+    )
+}
+
+@Composable
+private fun AppUpdateBadgeDot(modifier: Modifier = Modifier) {
+    if (!AppUpdateInstaller.isSupported) return
+    val appUpdateState by AppUpdateInstaller.state.collectAsStateWithLifecycle()
+    val hasPendingAppUpdate = appUpdateState is AppUpdateState.Available ||
+        appUpdateState is AppUpdateState.ReadyToInstall ||
+        appUpdateState is AppUpdateState.NeedsInstallPermission
+    if (!hasPendingAppUpdate) return
+    val colors = AntigravityTheme.colors
+    Box(
+        modifier = modifier
+            .padding(top = 4.dp, end = 4.dp)
+            .size(8.dp)
+            .clip(CircleShape)
+            .background(colors.accentIndigo)
+            .border(1.5.dp, colors.background, CircleShape)
+    )
+}
+
+@Composable
+private fun ConversationListQuotaHeaderSlot(
+    quotaDataFlow: kotlinx.coroutines.flow.StateFlow<CockpitQuotaResponse?>,
+    selectedQuotaBucketFlow: kotlinx.coroutines.flow.StateFlow<com.antigravity.mobile.data.model.QuotaBucketKind>,
+    showWeeklyPaceCursorFlow: kotlinx.coroutines.flow.StateFlow<Boolean>,
+    linkSnapshot: com.antigravity.mobile.data.service.LinkSnapshot?,
+    onQuotaTap: () -> Unit
+) {
+    val quotaData by quotaDataFlow.collectAsStateWithLifecycle()
+    val selectedQuotaBucket by selectedQuotaBucketFlow.collectAsStateWithLifecycle()
+    val showWeeklyPaceCursor by showWeeklyPaceCursorFlow.collectAsStateWithLifecycle()
+    val acc = quotaData?.currentAccount ?: return
+    if (acc.resolvedQuotaDisplay(selectedQuotaBucket) == null) return
+    QuotaStatusBar(
+        account = acc,
+        onTap = onQuotaTap,
+        selectedBucket = selectedQuotaBucket,
+        showPaceCursor = showWeeklyPaceCursor,
+        linkSnapshot = linkSnapshot,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
     )
 }

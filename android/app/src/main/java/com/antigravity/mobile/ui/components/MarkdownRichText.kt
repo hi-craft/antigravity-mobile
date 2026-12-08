@@ -15,7 +15,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
@@ -42,7 +42,7 @@ import com.antigravity.mobile.data.service.FileIconResolver
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.antigravity.mobile.data.service.MathSymbolProcessor
 import com.antigravity.mobile.ui.theme.AppColors
@@ -106,11 +106,14 @@ fun FileIconSvgView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    SubcomposeAsyncImage(
-        model = ImageRequest.Builder(context)
+    val request = remember(context, iconName) {
+        ImageRequest.Builder(context)
             .data("file:///android_asset/file_icons/$iconName.svg")
             .crossfade(false)
-            .build(),
+            .build()
+    }
+    AsyncImage(
+        model = request,
         contentDescription = null,
         modifier = modifier,
         contentScale = ContentScale.Fit
@@ -206,7 +209,7 @@ internal fun RichTextRenderer(
         )
     }
 
-    var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val layoutRef = remember { TextLayoutRef() }
     val inlineCodeRanges = remember(renderData.annotatedString) {
         renderData.annotatedString.getStringAnnotations(
             tag = INLINE_CODE_ANNOTATION_TAG,
@@ -220,12 +223,7 @@ internal fun RichTextRenderer(
         modifier = Modifier
             .then(
                 if (inlineCodeRanges.isNotEmpty()) {
-                    Modifier.drawBehind {
-                        val layout = layoutResult ?: return@drawBehind
-                        if (layout.layoutInput.text != renderData.annotatedString) return@drawBehind
-                        val textLen = renderData.annotatedString.length
-                        if (textLen == 0) return@drawBehind
-
+                    Modifier.drawWithCache {
                         val pillBgColor = if (colors.isDark) {
                             colors.textPrimary.copy(alpha = 0.11f)
                         } else {
@@ -239,67 +237,95 @@ internal fun RichTextRenderer(
                         val hPadPx = 3.5.dp.toPx()
                         val wrapContPadPx = 2.5.dp.toPx()
                         val maxCornerRadiusPx = 4.8.dp.toPx()
-                        val strokeWidthPx = 0.5.dp.toPx()
+                        val stroke = Stroke(width = 0.5.dp.toPx())
                         val codeSizePx = (baseFontSize.value * 0.88f).sp.toPx()
                         val minLineMarginPx = 1.0.dp.toPx()
+                        val annotated = renderData.annotatedString
+                        val ranges = inlineCodeRanges
 
-                        for (ann in inlineCodeRanges) {
-                            val spanStart = ann.start.coerceIn(0, textLen - 1)
-                            val spanEndExclusive = ann.end.coerceIn(spanStart + 1, textLen)
-                            val lastCharIndex = spanEndExclusive - 1
+                        var cachedForLayout: TextLayoutResult? = null
+                        var cachedPaths: List<Path> = emptyList()
 
-                            val startLine = layout.getLineForOffset(spanStart)
-                            val endLine = layout.getLineForOffset(lastCharIndex)
+                        fun buildPaths(layout: TextLayoutResult): List<Path> {
+                            val textLen = annotated.length
+                            if (textLen == 0) return emptyList()
+                            val paths = ArrayList<Path>(ranges.size)
+                            for (ann in ranges) {
+                                val spanStart = ann.start.coerceIn(0, textLen - 1)
+                                val spanEndExclusive = ann.end.coerceIn(spanStart + 1, textLen)
+                                val lastCharIndex = spanEndExclusive - 1
 
-                            for (line in startLine..endLine) {
-                                val lineStartOffset = layout.getLineStart(line)
-                                val lineEndOffset = layout.getLineEnd(line, visibleEnd = true)
-                                val segStart = maxOf(spanStart, lineStartOffset)
-                                val segEndExclusive = minOf(spanEndExclusive, lineEndOffset)
-                                if (segEndExclusive <= segStart) continue
+                                val startLine = layout.getLineForOffset(spanStart)
+                                val endLine = layout.getLineForOffset(lastCharIndex)
 
-                                var segLeft = Float.POSITIVE_INFINITY
-                                var segRight = Float.NEGATIVE_INFINITY
-                                for (charIdx in segStart until segEndExclusive) {
-                                    val box = layout.getBoundingBox(charIdx)
-                                    if (box.right > box.left) {
-                                        if (box.left < segLeft) segLeft = box.left
-                                        if (box.right > segRight) segRight = box.right
+                                for (line in startLine..endLine) {
+                                    val lineStartOffset = layout.getLineStart(line)
+                                    val lineEndOffset = layout.getLineEnd(line, visibleEnd = true)
+                                    val segStart = maxOf(spanStart, lineStartOffset)
+                                    val segEndExclusive = minOf(spanEndExclusive, lineEndOffset)
+                                    if (segEndExclusive <= segStart) continue
+
+                                    var segLeft = Float.POSITIVE_INFINITY
+                                    var segRight = Float.NEGATIVE_INFINITY
+                                    for (charIdx in segStart until segEndExclusive) {
+                                        val box = layout.getBoundingBox(charIdx)
+                                        if (box.right > box.left) {
+                                            if (box.left < segLeft) segLeft = box.left
+                                            if (box.right > segRight) segRight = box.right
+                                        }
                                     }
-                                }
-                                if (segLeft == Float.POSITIVE_INFINITY || segRight <= segLeft) continue
+                                    if (segLeft == Float.POSITIVE_INFINITY || segRight <= segLeft) continue
 
-                                val isFirstSegment = (line == startLine)
-                                val isLastSegment = (line == endLine)
+                                    val isFirstSegment = (line == startLine)
+                                    val isLastSegment = (line == endLine)
 
-                                val left = segLeft - if (isFirstSegment) hPadPx else wrapContPadPx
-                                val right = segRight + if (isLastSegment) hPadPx else wrapContPadPx
+                                    val left = segLeft - if (isFirstSegment) hPadPx else wrapContPadPx
+                                    val right = segRight + if (isLastSegment) hPadPx else wrapContPadPx
 
-                                val lineTop = layout.getLineTop(line)
-                                val lineBottom = layout.getLineBottom(line)
-                                val baseline = layout.getLineBaseline(line)
-                                val pillTop = maxOf(lineTop + minLineMarginPx, baseline - codeSizePx * 1.00f)
-                                val pillBottom = minOf(lineBottom - minLineMarginPx, baseline + codeSizePx * 0.34f)
-                                if (pillBottom <= pillTop) continue
+                                    val lineTop = layout.getLineTop(line)
+                                    val lineBottom = layout.getLineBottom(line)
+                                    val baseline = layout.getLineBaseline(line)
+                                    val pillTop = maxOf(lineTop + minLineMarginPx, baseline - codeSizePx * 1.00f)
+                                    val pillBottom = minOf(lineBottom - minLineMarginPx, baseline + codeSizePx * 0.34f)
+                                    if (pillBottom <= pillTop) continue
 
-                                val pillHeight = pillBottom - pillTop
-                                val cornerRadiusPx = minOf(maxCornerRadiusPx, pillHeight * 0.28f)
-                                val rect = Rect(left, pillTop, right, pillBottom)
-                                val leftRadius = CornerRadius(if (isFirstSegment) cornerRadiusPx else cornerRadiusPx * 0.35f)
-                                val rightRadius = CornerRadius(if (isLastSegment) cornerRadiusPx else cornerRadiusPx * 0.35f)
-                                val path = Path().apply {
-                                    addRoundRect(
-                                        RoundRect(
-                                            rect = rect,
-                                            topLeft = leftRadius,
-                                            bottomLeft = leftRadius,
-                                            topRight = rightRadius,
-                                            bottomRight = rightRadius
+                                    val pillHeight = pillBottom - pillTop
+                                    val cornerRadiusPx = minOf(maxCornerRadiusPx, pillHeight * 0.28f)
+                                    val rect = Rect(left, pillTop, right, pillBottom)
+                                    val leftRadius = CornerRadius(if (isFirstSegment) cornerRadiusPx else cornerRadiusPx * 0.35f)
+                                    val rightRadius = CornerRadius(if (isLastSegment) cornerRadiusPx else cornerRadiusPx * 0.35f)
+                                    val path = Path().apply {
+                                        addRoundRect(
+                                            RoundRect(
+                                                rect = rect,
+                                                topLeft = leftRadius,
+                                                bottomLeft = leftRadius,
+                                                topRight = rightRadius,
+                                                bottomRight = rightRadius
+                                            )
                                         )
-                                    )
+                                    }
+                                    paths.add(path)
                                 }
+                            }
+                            return paths
+                        }
+
+                        onDrawBehind {
+                            val layout = layoutRef.value ?: return@onDrawBehind
+                            if (layout.layoutInput.text != annotated) return@onDrawBehind
+                            val paths = if (cachedForLayout === layout) {
+                                cachedPaths
+                            } else {
+                                buildPaths(layout).also {
+                                    cachedForLayout = layout
+                                    cachedPaths = it
+                                }
+                            }
+                            for (i in 0 until paths.size) {
+                                val path = paths[i]
                                 drawPath(path = path, color = pillBgColor)
-                                drawPath(path = path, color = pillBorderColor, style = Stroke(width = strokeWidthPx))
+                                drawPath(path = path, color = pillBorderColor, style = stroke)
                             }
                         }
                     }
@@ -307,7 +333,7 @@ internal fun RichTextRenderer(
                     Modifier
                 }
             )
-            .registerTextHit(layoutResult)
+            .registerTextHit(layoutRef)
             .pointerInput(renderData.annotatedString, onLongPress) {
             detectTapGestures(
                 onLongPress = onLongPress?.let { cb ->
@@ -318,7 +344,7 @@ internal fun RichTextRenderer(
                 },
                 onTap = { pos ->
                     var handledLink = false
-                    layoutResult?.let { layout ->
+                    layoutRef.value?.let { layout ->
                         val offset = layout.getOffsetForPosition(pos)
                         renderData.annotatedString.getStringAnnotations(tag = "URL", start = offset, end = offset)
                             .firstOrNull()?.let { annotation ->
@@ -397,7 +423,7 @@ internal fun RichTextRenderer(
             lineHeight = (baseFontSize.value * 1.45f).sp
         ),
         inlineContent = renderData.inlineContent,
-        onTextLayout = { layoutResult = it }
+        onTextLayout = { layoutRef.value = it }
     )
 }
 
@@ -750,6 +776,7 @@ internal fun buildRichTextRenderData(
                         val isScript = !isExternalWeb && (FileIconResolver.isScriptFile(linkUrl) || FileIconResolver.isScriptFile(cleanTitle))
 
                         // 1. Resolve SVG Icon (1:1 with iOS resolveIcon); skip local file icons on external web URLs
+                        val linkAnnotationStart = length
                         val iconName = if (isExternalWeb) null else (FileIconResolver.resolveIcon(cleanTitle) ?: FileIconResolver.resolveIcon(linkUrl))
                         if (iconName != null) {
                             val inlineId = "icon_${iconName}_${iconIndex++}"
@@ -788,18 +815,19 @@ internal fun buildRichTextRenderData(
                             end = length
                         )
 
-                        // 3. Script files do NOT need to be accessible, so do not add URL annotation
+                        // 3. Script files do NOT need to be accessible, so do not add URL annotation.
+                        // Cover the leading file icon too so tapping either the icon or label opens the link.
                         if (!isScript) {
                             addStringAnnotation(
                                 tag = "URL",
                                 annotation = linkUrl,
-                                start = start,
+                                start = linkAnnotationStart,
                                 end = length
                             )
                             addStringAnnotation(
                                 tag = "URL_TITLE",
                                 annotation = cleanTitle,
-                                start = start,
+                                start = linkAnnotationStart,
                                 end = length
                             )
                         }
@@ -807,101 +835,63 @@ internal fun buildRichTextRenderData(
 
                     inlineCode != null -> {
                         val displayCode = FileIconResolver.strippingWeChatDisplayPrefix(inlineCode)
-                        // Check if bare inline code is a file reference that has a known icon
-                        val isFileCode = (displayCode.contains('.') || displayCode.contains('/')) &&
-                                FileIconResolver.resolveIcon(displayCode) != null
-                        val codeIcon = if (isFileCode) FileIconResolver.resolveIcon(displayCode) else null
-
-                        if (codeIcon != null) {
-                            val inlineId = "icon_${codeIcon}_${iconIndex++}"
-                            val iconSp = (baseFontSize.value * 0.9f).sp
-                            appendInlineContent(id = inlineId, alternateText = " ")
-                            append("\u2009")
-                            inlineContentMap[inlineId] = InlineTextContent(
-                                placeholder = Placeholder(
-                                    width = iconSp,
-                                    height = iconSp,
-                                    placeholderVerticalAlign = PlaceholderVerticalAlign.Center
-                                )
-                            ) {
-                                FileIconSvgView(
-                                    iconName = codeIcon,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            val start = length
-                            append(displayCode)
-                            if (displayCode.isNotEmpty()) lastEmittedChar = displayCode.last()
+                        // Standard inline code symbol (including bare filenames like `foo.png` or `Main.kt`) in Amber.
+                        // Never disguise unlinked inline code as blue file-icon links (matches iOS & Web behavior).
+                        // Keep the code span itself 100% pure (zero NBSP inside code) so selection/copy stays clean
+                        // and long wrapped tokens never orphan a spacer; reserve outer breathing room outside the span
+                        // while drawBehind expands horizontally by ~3.5dp for the neutral rounded pill.
+                        fun appendOuterSpacer(ch: String, sizeFactor: Float) {
+                            val s = length
+                            append(ch)
+                            lastEmittedChar = ch[0]
                             addStyle(
-                                style = SpanStyle(
-                                    color = colors.accentBlue,
+                                SpanStyle(
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = (baseFontSize.value * 0.88f).sp,
-                                    fontWeight = if (isBold || baseFontWeight == FontWeight.Bold) FontWeight.Bold else FontWeight.Medium,
-                                    fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
-                                    textDecoration = if (isStrike) TextDecoration.LineThrough else TextDecoration.None
+                                    fontSize = (baseFontSize.value * sizeFactor).sp
                                 ),
-                                start = start,
-                                end = length
+                                s,
+                                length
                             )
-                        } else {
-                            // Standard inline code symbol (e.g. rawTrajectorySignature, readBodyToPool) in Amber.
-                            // Keep the code span itself 100% pure (zero NBSP inside code) so selection/copy stays clean
-                            // and long wrapped tokens never orphan a spacer; reserve outer breathing room outside the span
-                            // while drawBehind expands horizontally by ~3.5dp for the neutral rounded pill.
-                            fun appendOuterSpacer(ch: String, sizeFactor: Float) {
-                                val s = length
-                                append(ch)
-                                lastEmittedChar = ch[0]
-                                addStyle(
-                                    SpanStyle(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = (baseFontSize.value * sizeFactor).sp
-                                    ),
-                                    s,
-                                    length
-                                )
-                            }
+                        }
 
-                            val prevChar = lastEmittedChar
-                            if (prevChar != null) {
-                                when {
-                                    prevChar.isWhitespace() -> appendOuterSpacer(" ", 0.35f)
-                                    prevChar in INLINE_CODE_OPEN_BRACKETS -> appendOuterSpacer("\u00A0", 0.60f)
-                                    else -> appendOuterSpacer(" ", 0.68f)
-                                }
+                        val prevChar = lastEmittedChar
+                        if (prevChar != null) {
+                            when {
+                                prevChar.isWhitespace() -> appendOuterSpacer(" ", 0.35f)
+                                prevChar in INLINE_CODE_OPEN_BRACKETS -> appendOuterSpacer("\u00A0", 0.60f)
+                                else -> appendOuterSpacer(" ", 0.68f)
                             }
+                        }
 
-                            val codeStart = length
-                            append(displayCode)
-                            if (displayCode.isNotEmpty()) lastEmittedChar = displayCode.last()
-                            addStyle(
-                                style = SpanStyle(
-                                    color = codeColor,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = if (isBold || baseFontWeight == FontWeight.Bold) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = (baseFontSize.value * 0.88f).sp,
-                                    fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
-                                    textDecoration = if (isStrike) TextDecoration.LineThrough else TextDecoration.None
-                                ),
+                        val codeStart = length
+                        append(displayCode)
+                        if (displayCode.isNotEmpty()) lastEmittedChar = displayCode.last()
+                        addStyle(
+                            style = SpanStyle(
+                                color = codeColor,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (isBold || baseFontWeight == FontWeight.Bold) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = (baseFontSize.value * 0.88f).sp,
+                                fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
+                                textDecoration = if (isStrike) TextDecoration.LineThrough else TextDecoration.None
+                            ),
+                            start = codeStart,
+                            end = length
+                        )
+                        if (length > codeStart) {
+                            addStringAnnotation(
+                                tag = INLINE_CODE_ANNOTATION_TAG,
+                                annotation = "1",
                                 start = codeStart,
                                 end = length
                             )
-                            if (length > codeStart) {
-                                addStringAnnotation(
-                                    tag = INLINE_CODE_ANNOTATION_TAG,
-                                    annotation = "1",
-                                    start = codeStart,
-                                    end = length
-                                )
-                            }
+                        }
 
-                            if (followingChar != null) {
-                                when {
-                                    followingChar.isWhitespace() -> appendOuterSpacer(" ", 0.35f)
-                                    followingChar in INLINE_CODE_CLOSE_PUNCT -> appendOuterSpacer("\u00A0", 0.60f)
-                                    else -> appendOuterSpacer(" ", 0.68f)
-                                }
+                        if (followingChar != null) {
+                            when {
+                                followingChar.isWhitespace() -> appendOuterSpacer(" ", 0.35f)
+                                followingChar in INLINE_CODE_CLOSE_PUNCT -> appendOuterSpacer("\u00A0", 0.60f)
+                                else -> appendOuterSpacer(" ", 0.68f)
                             }
                         }
                     }
@@ -991,7 +981,7 @@ private val BARE_LOCAL_PATH_SAFE_EXTENSIONS = setOf(
     "md", "markdown",
     "pdf", "pptx", "ppt", "key", "docx", "doc", "xlsx", "xls",
     "numbers", "pages", "ipynb", "html", "htm", "txt", "csv", "json", "log",
-    "rmd", "rmarkdown",
+    "rmd", "rmarkdown", "tex", "latex",
     "png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "bmp", "svg", "ico", "tiff", "tif",
     "mp4", "mov", "m4v", "webm", "avi", "mkv", "3gp", "flv",
     "m4a", "mp3", "wav", "aac", "caf", "flac", "ogg", "oga", "opus", "amr", "wma",

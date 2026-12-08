@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"runtime"
@@ -17,7 +18,7 @@ import (
 	"antigravity-mobile/internal/service"
 )
 
-func runServiceCmd(args []string) {
+func runServiceCmd(args []string, opts globalCLIOptions) {
 	if len(args) == 0 {
 		runServiceStatus(nil)
 		return
@@ -29,7 +30,7 @@ func runServiceCmd(args []string) {
 	case "install", "enable":
 		runServiceInstall(rest)
 	case "uninstall", "remove", "disable":
-		runServiceUninstall(rest)
+		runServiceUninstall(rest, opts)
 	case "start":
 		runServiceAction(sub, rest)
 	case "stop":
@@ -228,6 +229,7 @@ func runServiceInstall(args []string) {
 		NoDiscovery:      *noDiscFlag,
 		WindowsLogonOnly: *logonOnlyFlag,
 		NoStart:          *noStartFlag,
+		ExplicitDataDir:  strings.TrimSpace(os.Getenv("MULTIGRAVITY_DATA_DIR")) != "",
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -291,6 +293,64 @@ func runServiceInstall(args []string) {
 				"🚀 เกตเวย์พื้นหลังเริ่มทำงานและพร้อมใช้งานแล้ว (http://127.0.0.1:%d)\n",
 				probePort,
 			))
+			urlInfo := resolveCurrentGatewayAccessURLs(probePort)
+			if pubURL, isPortal := urlInfo.PrimaryPublicURL(); pubURL != "" {
+				if isPortal {
+					fmt.Print(i18n.Sprintf14(
+						"🌐 固定网页入口: %s (PC 桌面 / 手机 PWA 通用，切节点免重配)\n",
+						"🌐 固定網頁入口: %s (PC 桌面 / 手機 PWA 通用，切節點免重配)\n",
+						"🌐 Fixed Web URL: %s (PC Desktop & Mobile PWA, survives node switches)\n",
+						"🌐 固定 Web URL: %s (PC デスクトップ / スマホ PWA 共用)\n",
+						"🌐 Kalıcı Web URL: %s (PC Masaüstü ve Mobil PWA)\n",
+						"🌐 URL Web cố định: %s (Dùng cho PC Desktop & Mobile PWA)\n",
+						"🌐 고정 웹 주소: %s (PC 데스크톱 / 모바일 PWA 공용)\n",
+						"🌐 URL Web fixa: %s (PC Desktop e Mobile PWA)\n",
+						"🌐 Постоянный URL: %s (Desktop Web и Mobile PWA)\n",
+						"🌐 URL web fija: %s (PC Desktop y PWA móvil)\n",
+						"🌐 Feste Web-URL: %s (Desktop Web & Mobile PWA)\n",
+						"🌐 URL Web fixe : %s (Desktop Web et PWA mobile)\n",
+						"🌐 URL Web Tetap: %s (Desktop PC & PWA Seluler)\n",
+						"🌐 ลิงก์เว็บถาวร: %s (ใช้ได้ทั้ง Desktop PC และ PWA มือถือ)\n",
+						pubURL,
+					))
+				} else {
+					fmt.Print(i18n.Sprintf14(
+						"🌐 网页访问入口: %s\n",
+						"🌐 網頁存取入口: %s\n",
+						"🌐 Web Access URL: %s\n",
+						"🌐 Web アクセス URL: %s\n",
+						"🌐 Web Erişim URL: %s\n",
+						"🌐 Địa chỉ truy cập Web: %s\n",
+						"🌐 웹 접속 주소: %s\n",
+						"🌐 URL de acesso Web: %s\n",
+						"🌐 Веб-адрес: %s\n",
+						"🌐 URL de acceso web: %s\n",
+						"🌐 Web-Zugriffs-URL: %s\n",
+						"🌐 URL d'accès Web : %s\n",
+						"🌐 URL Akses Web: %s\n",
+						"🌐 ลิงก์เข้าใช้งานผ่านเว็บ: %s\n",
+						pubURL,
+					))
+				}
+			} else if urlInfo.LANURL != "" {
+				fmt.Print(i18n.Sprintf14(
+					"🌐 局域网入口:   %s\n",
+					"🌐 區域網路入口: %s\n",
+					"🌐 LAN Web URL:  %s\n",
+					"🌐 LAN Web URL:  %s\n",
+					"🌐 Yerel Ağ URL: %s\n",
+					"🌐 URL mạng LAN: %s\n",
+					"🌐 LAN 웹 주소:  %s\n",
+					"🌐 URL LAN:      %s\n",
+					"🌐 LAN-адрес:    %s\n",
+					"🌐 URL de LAN:   %s\n",
+					"🌐 LAN-URL:      %s\n",
+					"🌐 URL LAN :     %s\n",
+					"🌐 URL LAN:      %s\n",
+					"🌐 URL วง LAN:   %s\n",
+					urlInfo.LANURL,
+				))
+			}
 		} else {
 			fmt.Println(i18n.T14(
 				"⏳ 已触发后台启动，可稍后运行 `mgy service status` 或 `mgy service logs` 查看状态。",
@@ -312,39 +372,129 @@ func runServiceInstall(args []string) {
 	}
 
 	fmt.Println(i18n.T14(
-		"💡 常用管理: `mgy pair` 随时获取扫码配对码 · `mgy service status` 查状态 · `mgy service logs -f` 看日志 · `mgy service uninstall` 取消接管",
-		"💡 常用管理: `mgy pair` 隨時取得掃碼配對碼 · `mgy service status` 查狀態 · `mgy service logs -f` 看日誌 · `mgy service uninstall` 取消接管",
-		"💡 Quick tips: `mgy pair` to pair devices · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` to remove",
-		"💡 操作ヒント: `mgy pair` でペアリング · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` で解除",
-		"💡 Hızlı ipuçları: cihaz eşleştirmek için `mgy pair` · `mgy service status` · `mgy service logs -f` · kaldırmak için `mgy service uninstall`",
-		"💡 Mẹo nhanh: `mgy pair` để ghép nối · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` để gỡ",
-		"💡 빠른 팁: 기기 페어링 `mgy pair` · `mgy service status` · `mgy service logs -f` · 제거 `mgy service uninstall`",
-		"💡 Dicas rápidas: `mgy pair` para parear · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` para remover",
-		"💡 Подсказка: `mgy pair` для сопряжения · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` для удаления",
-		"💡 Consejos: `mgy pair` para vincular · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` para quitar",
-		"💡 Kurztipps: `mgy pair` zum Koppeln · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` zum Entfernen",
-		"💡 Astuces : `mgy pair` pour appairer · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` pour supprimer",
-		"💡 Tip cepat: `mgy pair` untuk memasangkan · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` untuk mencopot",
-		"💡 เคล็ดลับ: `mgy pair` เพื่อจับคู่ · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` เพื่อถอนการติดตั้ง",
+		"💡 常用管理: `mgy url` 查网页链接 · `mgy pair` 获取配对码 · `mgy service status` 查状态 · `mgy service logs -f` 看日志 · `mgy service uninstall` 取消接管",
+		"💡 常用管理: `mgy url` 查網頁連結 · `mgy pair` 取得配對碼 · `mgy service status` 查狀態 · `mgy service logs -f` 看日誌 · `mgy service uninstall` 取消接管",
+		"💡 Quick tips: `mgy url` web URLs · `mgy pair` pair devices · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` to remove",
+		"💡 操作ヒント: `mgy url` URL 確認 · `mgy pair` ペアリング · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` で解除",
+		"💡 Hızlı ipuçları: web URL için `mgy url` · eşleştirme `mgy pair` · `mgy service status` · `mgy service logs -f` · kaldırma `mgy service uninstall`",
+		"💡 Mẹo nhanh: xem URL `mgy url` · ghép nối `mgy pair` · `mgy service status` · `mgy service logs -f` · gỡ `mgy service uninstall`",
+		"💡 빠른 팁: 웹 주소 `mgy url` · 기기 페어링 `mgy pair` · `mgy service status` · `mgy service logs -f` · 제거 `mgy service uninstall`",
+		"💡 Dicas rápidas: `mgy url` ver URLs · `mgy pair` parear · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` remover",
+		"💡 Подсказка: `mgy url` веб-адреса · `mgy pair` сопряжение · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` удалить",
+		"💡 Consejos: `mgy url` ver URLs · `mgy pair` vincular · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` quitar",
+		"💡 Kurztipps: `mgy url` Web-URLs · `mgy pair` koppeln · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` entfernen",
+		"💡 Astuces : `mgy url` URLs Web · `mgy pair` appairer · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` supprimer",
+		"💡 Tip cepat: `mgy url` URL web · `mgy pair` pasangkan · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` copot",
+		"💡 เคล็ดลับ: `mgy url` ดูลิงก์เว็บ · `mgy pair` จับคู่ · `mgy service status` · `mgy service logs -f` · `mgy service uninstall` ถอนการติดตั้ง",
 	))
 	fmt.Println()
 }
 
-func runServiceUninstall(args []string) {
-	if hasHelpArg(args) {
-		runServiceHelp()
-		return
+type cliServiceUninstallData struct {
+	Backend      string `json:"backend"`
+	Name         string `json:"name"`
+	Removed      bool   `json:"removed"`
+	WasInstalled bool   `json:"was_installed"`
+}
+
+type serviceUninstallDeps struct {
+	stdout     io.Writer
+	stderr     io.Writer
+	newManager func() (service.Manager, error)
+}
+
+func runServiceUninstall(args []string, opts globalCLIOptions) {
+	code := executeServiceUninstall(args, opts, serviceUninstallDeps{
+		stdout:     os.Stdout,
+		stderr:     os.Stderr,
+		newManager: service.NewManager,
+	})
+	if code != 0 {
+		os.Exit(code)
 	}
-	mgr := newServiceManagerOrExit()
+}
+
+func executeServiceUninstall(args []string, opts globalCLIOptions, deps serviceUninstallDeps) int {
+	if !opts.JSON && hasHelpArg(args) {
+		runServiceHelp()
+		return 0
+	}
+	if len(args) > 0 {
+		msg := fmt.Sprintf("unexpected arguments for service uninstall: %s", strings.Join(args, " "))
+		if opts.JSON {
+			_ = writeCLIJSONError(deps.stdout, "service uninstall", cliErrInvalidArgs, msg, nil, nil)
+		} else {
+			_, _ = fmt.Fprintf(deps.stderr, "❌ %s\n", msg)
+		}
+		return 1
+	}
+
+	newMgr := deps.newManager
+	if newMgr == nil {
+		newMgr = service.NewManager
+	}
+	mgr, err := newMgr()
+	if err != nil {
+		if opts.JSON {
+			_ = writeCLIJSONError(deps.stdout, "service uninstall", cliErrInternalError, err.Error(), nil, map[string]any{
+				"backend": "unsupported",
+			})
+			return 1
+		}
+		fmt.Fprint(deps.stderr, i18n.Sprintf14(
+			"❌ 当前系统不支持原生后台服务管理: %v\n",
+			"❌ 目前系統不支援原生背景服務管理: %v\n",
+			"❌ Native background service management is unavailable on this OS: %v\n",
+			"❌ この OS ではネイティブバックグラウンドサービス管理を利用できません: %v\n",
+			"❌ Bu işletim sisteminde yerel arka plan servis yönetimi kullanılamıyor: %v\n",
+			"❌ Hệ điều hành này không hỗ trợ quản lý dịch vụ nền gốc: %v\n",
+			"❌ 이 OS에서는 기본 백그라운드 서비스 관리를 지원하지 않습니다: %v\n",
+			"❌ O gerenciamento nativo de serviço em segundo plano não está disponível neste SO: %v\n",
+			"❌ Нативное управление фоновым демоном недоступно на этой ОС: %v\n",
+			"❌ La gestión nativa de daemon en segundo plano no está disponible en este SO: %v\n",
+			"❌ Native Hintergrund-Daemon-Verwaltung ist auf diesem OS nicht verfügbar: %v\n",
+			"❌ La gestion native des services d'arrière-plan n'est pas disponible sur cet OS : %v\n",
+			"❌ Manajemen layanan latar belakang asli tidak tersedia di OS ini: %v\n",
+			"❌ ระบบปฏิบัติการนี้ไม่รองรับการจัดการบริการพื้นหลังแบบเนทีฟ: %v\n",
+			err,
+		))
+		return 1
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	removed, err := mgr.Uninstall(ctx)
 	if err != nil {
+		if opts.JSON {
+			errCode := cliErrInternalError
+			if errors.Is(err, service.ErrElevationRequired) {
+				errCode = cliErrElevationRequired
+			}
+			_ = writeCLIJSONError(deps.stdout, "service uninstall", errCode, err.Error(), nil, map[string]any{
+				"backend": normalizeServiceBackend(mgr.BackendName()),
+				"name":    mgr.ServiceName(),
+			})
+			return 1
+		}
 		printServiceError("uninstall", err)
+		return 1
 	}
+
+	if opts.JSON {
+		if err := writeCLIJSONOK(deps.stdout, "service uninstall", cliServiceUninstallData{
+			Backend:      normalizeServiceBackend(mgr.BackendName()),
+			Name:         mgr.ServiceName(),
+			Removed:      removed,
+			WasInstalled: removed,
+		}); err != nil {
+			return 1
+		}
+		return 0
+	}
+
 	if !removed {
-		fmt.Println(i18n.T14(
+		_, _ = fmt.Fprintln(deps.stdout, i18n.T14(
 			"ℹ️  未检测到已安装的 Multigravity 后台自启服务，无需卸载。",
 			"ℹ️  未偵測到已安裝的 Multigravity 背景自動啟動服務，無需解除安裝。",
 			"ℹ️  Multigravity background service is not installed; nothing to remove.",
@@ -360,9 +510,9 @@ func runServiceUninstall(args []string) {
 			"ℹ️  Layanan latar belakang Multigravity tidak terpasang; tidak ada yang perlu dihapus.",
 			"ℹ️  ไม่ได้ติดตั้งบริการพื้นหลัง Multigravity ไว้ จึงไม่มีรายการให้ลบ",
 		))
-		return
+		return 0
 	}
-	fmt.Print(i18n.Sprintf14(
+	_, _ = fmt.Fprint(deps.stdout, i18n.Sprintf14(
 		"✅ 已停止并移除后台自启服务 (%s: %s)\n",
 		"✅ 已停止並移除背景自動啟動服務 (%s: %s)\n",
 		"✅ Stopped and removed background service (%s: %s)\n",
@@ -379,6 +529,7 @@ func runServiceUninstall(args []string) {
 		"✅ หยุดและลบบริการพื้นหลังเรียบร้อยแล้ว (%s: %s)\n",
 		mgr.BackendName(), mgr.ServiceName(),
 	))
+	return 0
 }
 
 func runServiceAction(action string, args []string) {
@@ -482,6 +633,32 @@ func runServiceStatus(args []string) {
 		fmt.Printf("  %-14s %s (127.0.0.1:%d%s)\n", i18n.T14("网关探活:", "閘道探活:", "Gateway:", "ゲートウェイ:", "Gateway:", "Gateway:", "게이트웨이:", "Gateway:", "Шлюз:", "Gateway:", "Gateway:", "Passerelle :", "Gateway:", "เกตเวย์:"), i18n.T14("🟢 在线", "🟢 線上", "🟢 Healthy", "🟢 正常", "🟢 Sağlıklı", "🟢 Hoạt động tốt", "🟢 정상", "🟢 Saudável", "🟢 В сети", "🟢 Activo", "🟢 Erreichbar", "🟢 Opérationnelle", "🟢 Sehat", "🟢 ปกติ"), *portFlag, verText)
 	} else {
 		fmt.Printf("  %-14s %s (127.0.0.1:%d)\n", i18n.T14("网关探活:", "閘道探活:", "Gateway:", "ゲートウェイ:", "Gateway:", "Gateway:", "게이트웨이:", "Gateway:", "Шлюз:", "Gateway:", "Gateway:", "Passerelle :", "Gateway:", "เกตเวย์:"), i18n.T14("⚪ 未响应", "⚪ 未回應", "⚪ Unreachable", "⚪ 未応答", "⚪ Ulaşılamıyor", "⚪ Không phản hồi", "⚪ 응답 없음", "⚪ Inacessível", "⚪ Недоступен", "⚪ Sin respuesta", "⚪ Nicht erreichbar", "⚪ Injoignable", "⚪ Tidak terjangkau", "⚪ ไม่ตอบสนอง"), *portFlag)
+	}
+	urlInfo := resolveCurrentGatewayAccessURLs(*portFlag)
+	if pubURL, isPortal := urlInfo.PrimaryPublicURL(); pubURL != "" {
+		suffix := ""
+		if isPortal {
+			suffix = i18n.T14(
+				" (PC 桌面 / 手机 PWA)",
+				" (PC 桌面 / 手機 PWA)",
+				" (PC Desktop & Mobile PWA)",
+				" (PC / スマホ PWA)",
+				" (PC Masaüstü / Mobil PWA)",
+				" (PC Desktop / Mobile PWA)",
+				" (PC 데스크톱 / 모바일 PWA)",
+				" (PC Desktop / Mobile PWA)",
+				" (Desktop / Mobile PWA)",
+				" (Desktop / PWA móvil)",
+				" (Desktop / Mobile PWA)",
+				" (Desktop / PWA mobile)",
+				" (Desktop / PWA Seluler)",
+				" (Desktop / PWA มือถือ)",
+			)
+		}
+		fmt.Printf("  %-14s %s%s\n", i18n.T14("网页入口:", "網頁入口:", "Web URL:", "Web URL:", "Web URL:", "URL Web:", "웹 주소:", "URL Web:", "Веб-URL:", "URL web:", "Web-URL:", "URL Web :", "URL Web:", "ลิงก์เว็บ:"), pubURL, suffix)
+	}
+	if urlInfo.LANURL != "" {
+		fmt.Printf("  %-14s %s\n", i18n.T14("局域网络:", "區域網路:", "LAN URL:", "LAN URL:", "Yerel Ağ:", "Mạng LAN:", "LAN 주소:", "URL LAN:", "LAN-адрес:", "URL LAN:", "LAN-URL:", "URL LAN :", "URL LAN:", "URL LAN:"), urlInfo.LANURL)
 	}
 	if st.Detail != "" {
 		fmt.Printf("  %-14s %s\n", i18n.T14("策略详情:", "原則詳情:", "Policy:", "設定詳細:", "Politika:", "Chính sách:", "정책:", "Política:", "Политика:", "Política:", "Richtlinie:", "Politique :", "Kebijakan:", "นโยบาย:"), st.Detail)
@@ -774,6 +951,69 @@ Install Bayrakları:
   mgy service logs -f
   mgy service restart
   mgy service uninstall
+`)
+	} else if i18n.IsVi() {
+		fmt.Print(`🛡️  Multigravity (mgy) - Trình quản lý dịch vụ nền tự khởi động gốc
+
+Hệ thống nền tảng gốc:
+  • Windows: Task Scheduler / HKCU Run (tự khởi động ẩn khi đăng nhập không cần quyền Admin; S4U khi có quyền Admin)
+  • macOS:   launchd (~/Library/LaunchAgents/com.multigravity.gateway.plist, RunAtLoad + KeepAlive)
+  • Linux:   systemd --user (~/.config/systemd/user/mgy.service, Restart=always)
+
+Cách dùng:
+  mgy service [lệnh-con] [tùy-chọn]
+
+Lệnh con:
+  install [tùy-chọn] Đăng ký và khởi chạy dịch vụ nền tự khởi động (bí danh: enable)
+  uninstall          Dừng và gỡ bỏ dịch vụ nền (bí danh: remove, disable)
+  start              Khởi chạy dịch vụ nền đã cài đặt
+  stop               Dừng dịch vụ nền
+  restart            Khởi động lại dịch vụ nền (khuyên dùng sau khi cập nhật hoặc sửa .env)
+  status             Hiển thị trạng thái đăng ký và kiểm tra hoạt động (mặc định)
+  logs [-n 80] [-f]  Xem nhật ký dịch vụ (-f để theo dõi trực tiếp)
+  help               Hiển thị thông tin trợ giúp này
+`)
+	} else if i18n.IsKo() {
+		fmt.Print(`🛡️  Multigravity (mgy) - 네이티브 자동 시작 백그라운드 서비스 관리
+
+네이티브 OS 백엔드:
+  • Windows: 작업 스케줄러 / HKCU Run (일반 사용자는 관리자 권한 없이 백그라운드 로그인 자동 시작; 관리자 권한 시 S4U 부팅+로그인)
+  • macOS:   launchd (~/Library/LaunchAgents/com.multigravity.gateway.plist, RunAtLoad + KeepAlive)
+  • Linux:   systemd --user (~/.config/systemd/user/mgy.service, Restart=always)
+
+사용법:
+  mgy service [하위 명령] [플래그]
+
+하위 명령:
+  install [플래그]  자동 시작 백그라운드 서비스 등록 및 시작 (별칭: enable)
+  uninstall         백그라운드 서비스 중지 및 제거 (별칭: remove, disable)
+  start             설치된 백그라운드 서비스 시작
+  stop              백그라운드 서비스 중지
+  restart           백그라운드 서비스 재시작 (업데이트 또는 .env 수정 후 권장)
+  status            서비스 등록 및 실시간 상태 표시 (기본값)
+  logs [-n 80] [-f] 서비스 로그 표시 (-f로 실시간 추적)
+  help              이 도움말 표시
+`)
+	} else if i18n.IsPtBR() {
+		fmt.Print(`🛡️  Multigravity (mgy) - Gerenciador de serviço nativo em segundo plano
+
+Backends nativos do sistema:
+  • Windows: Agendador de Tarefas / HKCU Run (início silencioso no logon sem admin; S4U com privilégios de admin)
+  • macOS:   launchd (~/Library/LaunchAgents/com.multigravity.gateway.plist, RunAtLoad + KeepAlive)
+  • Linux:   systemd --user (~/.config/systemd/user/mgy.service, Restart=always)
+
+Uso:
+  mgy service [subcomando] [opções]
+
+Subcomandos:
+  install [opções]  Registrar e iniciar o serviço de inicialização automática (alias: enable)
+  uninstall         Parar e remover o serviço em segundo plano (aliases: remove, disable)
+  start             Iniciar o serviço instalado
+  stop              Parar o serviço em segundo plano
+  restart           Reiniciar o serviço (recomendado após atualizações ou edições no .env)
+  status            Exibir registro e status em tempo real do serviço (padrão)
+  logs [-n 80] [-f] Exibir logs do serviço (-f para acompanhar ao vivo)
+  help              Exibir esta mensagem de ajuda
 `)
 	} else if i18n.IsRu() {
 		fmt.Print(`🛡️  Multigravity (mgy) — Управление фоновым демоном с автозапуском

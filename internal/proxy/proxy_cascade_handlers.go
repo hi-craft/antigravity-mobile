@@ -295,7 +295,8 @@ func (p *Proxy) cleanupSupersededQueuedMessage(cascadeID, supersedesMsgID, super
 			return
 		}
 		// Retry direct delete in background on transient error.
-		go func(msgID string) {
+		msgID := supersedesMsgID
+		safeGo("cascade.supersedeDirectDelete", func() {
 			for _, wait := range supersedeProbeDelays {
 				time.Sleep(wait)
 				curPort, curToken := p.ActiveUpstream()
@@ -313,7 +314,7 @@ func (p *Proxy) cleanupSupersededQueuedMessage(cascadeID, supersedesMsgID, super
 					return
 				}
 			}
-		}(supersedesMsgID)
+		})
 		return
 	}
 
@@ -343,8 +344,8 @@ func (p *Proxy) cleanupSupersededQueuedMessage(cascadeID, supersedesMsgID, super
 	// Not in upstream yet (e.g. concurrent WHEN_IDLE upload was already mid-flight to upstream):
 	// run bounded background follow-up probes to catch and remove it as soon as it lands.
 	delays := append([]time.Duration(nil), supersedeProbeDelays...)
-	go func(probeDelays []time.Duration) {
-		for _, wait := range probeDelays {
+	safeGo("cascade.supersedeProbeDelete", func() {
+		for _, wait := range delays {
 			time.Sleep(wait)
 			curPort, curToken := p.ActiveUpstream()
 			if curPort <= 0 {
@@ -354,7 +355,7 @@ func (p *Proxy) cleanupSupersededQueuedMessage(cascadeID, supersedesMsgID, super
 				return
 			}
 		}
-	}(delays)
+	})
 }
 
 func (p *Proxy) handleSendUserCascadeMessage(w http.ResponseWriter, r *http.Request, rp http.Handler, reqPath string, port int, token string) {
@@ -1258,6 +1259,7 @@ func (p *Proxy) handleDeleteCascadeTrajectory(w http.ResponseWriter, r *http.Req
 			p.summariesHub.DeleteEntry(reqData.CascadeID)
 			p.invalidateProjectsListCache()
 			p.notifySideQuestionDeleted(reqData.CascadeID)
+			p.MarkDraftDeletedForCascade(reqData.CascadeID)
 			// Clean up local files only after upstream confirms deletion.
 			cockpit.ArchiveConversationTokens(reqData.CascadeID)
 			for _, agDir := range antigravityHomeCandidates() {
@@ -1811,7 +1813,7 @@ func (p *Proxy) HandleCascadeInteraction(w http.ResponseWriter, r *http.Request)
 	}
 
 	url := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/HandleCascadeUserInteraction", port)
-	upstreamReq, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(bodyBytes))
+	upstreamReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(bodyBytes))
 	if err != nil {
 		writeJSONError(w, "failed to create upstream request: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -1831,13 +1833,14 @@ func (p *Proxy) HandleCascadeInteraction(w http.ResponseWriter, r *http.Request)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 		slog.Warn(fmt.Sprintf("[Proxy] HandleCascadeUserInteraction error (%d): %s", resp.StatusCode, string(respBody)))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(resp.StatusCode)
 		w.Write(respBody)
 		return
 	}
+	drainResponseBody(resp.Body)
 
 	// Invalidate cache immediately so next poll and stream capture the new active state
 	ClearAttentionDismissed(req.CascadeID, "interaction")
@@ -1929,7 +1932,7 @@ func (p *Proxy) handleCascadeTaskStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := p.CancelCascadeStep(cascadeID, stepIndex, port, token); err != nil {
+	if err := p.CancelCascadeStepContext(r.Context(), cascadeID, stepIndex, port, token); err != nil {
 		slog.Warn(fmt.Sprintf("[Proxy] CancelCascadeStep failed (cascade: %s, step: %d)", cascadeID, stepIndex), "err", err)
 		writeJSONError(w, "cancel step failed: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -1968,7 +1971,7 @@ func (p *Proxy) HandleCascadeRevertPreview(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	res, err := p.GetRevertPreview(req.CascadeID, req.StepIndex, req.TargetStepIndex, port, token)
+	res, err := p.GetRevertPreviewContext(r.Context(), req.CascadeID, req.StepIndex, req.TargetStepIndex, port, token)
 	if err != nil {
 		slog.Warn(fmt.Sprintf("[Proxy] Revert preview failed for cascade %s (step %d)", shortCascadeID(req.CascadeID), req.StepIndex), "err", err)
 		writeJSONError(w, err.Error(), http.StatusInternalServerError)
@@ -2008,7 +2011,7 @@ func (p *Proxy) HandleCascadeRevertExecute(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	targetIndex, err := p.ExecuteRevert(req.CascadeID, req.StepIndex, req.TargetStepIndex, req.ConversationOnly, port, token)
+	targetIndex, err := p.ExecuteRevertContext(r.Context(), req.CascadeID, req.StepIndex, req.TargetStepIndex, req.ConversationOnly, port, token)
 	if err != nil {
 		slog.Warn(fmt.Sprintf("[Proxy] Revert execute failed for cascade %s (step %d)", shortCascadeID(req.CascadeID), req.StepIndex), "err", err)
 		writeJSONError(w, err.Error(), http.StatusInternalServerError)

@@ -25,6 +25,7 @@ import (
 	"antigravity-mobile/internal/inspector"
 	"antigravity-mobile/internal/notifier"
 	"antigravity-mobile/internal/proxy"
+	"antigravity-mobile/internal/testutil"
 
 	"github.com/gorilla/websocket"
 )
@@ -168,7 +169,10 @@ func TestStoreAndDiscoveryPacket(t *testing.T) {
 }
 
 func TestPhase1TrajectoriesAggregationOfflineIsolationAndFilter(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	if testing.Short() {
+		t.Skip("skipping real-time hub offline timeout isolation test in short mode")
+	}
+	testutil.TempHome(t)
 
 	// Remote node M1
 	m1Token := DeriveNodeToken("cluster-sec", "m1")
@@ -320,7 +324,7 @@ func TestPhase1TrajectoriesAggregationOfflineIsolationAndFilter(t *testing.T) {
 }
 
 func TestPhase1CascadeHTTPRoutingAndWSBridge(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	m1Token := "node-tok-m1"
@@ -421,7 +425,7 @@ func TestPhase1CascadeHTTPRoutingAndWSBridge(t *testing.T) {
 }
 
 func TestPhase1EventsFanInAndPushRelay(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	// Mock remote node with /gateway/events WS that emits a "changed" frame on trigger.
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
@@ -553,7 +557,7 @@ func TestPhase1EventsFanInAndPushRelay(t *testing.T) {
 }
 
 func TestPhase2ProjectsAndStartCascadeRouting(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	const collidingPath = "/Users/dev/Projects/shared-app"
 	const collidingURI = "file:///Users/dev/Projects/shared-app"
@@ -653,7 +657,7 @@ func TestPhase2ProjectsAndStartCascadeRouting(t *testing.T) {
 func TestPhase2AttachmentLazyReplication(t *testing.T) {
 	hubInbox := filepath.Join(t.TempDir(), "hub-inbox")
 	t.Setenv("MGY_INBOX_DIR", hubInbox)
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	// Remote node M1 receives replicated attachment upload and SendUserCascadeMessage
 	var remoteUploadedBytes []byte
@@ -741,7 +745,7 @@ func TestPhase2AttachmentLazyReplication(t *testing.T) {
 }
 
 func TestPhase2CrossNodeFilesSearchTasksAndPermissions(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	var remotePermPreset string
 	m1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -884,7 +888,7 @@ func TestPhase2CrossNodeFilesSearchTasksAndPermissions(t *testing.T) {
 }
 
 func TestHeadlessHubMode(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	m1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -964,7 +968,7 @@ func writeMaybeGzip(w http.ResponseWriter, r *http.Request, v any) {
 }
 
 func TestHub_AIAssistPrefsBroadcastAndWSAcceptLanguage(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	var mu sync.Mutex
 	var gotPrefsBody, gotPrefsAL, gotWSAL string
@@ -1136,7 +1140,7 @@ func TestNodePushRelaySender_FourLanguages(t *testing.T) {
 }
 
 func TestHeadlessHubRoutesAIAssistTranslateToRemoteNode(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	m1Token := DeriveNodeToken("cluster-sec", "m1")
 	var remoteHits int32
@@ -1199,7 +1203,7 @@ func TestHeadlessHubRoutesAIAssistTranslateToRemoteNode(t *testing.T) {
 }
 
 func TestHubCascadeMissDoesNotMisrouteAndProbesHiddenSubagent(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	var localDefaultHits atomic.Int32
 	var remoteSubagentHits atomic.Int32
@@ -1318,7 +1322,7 @@ func TestHubCascadeMissDoesNotMisrouteAndProbesHiddenSubagent(t *testing.T) {
 }
 
 func TestHubBtwRoutingAttachmentsAndLocalInspect(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	var remoteAttUploaded atomic.Int32
 	var remoteReplyBody map[string]any
@@ -1439,7 +1443,7 @@ func TestHubBtwRoutingAttachmentsAndLocalInspect(t *testing.T) {
 }
 
 func TestHubSlashCommandsScopedAndAggregated(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	m1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/gateway/slash-commands" {
@@ -1535,7 +1539,7 @@ func TestHubSlashCommandsScopedAndAggregated(t *testing.T) {
 }
 
 func TestHubForwardInspectedResponseOver8MiBIntact(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	// Build a valid JSON response strictly larger than the 8 MiB passive inspection cap.
 	bigBlob := strings.Repeat("A", (8<<20)+256*1024)
@@ -1603,7 +1607,7 @@ func TestHubForwardInspectedResponseOver8MiBIntact(t *testing.T) {
 }
 
 func TestHubDiagnosticsLogsPinnedLocallyWithOptionalNodeOverride(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	m1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/gateway/diagnostics/logs" {
@@ -1686,7 +1690,7 @@ func TestHubDiagnosticsLogsPinnedLocallyWithOptionalNodeOverride(t *testing.T) {
 }
 
 func TestHubForwardSendUserCascadeMessageUsesStreamClient(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	m1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/SendUserCascadeMessage") {
@@ -1729,7 +1733,7 @@ func TestHubForwardSendUserCascadeMessageUsesStreamClient(t *testing.T) {
 }
 
 func TestHubSplitBrain_QueueMode_AggregatedMute_CloudDraft_AndConvOrderEvent(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 	t.Setenv("MULTIGRAVITY_DATA_DIR", t.TempDir())
 
 	var remoteQueueMode atomic.Value
@@ -1893,7 +1897,7 @@ func TestHubSplitBrain_QueueMode_AggregatedMute_CloudDraft_AndConvOrderEvent(t *
 }
 
 func TestHub_EventsHelloWatermarksAndDeviceRevocationDisconnect(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 	dataDir := t.TempDir()
 	h, err := NewHub(Options{
 		HubName:          "TestHubWatermarks",
@@ -1967,8 +1971,7 @@ func TestHub_EventsHelloWatermarksAndDeviceRevocationDisconnect(t *testing.T) {
 }
 
 func TestHub_RemoteDraftCompactSuppressionSentFingerprintAndInFlightLock(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
+	tmp := testutil.TempHome(t)
 	t.Setenv("MULTIGRAVITY_DATA_DIR", tmp)
 	t.Setenv("MGY_INBOX_DIR", filepath.Join(tmp, "Inbox"))
 
@@ -2119,7 +2122,7 @@ func TestHub_RemoteDraftCompactSuppressionSentFingerprintAndInFlightLock(t *test
 }
 
 func TestHub_AggregatedArchivedFallbackOnLegacyNodeAndDeepPagination(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testutil.TempHome(t)
 
 	// Legacy remote node (<= v1.3.2): returns 404 on /gateway/conversations/archived,
 	// and serves archived entries inside GetAllCascadeTrajectories.
@@ -2334,5 +2337,94 @@ func TestHubRoutesVirtualProjectAliasToRemoteNode(t *testing.T) {
 	}
 	if capturedAlias["path"] != "project:proj-virtual-remote" || capturedAlias["alias"] != "远端笔记" {
 		t.Fatalf("expected stripped virtual project alias key forwarded to m1, got %+v", capturedAlias)
+	}
+}
+
+func TestHubRemoteDeleteCascadeTrajectory_TombstonesHubDraft(t *testing.T) {
+	tmp := testutil.TempHome(t)
+	t.Setenv("MULTIGRAVITY_DATA_DIR", tmp)
+
+	const remoteCID = "cid-hub-delete-draft-1"
+	const scope = "conv:" + remoteCID
+
+	m1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/GetAllCascadeTrajectories"):
+			writeJSON(w, http.StatusOK, map[string]any{
+				"trajectorySummaries": map[string]any{
+					remoteCID: map[string]any{"summary": "Remote conv", "stepCount": 2},
+				},
+			})
+		case strings.HasSuffix(r.URL.Path, "/DeleteCascadeTrajectory"):
+			writeJSON(w, http.StatusOK, map[string]any{})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer m1.Close()
+
+	localProxy := proxy.NewProxy(&stubInspector{healthy: true, port: 44445})
+	localMux := http.NewServeMux()
+	localMux.HandleFunc("/gateway/drafts", localProxy.HandleDrafts)
+	localMux.HandleFunc("/api/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"trajectorySummaries": map[string]any{}})
+	})
+
+	h, err := NewHub(Options{
+		HubID:            "hub-delete-draft-cleanup",
+		HubName:          "HubMac",
+		DataDir:          tmp,
+		StaticNodes:      []string{"m1=" + m1.URL},
+		DisableDiscovery: true,
+		Inspector:        &stubInspector{healthy: true, port: 44445},
+	})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+	defer h.Stop()
+	handler := withTestHubAuth(h.WrapHandler(localMux))
+
+	// Populate cascade index so Hub routes DeleteCascadeTrajectory to m1.
+	listRec := httptest.NewRecorder()
+	handler.ServeHTTP(listRec, httptest.NewRequest(http.MethodPost, "/api/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories", strings.NewReader(`{}`)))
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list failed: %d %s", listRec.Code, listRec.Body.String())
+	}
+
+	// Save a draft on Hub for the remote conversation.
+	putBody, _ := json.Marshal(map[string]any{
+		"scopeKey":    scope,
+		"baseRev":     0,
+		"deviceId":    "ios-hub-1",
+		"deviceLabel": "iPhone",
+		"text":        "draft on remote conv",
+	})
+	putRec := httptest.NewRecorder()
+	handler.ServeHTTP(putRec, httptest.NewRequest(http.MethodPut, "/gateway/drafts", bytes.NewReader(putBody)))
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT draft failed: %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	// Delete the remote conversation via Hub.
+	delRec := httptest.NewRecorder()
+	handler.ServeHTTP(delRec, httptest.NewRequest(http.MethodPost, "/api/exa.language_server_pb.LanguageServerService/DeleteCascadeTrajectory", strings.NewReader(`{"cascadeId":"`+remoteCID+`"}`)))
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DeleteCascadeTrajectory failed: %d %s", delRec.Code, delRec.Body.String())
+	}
+
+	// Verify Hub tombstoned conv:<remoteCID> with reason="deleted".
+	getRec := httptest.NewRecorder()
+	handler.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/gateway/drafts?scopeKey="+scope, nil))
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET draft failed: %d %s", getRec.Code, getRec.Body.String())
+	}
+	var got struct {
+		Draft *proxy.RoamingDraft `json:"draft"`
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode GET draft: %v", err)
+	}
+	if got.Draft == nil || !got.Draft.Deleted || got.Draft.DeletedReason != "deleted" {
+		t.Fatalf("expected Hub draft tombstoned after remote DeleteCascadeTrajectory, got %+v", got.Draft)
 	}
 }

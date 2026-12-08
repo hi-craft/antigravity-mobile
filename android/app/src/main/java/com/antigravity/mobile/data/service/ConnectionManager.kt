@@ -115,17 +115,16 @@ class LanCleartextSecurityInterceptor : okhttp3.Interceptor {
 class ConnectionManager(private val context: Context) {
     private val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
-    private val httpConnectionPool = ConnectionPool()
+    private val httpConnectionPool: ConnectionPool
+        get() = SharedOkHttpClient.connectionPool
 
     // Short timeout for LAN probes so off-network Wi-Fi failover stays snappy;
     // longer timeout for public HTTPS / cellular relay-pool discovery & cold TLS handshakes.
-    private val httpClient = OkHttpClient.Builder()
-        .connectionPool(httpConnectionPool)
-        .dns(CloudflareOptimizedDns)
+    private val httpClient = SharedOkHttpClient.newBuilder()
         .connectTimeout(1200, TimeUnit.MILLISECONDS)
         .readTimeout(1200, TimeUnit.MILLISECONDS)
         .writeTimeout(1200, TimeUnit.MILLISECONDS)
-        .addInterceptor(CloudflareEdgeFallbackInterceptor(httpConnectionPool))
+        .addInterceptor(CloudflareEdgeFallbackInterceptor(SharedOkHttpClient.connectionPool))
         .addInterceptor(LanCleartextSecurityInterceptor())
         .build()
 
@@ -186,12 +185,16 @@ class ConnectionManager(private val context: Context) {
     private val routeChangeListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
 
     fun addOnRouteChangedListener(listener: (String) -> Unit) {
-        routeChangeListeners.add(listener)
+        if (!routeChangeListeners.contains(listener)) {
+            routeChangeListeners.add(listener)
+        }
     }
 
     fun removeOnRouteChangedListener(listener: (String) -> Unit) {
         routeChangeListeners.remove(listener)
     }
+
+    internal fun routeChangeListenerCount(): Int = routeChangeListeners.size
 
     fun endpointStatus(urlString: String?): EndpointHealthStatus? {
         val target = normalizedEndpointKey(urlString) ?: return null
@@ -206,7 +209,7 @@ class ConnectionManager(private val context: Context) {
     }
 
     private fun evictAllConnectionPools() {
-        runCatching { httpConnectionPool.evictAll() }
+        SharedOkHttpClient.evictAll()
         ApiClient.defaultInstance?.evictConnectionPools()
     }
 
@@ -1368,7 +1371,7 @@ class ConnectionManager(private val context: Context) {
         val statusUrl = "$normalized/gateway/status"
 
         val start = System.currentTimeMillis()
-        val prefs = PreferencesManager(context)
+        val prefs = PreferencesManager.shared(context)
         try {
             val req = Request.Builder().url(statusUrl).build()
             httpClient.newCall(req).execute().use { resp ->
@@ -1531,6 +1534,61 @@ class ConnectionManager(private val context: Context) {
             if (candidate in reserved || candidate.length !in 2..8) return null
             if (!candidate.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }) return null
             return candidate
+        }
+
+        data class FixedWebAccessLink(
+            val urlString: String,
+            val isPermanentPortal: Boolean
+        )
+
+        /**
+         * Derives the permanent dedicated web portal URL (`https://<8hex>.multigravity.app`)
+         * from an official Multigravity E2EE relay endpoint (e.g. `https://r-825a5a50.tw2.multigravity.app`).
+         */
+        fun officialRelayPortalUrl(raw: String?): String? {
+            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val host = extractHost(trimmed).trim('[', ']').lowercase()
+            if (host.isEmpty()) return null
+            if (!host.endsWith(".multigravity.app") && !host.endsWith(".jiuge.space")) {
+                return null
+            }
+            val labels = host.split('.')
+            val first = labels.firstOrNull() ?: return null
+            val sid = when {
+                first.startsWith("r-") -> first.removePrefix("r-")
+                host.endsWith(".multigravity.app") && labels.size == 3 -> first
+                else -> return null
+            }
+            if (sid.length != 8) return null
+            if (!sid.all { it in '0'..'9' || it in 'a'..'f' }) return null
+            return "https://$sid.multigravity.app"
+        }
+
+        /**
+         * Resolves the best fixed Desktop Web / Mobile PWA link for the currently paired gateway.
+         * Priority: official permanent portal URL > custom/BYO/legacy HTTPS > LAN/active URL.
+         */
+        fun resolveFixedWebAccessLink(
+            primaryCloudUrl: String?,
+            relayUrl: String?,
+            customUrl: String?,
+            lanUrl: String?,
+            activeUrl: String?
+        ): FixedWebAccessLink? {
+            for (candidate in listOf(primaryCloudUrl, relayUrl, activeUrl, customUrl)) {
+                val portal = officialRelayPortalUrl(candidate)
+                if (!portal.isNullOrEmpty()) {
+                    return FixedWebAccessLink(urlString = portal, isPermanentPortal = true)
+                }
+            }
+            for (candidate in listOf(customUrl, primaryCloudUrl, relayUrl, lanUrl, activeUrl)) {
+                val clean = candidate?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: continue
+                val normalized = PreferencesManager.normalizeUrl(clean)?.trimEnd('/') ?: clean
+                val host = extractHost(normalized)
+                if (host.isEmpty()) continue
+                return FixedWebAccessLink(urlString = normalized, isPermanentPortal = false)
+            }
+            return null
         }
 
         fun classifyRoute(

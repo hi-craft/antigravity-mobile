@@ -317,7 +317,7 @@ public struct AIAssistStatusPayload: Codable, Equatable, Sendable {
 /// - English (`en*`): Smart Translation module is hidden.
 /// - Chinese (`zh-Hans` / `zh-Hant`), Japanese (`ja`), Turkish (`tr`), Vietnamese (`vi`), Korean (`ko`), Brazilian Portuguese (`pt-BR`), Russian (`ru`), Spanish (`es`), German (`de`), French (`fr`), Indonesian (`id`) & Thai (`th`): native localized menu.
 /// - All other non-English languages (e.g. `it`, `nl`): English menu dynamically naming the user's language.
-public struct DeviceTitleTargetLanguage: Equatable, Sendable {
+public nonisolated struct DeviceTitleTargetLanguage: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case english
         case simplifiedChinese
@@ -579,6 +579,9 @@ public final class AIAssistManager {
 
     @ObservationIgnored private var remoteModelsFetchTask: Task<Bool, Never>? = nil
     @ObservationIgnored private var remoteModelsFetchGen: UInt64 = 0
+    @ObservationIgnored private var inFlightStatusFetchTask: Task<Void, Never>? = nil
+    @ObservationIgnored private var lastStatusFetchAt: Date = .distantPast
+    private static let statusFetchTTL: TimeInterval = 20.0
     @ObservationIgnored private var pendingRehydrateScopeUpdate: (scope: String, paths: [String])? = nil
     @ObservationIgnored private var isFlushingRehydrateScope: Bool = false
     @ObservationIgnored private var rehydrateScopeCommittedPrefs: AIAssistPrefsPayload? = nil
@@ -795,6 +798,9 @@ public final class AIAssistManager {
         rehydrateScopeCommittedPrefs = nil
         stepDetailCache.removeAll(keepingCapacity: false)
         stepDetailCacheOrder.removeAll(keepingCapacity: false)
+        inFlightStatusFetchTask?.cancel()
+        inFlightStatusFetchTask = nil
+        lastStatusFetchAt = .distantPast
     }
 
     public var summaryText: String {
@@ -994,20 +1000,40 @@ public final class AIAssistManager {
         return await task.value
     }
 
-    public func fetchStatus() async {
-        guard let req = makeRequest(path: "gateway/ai-assist/prefs", method: "GET", timeout: 8.0) else { return }
-        isLoading = true
-        syncError = nil
-        defer { isLoading = false }
-        do {
-            let (data, resp) = try await NetworkTransport.shared.send(request: req)
-            if let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
-               let decoded = try? JSONDecoder().decode(AIAssistStatusPayload.self, from: data) {
-                applyStatus(decoded)
+    public func fetchStatus(force: Bool = false) async {
+        if !force {
+            if let existing = inFlightStatusFetchTask {
+                await existing.value
+                return
             }
-        } catch {
-            // Older gateways without /gateway/ai-assist/prefs keep defaults silently.
+            if Date().timeIntervalSince(lastStatusFetchAt) < Self.statusFetchTTL {
+                return
+            }
         }
+        guard let req = makeRequest(path: "gateway/ai-assist/prefs", method: "GET", timeout: 8.0) else { return }
+        let startEpoch = GatewayRuntimeState.shared.epoch
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            self.isLoading = true
+            self.syncError = nil
+            defer {
+                self.isLoading = false
+                self.inFlightStatusFetchTask = nil
+            }
+            do {
+                let (data, resp) = try await NetworkTransport.shared.send(request: req)
+                guard !Task.isCancelled, GatewayRuntimeState.shared.epoch == startEpoch else { return }
+                if let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                   let decoded = try? JSONDecoder().decode(AIAssistStatusPayload.self, from: data) {
+                    self.applyStatus(decoded)
+                    self.lastStatusFetchAt = Date()
+                }
+            } catch {
+                // Older gateways without /gateway/ai-assist/prefs keep defaults silently.
+            }
+        }
+        inFlightStatusFetchTask = task
+        await task.value
     }
 
     public func setTitleTranslateEnabled(_ enabled: Bool) async {

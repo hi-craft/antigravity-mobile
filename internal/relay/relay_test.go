@@ -668,6 +668,9 @@ func TestDetectSleepWakeJump(t *testing.T) {
 }
 
 func TestWSNetConnWakeDetection_DeadAndAlive(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping real-time websocket wake detection test in short mode")
+	}
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 
 	t.Run("blackholed_tunnel_recovers_fast_after_wake", func(t *testing.T) {
@@ -1031,6 +1034,13 @@ func TestRelayServer_BufferPoolsAndLargePayloadIntegrity(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatalf("timed out waiting for relay client to connect")
 	}
+	deadline := time.Now().Add(2 * time.Second)
+	for srv.ActiveTunnels() < 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if srv.ActiveTunnels() != 1 {
+		t.Fatalf("expected 1 active tunnel, got %d", srv.ActiveTunnels())
+	}
 
 	req, err := http.NewRequest(http.MethodGet, relayHTTP.URL+"/blob", nil)
 	if err != nil {
@@ -1052,6 +1062,9 @@ func TestRelayServer_BufferPoolsAndLargePayloadIntegrity(t *testing.T) {
 }
 
 func TestRelayServer_MaxRequestBodyLimit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping large relay body limit test in short mode")
+	}
 	secret := "body-limit-secret"
 	var backendHits atomic.Int64
 	localBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1200,6 +1213,9 @@ func TestRelayServer_MaxRequestBodyLimit(t *testing.T) {
 }
 
 func TestRelayServer_PerSIDRateLimitSoftThrottleAndHardCap(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping real-time relay rate-limit throttle test in short mode")
+	}
 	secret := "quota-test-secret"
 	blob64K := bytes.Repeat([]byte("z"), 64<<10)
 	localBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1856,5 +1872,85 @@ func TestRelayServer_DefaultStreamCapAndTieredReadTimeout(t *testing.T) {
 	largeReq.ContentLength = 32 << 20
 	if got := nonWSReadTimeoutForRequest(largeReq); got != nonWSProxyLargeUploadReadTimeout {
 		t.Fatalf("large upload timeout = %v, want %v", got, nonWSProxyLargeUploadReadTimeout)
+	}
+}
+
+func TestRelayOfflineHTML_14LangParity(t *testing.T) {
+	// 1. Official auto-heal offline HTML includes zh-mo, in- -> id, and all 14 locales
+	rrOfficial := httptest.NewRecorder()
+	writeOfflineAutoHealHTML(rrOfficial, "a1b2c3d4", "r-a1b2c3d4.tw2.multigravity.app")
+	officialHTML := rrOfficial.Body.String()
+	for _, want := range []string{
+		`nav.startsWith("zh-mo")`,
+		`nav === "in" || nav.startsWith("in-")`,
+		"Recherche d'un nœud Relay actif",
+		"Mencari node Relay aktif",
+		"กำลังค้นหาโหนด Relay ที่ออนไลน์",
+	} {
+		if !strings.Contains(officialHTML, want) {
+			t.Errorf("writeOfflineAutoHealHTML missing %q", want)
+		}
+	}
+
+	// 2. Self-hosted BYO-Relay offline HTML includes all 14 locales + zh-mo + in- -> id
+	rrSelf := httptest.NewRecorder()
+	writeSelfHostedOfflineHTML(rrSelf, "r-a1b2c3d4.relay.example.com")
+	selfHTML := rrSelf.Body.String()
+	for _, want := range []string{
+		`nav.startsWith("zh-mo")`,
+		`nav === "in" || nav.startsWith("in-")`,
+		"网关暂未在线",
+		"閘道暫未上線",
+		"ゲートウェイがオフラインです",
+		"Gateway Çevrimdışı",
+		"Gateway ngoại tuyến",
+		"게이트웨이 오프라인",
+		"auto-hospedado",
+		"Шлюз не в сети",
+		"Gateway sin conexión",
+		"selbst gehostete Gateway",
+		"passerelle auto-hébergée",
+		"Gateway self-hosted ini sedang offline",
+		"ไม่พบ Gateway ที่ออนไลน์บน Relay ที่โฮสต์เองนี้",
+	} {
+		if !strings.Contains(selfHTML, want) {
+			t.Errorf("writeSelfHostedOfflineHTML missing %q", want)
+		}
+	}
+}
+
+func TestShouldServeOfflineAutoHealHTML_ConversationPaths(t *testing.T) {
+	cases := []struct {
+		method string
+		path   string
+		accept string
+		want   bool
+	}{
+		{http.MethodGet, "/", "text/html,application/xhtml+xml", true},
+		{http.MethodGet, "/desktop", "text/html", true},
+		{http.MethodGet, "/pwa", "text/html", true},
+		{http.MethodGet, "/history", "text/html", true},
+		{http.MethodGet, "/settings", "text/html", true},
+		{http.MethodGet, "/customizations/plugins/my-plugin", "text/html", true},
+		{http.MethodGet, "/sidecars/sc-1", "text/html", true},
+		{http.MethodGet, "/forked/src-1/new-2", "text/html", true},
+		{http.MethodGet, "/c/57cc0137-5843-411e-86c0-fbc4a47416cb", "text/html,application/xhtml+xml", true},
+		{http.MethodGet, "/c/57cc0137-5843-411e-86c0-fbc4a47416cb", "application/json", false},
+		{http.MethodPost, "/c/57cc0137-5843-411e-86c0-fbc4a47416cb", "text/html", false},
+		{http.MethodGet, "/c/", "text/html", false},
+		{http.MethodGet, "/c/nested/path", "text/html", false},
+		{http.MethodGet, "/c/app.js", "text/html", false},
+		{http.MethodGet, "/settings/evil", "text/html", false},
+		{http.MethodGet, "/customizations/plugins/app.js", "text/html", false},
+		{http.MethodGet, "/api/v1/e2ee/rpc", "text/html", false},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.accept != "" {
+			req.Header.Set("Accept", tc.accept)
+		}
+		if got := shouldServeOfflineAutoHealHTML(req); got != tc.want {
+			t.Errorf("shouldServeOfflineAutoHealHTML(%s %s Accept=%q) = %v, want %v", tc.method, tc.path, tc.accept, got, tc.want)
+		}
 	}
 }

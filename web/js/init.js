@@ -50,8 +50,11 @@ function initApp() {
       const uri = btn.dataset.uri;
       const name = btn.dataset.name || "";
       if (uri) {
+        const cleanTarget = String(name || uri).split("?")[0].split("#")[0];
         if (typeof isWeChatChatArchiveName === "function" && isWeChatChatArchiveName(name) && typeof WeChatArchiveModal !== "undefined") {
           WeChatArchiveModal.open(uri, name);
+        } else if (/\.(md|markdown|rmd|rmarkdown|tex|latex|ipynb|html|htm|r|rprofile)$/i.test(cleanTarget) && typeof window.openMarkdownViewer === "function") {
+          window.openMarkdownViewer(uri, name || uri);
         } else if (/\.(mp4|mov|webm|mkv|m4v|avi|3gp)$/i.test(name) && typeof resolveMediaRawUrl === "function" && typeof window.openVideoPreviewModal === "function") {
           window.openVideoPreviewModal(resolveMediaRawUrl(uri), name);
         } else if (typeof resolveMediaRawUrl === "function") {
@@ -251,9 +254,16 @@ function initApp() {
   };
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js").then((reg) => {
-      reg.update().catch(() => {});
-    }).catch(() => {});
+    const registerSw = () => {
+      navigator.serviceWorker.register("/sw.js").then((reg) => {
+        reg.update().catch(() => {});
+      }).catch(() => {});
+    };
+    if (document.readyState === "complete") {
+      registerSw();
+    } else {
+      window.addEventListener("load", registerSw, { once: true });
+    }
   }
 
   window.addEventListener("hashchange", renderRoute);
@@ -873,13 +883,85 @@ function initApp() {
     if (e.target === sheetPairing) closePairingSheet();
   });
 
-  if (typeof initPairingScan === "function") initPairingScan();
+  if (typeof initPairingScan === "function") {
+    initPairingScan();
+  } else {
+    document.getElementById("btn-pairing-scan")?.addEventListener("click", async () => {
+      if (await window.ensureLazyFeature?.("scan")) {
+        if (typeof startPairingScan === "function") startPairingScan();
+      }
+    }, { once: true });
+  }
   initContentSearch();
   initMessageActions();
   initSlashCommands();
-  if (typeof initWorkflowTemplates === "function") initWorkflowTemplates();
-  initChangesSheet();
-  initGitSheet();
+  if (typeof initWorkflowTemplates === "function") {
+    initWorkflowTemplates();
+  } else {
+    const wfBtn = document.getElementById("btn-workflow-templates");
+    if (wfBtn) {
+      let wfBootstrapping = false;
+      const onFirstWfInteract = async (ev) => {
+        if (typeof openWorkflowSheet === "function") return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (wfBootstrapping) return;
+        wfBootstrapping = true;
+        try {
+          if (await window.ensureLazyFeature?.("workflows")) {
+            if (ev.type === "contextmenu" && typeof openWebWorkflowPicker === "function") {
+              openWebWorkflowPicker(wfBtn, { interactiveTapMode: true });
+            } else if (typeof openWorkflowSheet === "function") {
+              openWorkflowSheet(false);
+            }
+          }
+        } finally {
+          wfBootstrapping = false;
+        }
+      };
+      wfBtn.addEventListener("click", onFirstWfInteract, { once: true });
+      wfBtn.addEventListener("contextmenu", onFirstWfInteract, { once: true });
+    }
+  }
+  if (typeof initChangesSheet === "function") {
+    initChangesSheet();
+  } else {
+    document.getElementById("btn-changes")?.addEventListener("click", async () => {
+      if (await window.ensureLazyFeature?.("changes")) {
+        if (typeof openChangesSheet === "function") openChangesSheet();
+      }
+    }, { once: true });
+  }
+  if (typeof initGitSheet === "function") {
+    initGitSheet();
+  } else {
+    document.getElementById("btn-commit-push")?.addEventListener("click", async () => {
+      if (await window.ensureLazyFeature?.("git")) {
+        if (typeof openGitSheet === "function") openGitSheet();
+      }
+    }, { once: true });
+  }
+  // Lazy-load Hub & Paired Devices modal on first click
+  if (!window.MgyHubDevices) {
+    document.getElementById("nav-brand-header")?.addEventListener("click", async () => {
+      if (window.MgyHubDevices) return;
+      if (await window.ensureLazyFeature?.("hub_devices")) {
+        window.MgyHubDevices?.openHostsAndHubModal?.();
+      }
+    }, { once: true });
+    document.getElementById("btn-open-paired-devices")?.addEventListener("click", async () => {
+      if (window.MgyHubDevices) return;
+      if (await window.ensureLazyFeature?.("hub_devices")) {
+        window.MgyHubDevices?.openPairedDevicesModal?.();
+      }
+    }, { once: true });
+    document.getElementById("btn-open-hub-hosts")?.addEventListener("click", async () => {
+      if (window.MgyHubDevices) return;
+      if (await window.ensureLazyFeature?.("hub_devices")) {
+        window.MgyHubDevices?.openHostsAndHubModal?.();
+      }
+    }, { once: true });
+  }
   initModelSettings();
   initSubagents();
   initBottomStackObserver();
@@ -1014,12 +1096,21 @@ function initApp() {
     const savedDl = savedDlRaw === null ? 0 : Number(savedDlRaw);
     syncFileLimitsSelects(savedPrev, savedDl);
   } catch (_) {}
-  fetch("/gateway/file-limits", { credentials: "same-origin" })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((d) => {
-      if (d && typeof d === "object") syncFileLimitsSelects(d.maxPreviewMB, d.maxDownloadMB);
-    })
-    .catch(() => {});
+  (async () => {
+    try {
+      const boot = typeof window.fetchGatewayBootstrap === "function" ? await window.fetchGatewayBootstrap(false) : null;
+      if (boot && boot.fileLimits && typeof boot.fileLimits === "object") {
+        syncFileLimitsSelects(boot.fileLimits.maxPreviewMB, boot.fileLimits.maxDownloadMB);
+        return;
+      }
+    } catch (_) {}
+    fetch("/gateway/file-limits", { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d === "object") syncFileLimitsSelects(d.maxPreviewMB, d.maxDownloadMB);
+      })
+      .catch(() => {});
+  })();
   if (maxPreviewSelect) {
     maxPreviewSelect.addEventListener("change", (e) => {
       const v = Number(e.target.value) || 20;
@@ -1324,18 +1415,20 @@ function initApp() {
   if (typeof LocalQueueManager !== "undefined" && typeof LocalQueueManager.setManagedQueueEnabled === "function") {
     LocalQueueManager.setManagedQueueEnabled(window.CompactModePrefs.isManagedQueueEnabled());
   }
-  fetch("/gateway/queue-mode", { credentials: "same-origin" })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((d) => {
-      if (d && typeof d.enabled === "boolean") {
-        window.CompactModePrefs.setManagedQueueEnabledLocal(d.enabled);
-        if (typeof LocalQueueManager !== "undefined" && typeof LocalQueueManager.setManagedQueueEnabled === "function") {
-          LocalQueueManager.setManagedQueueEnabled(d.enabled);
+  window.refreshQueueModeFromGateway = () => {
+    fetch("/gateway/queue-mode", { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.enabled === "boolean") {
+          window.CompactModePrefs.setManagedQueueEnabledLocal(d.enabled);
+          if (typeof LocalQueueManager !== "undefined" && typeof LocalQueueManager.setManagedQueueEnabled === "function") {
+            LocalQueueManager.setManagedQueueEnabled(d.enabled);
+          }
+          syncCompactUI();
         }
-        syncCompactUI();
-      }
-    })
-    .catch(() => {});
+      })
+      .catch(() => {});
+  };
 
   managedQueueCheckbox?.addEventListener("change", (e) => {
     const enabled = Boolean(e.target.checked);
@@ -1451,6 +1544,7 @@ function initApp() {
     quota_anomaly: true,
     stall_minutes: 8,
   };
+  let muteAppPushSupported = false;
 
   const syncAlertPrefsUI = (errorText = "") => {
     const p4 = (zhHans, zhHant, en, ja, tr, vi, ko, ptBR, ru, es, de, fr, id, th) => window.I18n?.pick
@@ -1468,6 +1562,14 @@ function initApp() {
     for (const k of alertKeys) {
       const el = document.querySelector(`#settings-sub-alerts input[data-alert-key="${k}"]`);
       if (el) el.checked = currentAlertPrefs[k] !== false;
+    }
+    const muteAppWrap = document.getElementById("settings-alert-mute-app-external-wrap");
+    const muteAppInput = document.getElementById("settings-alert-mute-app-external");
+    if (muteAppWrap) {
+      muteAppWrap.classList.toggle("hidden", !muteAppPushSupported);
+    }
+    if (muteAppInput) {
+      muteAppInput.checked = currentAlertPrefs.mute_app_push_when_external_active === true;
     }
     for (const k of visibleAlertKeys) {
       if (currentAlertPrefs[k] !== false) enabled++;
@@ -1551,11 +1653,19 @@ function initApp() {
         if (resp && resp.ok) {
           const data = await resp.json();
           if (data && typeof data === "object") {
+            muteAppPushSupported = typeof data.mute_app_push_when_external_active === "boolean";
             currentAlertPrefs = { ...currentAlertPrefs, ...data };
+            if (!muteAppPushSupported) {
+              delete currentAlertPrefs.mute_app_push_when_external_active;
+            }
           }
         }
       } catch (_) {}
       syncAlertPrefsUI();
+      const alertsSub = document.getElementById("settings-sub-alerts");
+      if (alertsSub && !alertsSub.classList.contains("hidden")) {
+        window.PushChannels?.refresh?.();
+      }
     },
     async update(key, value) {
       const prev = { ...currentAlertPrefs };
@@ -1577,6 +1687,9 @@ function initApp() {
         }
         const data = await resp.json();
         if (data && typeof data === "object") {
+          if (typeof data.mute_app_push_when_external_active === "boolean") {
+            muteAppPushSupported = true;
+          }
           currentAlertPrefs = { ...currentAlertPrefs, ...data };
         }
         syncAlertPrefsUI();
@@ -1594,7 +1707,8 @@ function initApp() {
     });
   });
   syncAlertPrefsUI();
-  window.PushAlertPrefs.refresh();
+  // Deferred until Settings opens (openSettingsSheet calls PushAlertPrefs.refresh()) to avoid a cold-boot RTT.
+  window.PushChannels?.init?.();
   window.MgyBrowserAlerts?.bindSettingsUI?.();
 
   // --- AI Assist (Smart Translation, Next-Prompt Suggestions & Custom Inference Engine) ---
@@ -1911,16 +2025,27 @@ function initApp() {
       ? detailsEl.querySelector(":scope > .desktop-thinking-body")
       : detailsEl.querySelector(":scope > .desktop-step-detail-body .desktop-step-markdown");
     if (!bodyEl) return;
-    const raw = bodyEl.dataset.rawText ?? bodyEl.textContent ?? "";
-    if (bodyEl.dataset.rawText === undefined) bodyEl.dataset.rawText = raw;
+    const raw = window.getStepMarkdownRaw?.(bodyEl) ?? bodyEl.dataset.rawText ?? bodyEl.textContent ?? "";
+    if (bodyEl.dataset.rawText === undefined && !bodyEl.getAttribute("data-lazy-md-key")) bodyEl.dataset.rawText = raw;
 
     const pillHost = isThink
       ? detailsEl.querySelector(":scope > summary.desktop-step-summary")
       : detailsEl.querySelector(":scope > .desktop-step-detail-body");
     let pill = detailsEl.querySelector(isThink ? ":scope > summary .step-tr-pill" : ":scope > .desktop-step-detail-body > .step-tr-bar .step-tr-pill");
 
+    const renderStepBody = (nextText) => {
+      if (bodyEl.dataset.renderedText === nextText) return;
+      bodyEl.dataset.renderedText = nextText;
+      bodyEl.innerHTML = typeof renderMarkdown === "function" ? renderMarkdown(nextText) : escapeHtml(nextText);
+      if (typeof window.ensureKatexLoaded === "function" &&
+          !(window.katex && typeof window.katex.renderToString === "function") &&
+          bodyEl.querySelector(".math-display-block:not(.katex-rendered), .math-inline:not(.katex-inline)")) {
+        window.ensureKatexLoaded();
+      }
+    };
+
     if (!active || !needsStepDetailTranslationWeb(raw)) {
-      if (bodyEl.textContent !== raw) bodyEl.textContent = raw;
+      renderStepBody(raw);
       bodyEl.classList.remove("is-translated");
       if (isThink) {
         pill?.remove();
@@ -1931,7 +2056,7 @@ function initApp() {
     }
 
     const { text: renderedText, hasTr, showingTr } = renderTranslatedParagraphsWeb(kind, raw, blockKey);
-    if (bodyEl.textContent !== renderedText) bodyEl.textContent = renderedText;
+    renderStepBody(renderedText);
     bodyEl.classList.toggle("is-translated", showingTr);
 
     const isLoading = (stepDetailActiveOps.get(blockKey) || 0) > 0;
@@ -1962,7 +2087,7 @@ function initApp() {
     if (!detailsEl || !isStepDetailTranslateActiveWeb() || !isDetailsVisiblyExpandedWeb(detailsEl)) return;
     const bodyEl = detailsEl.querySelector(":scope > .desktop-thinking-body");
     if (!bodyEl) return;
-    const raw = bodyEl.dataset.rawText ?? bodyEl.textContent ?? "";
+    const raw = window.getStepMarkdownRaw?.(bodyEl) ?? bodyEl.dataset.rawText ?? bodyEl.textContent ?? "";
     const parts = splitParagraphsWeb(raw);
     if (parts.length === 0) return;
 
@@ -2012,7 +2137,7 @@ function initApp() {
         const liveEl = document.querySelector(`.desktop-thinking-row[data-tr-key="${CSS.escape(blockKey)}"]`);
         if (!liveEl || !isDetailsVisiblyExpandedWeb(liveEl)) return;
         const liveBody = liveEl.querySelector(":scope > .desktop-thinking-body");
-        const liveRaw = liveBody?.dataset.rawText ?? liveBody?.textContent ?? "";
+        const liveRaw = (liveBody && window.getStepMarkdownRaw?.(liveBody)) ?? liveBody?.dataset.rawText ?? liveBody?.textContent ?? "";
         runBatch(splitParagraphsWeb(liveRaw), false, false);
       }, 1800));
       return;
@@ -2030,7 +2155,7 @@ function initApp() {
     if (!detailsEl || !isStepDetailTranslateActiveWeb() || !isDetailsVisiblyExpandedWeb(detailsEl)) return;
     const bodyEl = detailsEl.querySelector(":scope > .desktop-step-detail-body .desktop-step-markdown");
     if (!bodyEl) return;
-    const raw = bodyEl.dataset.rawText ?? bodyEl.textContent ?? "";
+    const raw = window.getStepMarkdownRaw?.(bodyEl) ?? bodyEl.dataset.rawText ?? bodyEl.textContent ?? "";
     const parts = splitParagraphsWeb(raw);
     if (parts.length === 0) return;
 
@@ -3755,6 +3880,512 @@ function initApp() {
     list.scrollTop = prevScrollTop;
   }
 
+  // --- Read-Only Lifecycle Hooks Viewer & Safe Toggle (Refs #92) ---
+  (() => {
+    const hooksState = {
+      projectKey: "",
+      hooks: [],
+      warnings: [],
+      globalPath: "",
+      projectsLoaded: false,
+      projectsLoading: false,
+      projects: [],
+      fetchSeq: 0,
+      loading: false,
+    };
+    const tr = (s) => (window.I18n && typeof window.I18n.t === "function" ? window.I18n.t(s) : s);
+
+    function projectKeyOf(p) {
+      return String(p?.id || p?.uri || p?.path || "");
+    }
+
+    function selectedProject() {
+      if (!hooksState.projectKey) return null;
+      return hooksState.projects.find((p) => projectKeyOf(p) === hooksState.projectKey) || null;
+    }
+
+    async function extractGatewayError(res, unsupportedFallbackKey, genericFallbackKey) {
+      if (unsupportedFallbackKey && (res.status === 404 || res.status === 405 || res.status === 501)) {
+        return tr(unsupportedFallbackKey);
+      }
+      try {
+        const errData = await res.json();
+        if (errData && typeof errData.error === "string" && errData.error.trim()) {
+          return errData.error.trim();
+        }
+      } catch (_) {}
+      return genericFallbackKey ? tr(genericFallbackKey) : `HTTP ${res.status}`;
+    }
+
+    function renderWorkspaceSelect() {
+      const sel = document.getElementById("settings-hooks-workspace");
+      if (!sel) return;
+      sel.textContent = "";
+      const optGlobal = document.createElement("option");
+      optGlobal.value = "";
+      optGlobal.textContent = tr("仅全局");
+      sel.appendChild(optGlobal);
+      hooksState.projects.forEach((p) => {
+        const opt = document.createElement("option");
+        opt.value = projectKeyOf(p);
+        opt.textContent = (p.alias && String(p.alias).trim()) || p.name || p.path;
+        sel.appendChild(opt);
+      });
+      if (hooksState.projectKey && !selectedProject()) {
+        hooksState.projectKey = "";
+      }
+      sel.value = hooksState.projectKey;
+    }
+
+    function renderWarnings() {
+      const sec = document.getElementById("settings-hooks-warnings-section");
+      const list = document.getElementById("settings-hooks-warnings-list");
+      if (!sec || !list) return;
+      list.textContent = "";
+      if (!hooksState.warnings.length) {
+        sec.style.display = "none";
+        return;
+      }
+      sec.style.display = "";
+      hooksState.warnings.forEach((w, idx) => {
+        const row = document.createElement("div");
+        row.className = "compact-subcell-page";
+        row.setAttribute("data-i18n-skip", "1");
+        row.style.cssText = "display:flex;flex-direction:column;gap:2px;padding:8px 14px;";
+        if (idx > 0) row.style.borderTop = "0.5px solid var(--ios-separator-subtle, rgba(128,128,128,0.22))";
+        const title = document.createElement("div");
+        title.style.cssText = "font-size:12px;font-weight:600;color:var(--ios-orange-text, #d97706);";
+        const scopeLabel = w.sourceDir ? `${w.scope} (${w.sourceDir})` : w.scope;
+        title.textContent = `${scopeLabel} · ${w.code || "warning"}`;
+        const msg = document.createElement("div");
+        msg.className = "compact-subdesc";
+        msg.textContent = w.message || w.filePath || "";
+        row.appendChild(title);
+        row.appendChild(msg);
+        list.appendChild(row);
+      });
+    }
+
+    function renderGroup(container, list, emptyText, showLoading = false) {
+      if (!container) return;
+      container.textContent = "";
+      if (showLoading && !list.length) {
+        const loadingEl = document.createElement("div");
+        loadingEl.className = "ios-cell";
+        loadingEl.setAttribute("data-i18n-skip", "1");
+        loadingEl.style.color = "var(--text-secondary, #8e8e93)";
+        loadingEl.style.fontSize = "13px";
+        loadingEl.textContent = tr("正在加载 Hooks…");
+        container.appendChild(loadingEl);
+        return;
+      }
+      if (!list.length) {
+        const empty = document.createElement("div");
+        empty.className = "ios-cell";
+        empty.setAttribute("data-i18n-skip", "1");
+        empty.style.color = "var(--text-secondary, #8e8e93)";
+        empty.style.fontSize = "13px";
+        empty.textContent = tr(emptyText);
+        container.appendChild(empty);
+        return;
+      }
+      list.forEach((hook, idx) => {
+        const card = document.createElement("div");
+        card.className = "compact-subcell-page";
+        card.setAttribute("data-i18n-skip", "1");
+        card.style.cssText = "display:flex;flex-direction:column;gap:6px;padding:10px 14px;";
+        if (idx > 0) card.style.borderTop = "0.5px solid var(--ios-separator-subtle, rgba(128,128,128,0.22))";
+
+        const top = document.createElement("div");
+        top.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;";
+
+        const meta = document.createElement("div");
+        meta.style.cssText = "display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;";
+
+        const titleRow = document.createElement("div");
+        titleRow.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+        const nameEl = document.createElement("span");
+        nameEl.className = "cell-label";
+        nameEl.style.fontWeight = "600";
+        nameEl.textContent = hook.name;
+        titleRow.appendChild(nameEl);
+        if (hook.managed) {
+          const badge = document.createElement("span");
+          badge.textContent = "MGY";
+          badge.style.cssText = "font-size:10px;font-weight:600;color:var(--ios-blue-text, #0055cc);background:rgba(10,132,255,0.14);padding:1px 6px;border-radius:999px;";
+          titleRow.appendChild(badge);
+        }
+        if (hook.readOnly || hook.scope === "plugin") {
+          const roBadge = document.createElement("span");
+          roBadge.className = "status-badge";
+          roBadge.style.cssText = "font-size:10px;padding:1px 6px;background:rgba(99,102,241,0.12);color:#6366f1;";
+          roBadge.textContent = hook.pluginName ? `${tr("插件")}: ${hook.pluginName}` : tr("只读");
+          titleRow.appendChild(roBadge);
+        }
+        if (hook.failMode === "fail_open") {
+          const foBadge = document.createElement("span");
+          foBadge.className = "status-badge";
+          foBadge.style.cssText = "font-size:10px;padding:1px 6px;background:rgba(20,184,166,0.12);color:#0d9488;";
+          foBadge.textContent = "Fail-Open";
+          titleRow.appendChild(foBadge);
+        }
+        if (hook.sourceDir && hook.scope !== "plugin") {
+          const src = document.createElement("span");
+          src.className = "compact-subdesc";
+          src.style.fontFamily = "monospace";
+          src.textContent = hook.sourceDir;
+          titleRow.appendChild(src);
+        }
+        meta.appendChild(titleRow);
+
+        if (Array.isArray(hook.events) && hook.events.length) {
+          const evEl = document.createElement("span");
+          evEl.style.cssText = "font-size:11px;color:#0d9488;";
+          evEl.textContent = hook.events.join(" · ");
+          meta.appendChild(evEl);
+        }
+
+        top.appendChild(meta);
+        if (!hook.readOnly && hook.scope !== "plugin") {
+        const sw = document.createElement("input");
+        sw.type = "checkbox";
+        sw.className = "ios-switch-input";
+        sw.checked = Boolean(hook.enabled);
+        sw.addEventListener("change", async () => {
+          sw.disabled = true;
+          showError("");
+          const reqProjectKey = hooksState.projectKey;
+          const reqFetchSeq = hooksState.fetchSeq;
+          const proj = selectedProject();
+          const body = {
+            scope: hook.scope,
+            sourceDir: hook.sourceDir || undefined,
+            name: hook.name,
+            enabled: Boolean(sw.checked),
+          };
+          if (proj) {
+            body.workspacePath = proj.path;
+            if (proj.uri) body.workspaceUri = proj.uri;
+            if (proj.id) body.projectId = proj.id;
+          }
+          try {
+            const res = await fetch("/gateway/hooks/toggle", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            });
+            if (!res.ok) {
+              throw new Error(await extractGatewayError(res, null, "切换 Hook 状态失败"));
+            }
+            const data = await res.json();
+            if (hooksState.projectKey === reqProjectKey && hooksState.fetchSeq === reqFetchSeq) {
+              if (data.globalPath) hooksState.globalPath = data.globalPath;
+              hooksState.hooks = Array.isArray(data.hooks) ? data.hooks : [];
+              hooksState.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+              renderAll();
+            }
+            if (hook.scope === "global" && hook.name === "mgy-post-compact-rehydrate") {
+              window.AIAssist?.refresh?.(true);
+            }
+          } catch (err) {
+            sw.checked = !sw.checked;
+            if (hooksState.projectKey === reqProjectKey && hooksState.fetchSeq === reqFetchSeq) {
+              showError(err?.message || tr("切换 Hook 状态失败"));
+            }
+          } finally {
+            sw.disabled = false;
+          }
+        });
+        top.appendChild(sw);
+        } else {
+          const roTag = document.createElement("span");
+          roTag.className = "compact-subdesc";
+          roTag.textContent = hook.enabled ? tr("已启用") : tr("已停用");
+          top.appendChild(roTag);
+        }
+        card.appendChild(top);
+
+        if (Array.isArray(hook.handlers) && hook.handlers.length) {
+          const details = document.createElement("details");
+          const summary = document.createElement("summary");
+          summary.className = "compact-subdesc";
+          summary.style.cursor = "pointer";
+          summary.textContent = `${hook.handlers.length} ${tr("条命令预览")}`;
+          details.appendChild(summary);
+          hook.handlers.forEach((h) => {
+            const box = document.createElement("div");
+            box.style.cssText = "margin-top:6px;padding:6px 8px;border-radius:8px;background:rgba(128,128,128,0.08);font-family:monospace;font-size:11px;word-break:break-all;";
+            const head = [h.event, h.matcher ? `matcher=${h.matcher}` : "", h.timeoutSec ? `${h.timeoutSec}s` : ""].filter(Boolean).join(" · ");
+            const headEl = document.createElement("div");
+            headEl.style.cssText = "color:var(--ios-blue-text, #0055cc);font-weight:600;margin-bottom:2px;";
+            headEl.textContent = head;
+            const cmdEl = document.createElement("div");
+            cmdEl.textContent = h.commandPreview || "—";
+            box.appendChild(headEl);
+            box.appendChild(cmdEl);
+            details.appendChild(box);
+          });
+          card.appendChild(details);
+        }
+        container.appendChild(card);
+      });
+    }
+
+    function showError(msg) {
+      const el = document.getElementById("settings-hooks-error");
+      if (!el) return;
+      if (msg) {
+        el.textContent = msg;
+        el.style.display = "";
+      } else {
+        el.textContent = "";
+        el.style.display = "none";
+      }
+    }
+
+    function renderAll() {
+      renderWarnings();
+      const gp = document.getElementById("settings-hooks-global-path");
+      if (gp) gp.textContent = hooksState.globalPath || "~/.gemini/config/hooks.json";
+      renderGroup(
+        document.getElementById("settings-hooks-global-list"),
+        hooksState.hooks.filter((h) => h.scope === "global"),
+        "未配置全局 Hook",
+        hooksState.loading && !hooksState.hooks.length
+      );
+      const hasWS = Boolean(selectedProject());
+      const wsSec = document.getElementById("settings-hooks-ws-section");
+      if (wsSec) wsSec.style.display = hasWS ? "" : "none";
+      if (hasWS) {
+        renderGroup(
+          document.getElementById("settings-hooks-ws-list"),
+          hooksState.hooks.filter((h) => h.scope === "workspace"),
+          "当前项目未发现 .agents/hooks.json",
+          hooksState.loading && !hooksState.hooks.length
+        );
+      }
+      const pluginHooks = hooksState.hooks.filter((h) => h.scope === "plugin");
+      const pluginSec = document.getElementById("settings-hooks-plugin-section");
+      if (pluginSec) pluginSec.style.display = pluginHooks.length ? "" : "none";
+      if (pluginHooks.length) {
+        renderGroup(
+          document.getElementById("settings-hooks-plugin-list"),
+          pluginHooks,
+          "",
+          false
+        );
+      }
+    }
+
+    async function loadProjects() {
+      if (hooksState.projectsLoaded || hooksState.projectsLoading) return;
+      hooksState.projectsLoading = true;
+      try {
+        const res = await fetch("/gateway/projects", { credentials: "same-origin" });
+        if (res.ok) {
+          const data = await res.json();
+          const arr = Array.isArray(data) ? data : (Array.isArray(data?.projects) ? data.projects : []);
+          const seen = new Set();
+          hooksState.projects = arr.filter((p) => {
+            const key = projectKeyOf(p);
+            return (
+              p &&
+              !p.isCloud &&
+              !p.isVirtual &&
+              p.id !== "outside-of-project" &&
+              typeof p.path === "string" &&
+              p.path.trim() &&
+              key &&
+              !seen.has(key) &&
+              seen.add(key)
+            );
+          });
+          hooksState.projectsLoaded = true;
+        }
+      } catch (_) {
+      } finally {
+        hooksState.projectsLoading = false;
+      }
+    }
+
+    async function refresh() {
+      const seq = ++hooksState.fetchSeq;
+      hooksState.loading = true;
+      showError("");
+      const refreshBtn = document.getElementById("btn-settings-hooks-refresh");
+      if (refreshBtn) refreshBtn.disabled = true;
+      if (!hooksState.hooks.length) renderAll();
+
+      const proj = selectedProject();
+      const params = new URLSearchParams();
+      if (proj) {
+        params.set("workspacePath", proj.path);
+        if (proj.uri) params.set("workspaceUri", proj.uri);
+        if (proj.id) params.set("projectId", proj.id);
+      }
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      try {
+        const res = await fetch(`/gateway/hooks${qs}`, { credentials: "same-origin" });
+        if (seq !== hooksState.fetchSeq) return;
+        if (!res.ok) {
+          throw new Error(await extractGatewayError(res, "网关暂不支持 Hooks 查看接口", null));
+        }
+        const data = await res.json();
+        if (seq !== hooksState.fetchSeq) return;
+        hooksState.globalPath = data.globalPath || "";
+        hooksState.hooks = Array.isArray(data.hooks) ? data.hooks : [];
+        hooksState.warnings = Array.isArray(data.warnings) ? data.warnings : [];
+        hooksState.loading = false;
+        renderAll();
+      } catch (err) {
+        if (seq !== hooksState.fetchSeq) return;
+        hooksState.loading = false;
+        renderAll();
+        showError(err?.message || tr("网关暂不支持 Hooks 查看接口"));
+      } finally {
+        if (seq === hooksState.fetchSeq && refreshBtn) {
+          refreshBtn.disabled = false;
+        }
+      }
+    }
+
+    async function mount() {
+      await loadProjects();
+      renderWorkspaceSelect();
+      await refresh();
+    }
+
+    document.getElementById("settings-hooks-workspace")?.addEventListener("change", (e) => {
+      hooksState.projectKey = String(e.target.value || "");
+      refresh();
+    });
+    document.getElementById("btn-settings-hooks-refresh")?.addEventListener("click", async () => {
+      if (!hooksState.projectsLoaded) {
+        await loadProjects();
+        renderWorkspaceSelect();
+      }
+      await refresh();
+    });
+    window.addEventListener("mgy:languagechange", () => {
+      renderWorkspaceSelect();
+      renderAll();
+    });
+    window.LifecycleHooks = { mount, refresh };
+  })();
+
+  // --- Antigravity 2.39.0: Settings Search + Personal Gemini API Key (BYOK) ---
+  (() => {
+    const tr = (s) => (typeof t === "function" ? t(s) : s);
+
+    // 1. Settings Search (filters main settings rows & sections live; Cmd/Ctrl+F focuses input)
+    const searchInput = document.getElementById("settings-search-input");
+    const mainBody = document.getElementById("settings-main-body");
+    if (searchInput && mainBody) {
+      const applyFilter = () => {
+        const q = searchInput.value.trim().toLowerCase();
+        const sections = mainBody.querySelectorAll(":scope > .ios-grouped-section");
+        sections.forEach((sec) => {
+          const rows = Array.from(sec.querySelectorAll(":scope > .ios-cell, :scope > .ios-cell-button"));
+          if (!q) {
+            sec.style.display = "";
+            rows.forEach((r) => { r.style.display = ""; });
+            return;
+          }
+          const secText = (sec.textContent || "").toLowerCase();
+          if (rows.length === 0) {
+            sec.style.display = secText.includes(q) ? "" : "none";
+            return;
+          }
+          let matchedRows = 0;
+          rows.forEach((r) => {
+            const hit = (r.textContent || "").toLowerCase().includes(q);
+            r.style.display = hit ? "" : "none";
+            if (hit) matchedRows++;
+          });
+          sec.style.display = (matchedRows > 0 || secText.includes(q)) ? "" : "none";
+        });
+        mainBody.querySelectorAll(":scope > .quota-section-header").forEach((hdr) => {
+          if (!q) {
+            hdr.style.display = "";
+            return;
+          }
+          let next = hdr.nextElementSibling;
+          const visible = next && next.classList.contains("ios-grouped-section") && next.style.display !== "none";
+          hdr.style.display = visible ? "" : "none";
+        });
+      };
+      searchInput.addEventListener("input", applyFilter);
+      document.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+          const sheet = document.getElementById("sheet-settings");
+          if (sheet && !sheet.classList.contains("hidden")) {
+            e.preventDefault();
+            searchInput.focus();
+            searchInput.select();
+          }
+        }
+      });
+    }
+
+    // 2. Personal Gemini API Key (/gateway/account/gemini-api-key)
+    const sec = document.getElementById("settings-gemini-key-section");
+    const badge = document.getElementById("settings-gemini-key-badge");
+    const keyInput = document.getElementById("settings-gemini-key-input");
+    const btnSave = document.getElementById("btn-gemini-key-save");
+    const btnClear = document.getElementById("btn-gemini-key-clear");
+    async function refreshGeminiKeyStatus() {
+      if (!sec || !badge) return;
+      try {
+        const res = await fetch("/gateway/account/gemini-api-key", { credentials: "same-origin" });
+        if (!res.ok) {
+          badge.textContent = tr("不可用");
+          badge.className = "status-badge disconnected";
+          return;
+        }
+        const data = await res.json();
+        if (data.unsupported || data.supported === false) {
+          sec.style.display = "none";
+          return;
+        }
+        sec.style.display = "";
+        const hasKey = Boolean(data.hasApiKey || data.configured || data.isSet || data.maskedKey);
+        badge.textContent = hasKey ? (data.maskedKey ? `${tr("已配置")} (${data.maskedKey})` : tr("已配置")) : tr("未配置");
+        badge.className = hasKey ? "status-badge connected" : "status-badge disconnected";
+      } catch (_) {
+        badge.textContent = tr("不可用");
+      }
+    }
+    async function submitGeminiKey(val) {
+      if (btnSave) btnSave.disabled = true;
+      if (btnClear) btnClear.disabled = true;
+      try {
+        const res = await fetch("/gateway/account/gemini-api-key", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ apiKey: val }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        if (keyInput) keyInput.value = "";
+        showToast?.(val ? tr("已保存 Gemini API 密钥，请重启 Antigravity 生效") : tr("已清除 Gemini API 密钥"), 3200);
+        await refreshGeminiKeyStatus();
+      } catch (err) {
+        showToast?.(tr("更新 Gemini API 密钥失败: ") + (err?.message || err), 3200);
+      } finally {
+        if (btnSave) btnSave.disabled = false;
+        if (btnClear) btnClear.disabled = false;
+      }
+    }
+    btnSave?.addEventListener("click", () => submitGeminiKey((keyInput?.value || "").trim()));
+    btnClear?.addEventListener("click", () => submitGeminiKey(""));
+    window.refreshGeminiApiKeyStatus = refreshGeminiKeyStatus;
+    document.getElementById("btn-open-settings")?.addEventListener("click", () => refreshGeminiKeyStatus());
+  })();
+
   // --- AI Assist Custom Inference Channel Subpage Event Wiring (draft-only provider switch) ---
   document.getElementById("settings-ai-engine-mode")?.addEventListener("change", (e) => {
     const newMode = String(e.target.value || "openai").trim().toLowerCase() || "openai";
@@ -3886,9 +4517,14 @@ function initApp() {
     window.AIAssist?.refresh?.();
     hydrateOpenStepDetailsWeb(document.getElementById("messages-stream"), true);
   });
+  let lastAIAssistVisRefreshAt = Date.now();
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
-      window.AIAssist.refresh();
+      const now = Date.now();
+      if (now - lastAIAssistVisRefreshAt >= 30000) {
+        lastAIAssistVisRefreshAt = now;
+        window.AIAssist.refresh();
+      }
     }
   });
   syncAIAssistUI();
@@ -4218,7 +4854,31 @@ function initApp() {
   }
 
   renderRoute();
-  initQuotaModule();
+  if (typeof initQuotaModule === "function") {
+    initQuotaModule();
+  } else {
+    document.getElementById("quota-status-bar")?.addEventListener("click", async () => {
+      if (await window.ensureLazyFeature?.("cockpit")) {
+        if (typeof openQuotaSheet === "function") openQuotaSheet();
+      }
+    }, { once: true });
+    const scheduleIdleLazyModules = () => {
+      const loadDeferred = () => {
+        window.ensureLazyFeature?.("cockpit");
+        window.ensureLazyFeature?.("egg");
+      };
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(loadDeferred, { timeout: 1200 });
+      } else {
+        setTimeout(loadDeferred, 700);
+      }
+    };
+    if (document.readyState === "complete") {
+      scheduleIdleLazyModules();
+    } else {
+      window.addEventListener("load", scheduleIdleLazyModules, { once: true });
+    }
+  }
   initMarkdownViewer();
   if (window.Phase3 && typeof window.Phase3.init === "function") {
     window.Phase3.init();
@@ -4234,10 +4894,25 @@ function initApp() {
 }
 
 function bootApp() {
-  if (window.I18n && typeof window.I18n.ready === "function") {
-    window.I18n.ready().then(initApp, initApp);
-  } else {
-    initApp();
+  const i18n = window.I18n;
+  const needDeferredI18nRefresh = Boolean(
+    i18n &&
+    typeof i18n.ready === "function" &&
+    typeof i18n.isPackLoaded === "function" &&
+    typeof i18n.getLanguage === "function" &&
+    !i18n.isPackLoaded(i18n.getLanguage())
+  );
+  // Run app boot in parallel with async locale pack loading so non-zh-CN users
+  // do not block routing, initial API fetches, or WebSocket connect behind /i18n/<lang>.json.
+  initApp();
+  if (needDeferredI18nRefresh) {
+    i18n.ready().then(() => {
+      if (typeof i18n.refreshUI === "function") {
+        i18n.refreshUI({ skipDomIfDone: true });
+      } else if (typeof i18n.translateDOM === "function") {
+        i18n.translateDOM(document, true);
+      }
+    }).catch(() => {});
   }
 }
 
