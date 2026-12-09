@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"log"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -121,6 +123,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	if _, err := applyGlobalProfileOverride(cliOpts.Profile, cliOpts.DataDir); err != nil {
+		if cliOpts.JSON {
+			_ = writeCLIJSONError(os.Stdout, inferCommandName(args), cliErrInvalidArgs, err.Error(), nil, nil)
+		} else {
+			fmt.Fprintf(os.Stderr, "❌ %v\n", err)
+		}
+		os.Exit(1)
+	}
+
 	if cliOpts.DataDir != "" {
 		if _, err := applyGlobalDataDirOverride(cliOpts.DataDir); err != nil {
 			if cliOpts.JSON {
@@ -132,8 +143,39 @@ func main() {
 		}
 	}
 
-	// 0.1. Load .env configuration (respecting any --data-dir override applied above)
+	if cliOpts.AntigravityDataDir != "" {
+		if _, err := applyGlobalAntigravityDataDirOverride(cliOpts.AntigravityDataDir); err != nil {
+			if cliOpts.JSON {
+				_ = writeCLIJSONError(os.Stdout, inferCommandName(args), cliErrInvalidArgs, err.Error(), nil, nil)
+			} else {
+				fmt.Fprintf(os.Stderr, "❌ %v\n", err)
+			}
+			os.Exit(1)
+		}
+	}
+
+	if cliOpts.HostName != "" {
+		if _, err := applyGlobalHostNameOverride(cliOpts.HostName); err != nil {
+			if cliOpts.JSON {
+				_ = writeCLIJSONError(os.Stdout, inferCommandName(args), cliErrInvalidArgs, err.Error(), nil, nil)
+			} else {
+				fmt.Fprintf(os.Stderr, "❌ %v\n", err)
+			}
+			os.Exit(1)
+		}
+	}
+
+	// 0.1. Load .env configuration (respecting --profile / --data-dir / --antigravity-data-dir / --host-name applied above)
 	config.LoadDotEnv()
+
+	if err := finalizeGlobalProfileOverrides(); err != nil {
+		if cliOpts.JSON {
+			_ = writeCLIJSONError(os.Stdout, inferCommandName(args), cliErrInvalidArgs, err.Error(), nil, nil)
+		} else {
+			fmt.Fprintf(os.Stderr, "❌ %v\n", err)
+		}
+		os.Exit(1)
+	}
 
 	i18n.Init(cliOpts.Lang)
 
@@ -148,6 +190,9 @@ func main() {
 		switch cmd {
 		case "status":
 			runStatusCmd(args[1:], cliOpts)
+			return
+		case "instances":
+			runInstancesCmd(args[1:], cliOpts)
 			return
 		case "stop":
 			runStopCmd(args[1:], cliOpts)
@@ -240,15 +285,113 @@ func defaultHost() string {
 	return os.Getenv("MULTIGRAVITY_HOST")
 }
 
+const (
+	profilePortRangeStart = 58901
+	profilePortRangeEnd   = 58999
+)
+
+// profileDefaultPort returns a deterministic default port in 58901..58999 (excluding DefaultTLSPort 58943)
+// for an isolated profile so multiple local gateways can run concurrently without manual -port flags.
+func profileDefaultPort(profile string) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.TrimSpace(profile)))
+	// Map uniformly across the 98 ports in 58901..58999 excluding config.DefaultTLSPort (58943).
+	port := profilePortRangeStart + int(h.Sum32()%98)
+	if port >= config.DefaultTLSPort {
+		port++
+	}
+	return port
+}
+
 func defaultPort() int {
-	defaultPort := 58900
+	port := 58900
+	if profile := config.ActiveProfile(); profile != "" {
+		if persisted := config.ReadPersistedProfilePort(config.GetDataDir()); persisted > 0 {
+			port = persisted
+		} else {
+			port = profileDefaultPort(profile)
+		}
+	}
 	envPort := os.Getenv("MULTIGRAVITY_PORT")
 	if envPort != "" {
 		if p, err := strconv.Atoi(envPort); err == nil && p > 0 {
-			defaultPort = p
+			port = p
 		}
 	}
-	return defaultPort
+	return port
+}
+
+// buildProfilePortCandidates constructs the ordered list of auto-select listen ports for an isolated profile:
+// 1. Any previously persisted port in <dataDir>/profile_port (for stable mobile LAN endpoints across restarts)
+// 2. Deterministic preferred port profileDefaultPort(profile)
+// 3. Remaining ports in 58901..58999 wrapping around, always skipping 58900, DefaultTLSPort (58943), and avoidPort.
+func buildProfilePortCandidates(dataDir, profile string, avoidPort int) []int {
+	total := (profilePortRangeEnd - profilePortRangeStart + 1)
+	candidates := make([]int, 0, total+1)
+	seen := make(map[int]struct{}, total+1)
+	add := func(p int) {
+		if p < 1 || p > 65535 || p == 58900 || p == config.DefaultTLSPort || p == avoidPort {
+			return
+		}
+		if _, dup := seen[p]; dup {
+			return
+		}
+		seen[p] = struct{}{}
+		candidates = append(candidates, p)
+	}
+	if persisted := config.ReadPersistedProfilePort(dataDir); persisted > 0 {
+		add(persisted)
+	}
+	pref := profileDefaultPort(profile)
+	add(pref)
+	for offset := 1; offset < total; offset++ {
+		p := profilePortRangeStart + ((pref - profilePortRangeStart + offset) % total)
+		add(p)
+	}
+	return candidates
+}
+
+// bindProfileGatewayListener binds the first free port for an isolated profile (reusing <dataDir>/profile_port
+// when available, skipping occupied ports, and falling back to an OS ephemeral port if the range is exhausted),
+// persisting the chosen port atomically so subsequent restarts keep stable mobile LAN endpoints.
+func bindProfileGatewayListener(host string, enableIPv6 bool, dataDir, profile string, avoidPort int) (net.Listener, int, string, string, bool, error) {
+	candidates := buildProfilePortCandidates(dataDir, profile, avoidPort)
+	var lastErr error
+	for _, candPort := range candidates {
+		listenNet, listenAddr, ipv6Active := resolveListenSpec(host, candPort, enableIPv6)
+		ln, err := net.Listen(listenNet, listenAddr)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		boundPort := candPort
+		if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+			boundPort = tcpAddr.Port
+		}
+		if boundPort != config.ReadPersistedProfilePort(dataDir) {
+			_ = config.WritePersistedProfilePort(dataDir, boundPort)
+		}
+		return ln, boundPort, listenNet, listenAddr, ipv6Active, nil
+	}
+
+	// Range exhausted: fall back to an OS-assigned free port.
+	listenNet, listenAddr, ipv6Active := resolveListenSpec(host, 0, enableIPv6)
+	ln, err := net.Listen(listenNet, listenAddr)
+	if err != nil {
+		if lastErr != nil {
+			return nil, 0, listenNet, listenAddr, ipv6Active, lastErr
+		}
+		return nil, 0, listenNet, listenAddr, ipv6Active, err
+	}
+	boundPort := 0
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+		boundPort = tcpAddr.Port
+	}
+	if boundPort > 0 {
+		_ = config.WritePersistedProfilePort(dataDir, boundPort)
+		_, listenAddr, _ = resolveListenSpec(host, boundPort, enableIPv6)
+	}
+	return ln, boundPort, listenNet, listenAddr, ipv6Active, nil
 }
 
 // resolveListenSpec determines the TCP network family and net.JoinHostPort address for the gateway listener.
@@ -725,17 +868,34 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 
 	qrExplicitlySet := false
 	cliExplicitlySet := false
+	portExplicitlySet := false
+	nameExplicitlySet := false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "qr":
 			qrExplicitlySet = true
 		case "cli":
 			cliExplicitlySet = true
+		case "port":
+			portExplicitlySet = true
+		case "name":
+			nameExplicitlySet = true
 		}
 	})
 	dualActive := *dualFlag && !hubCfg.Headless
 	if *dualFlag && hubCfg.Headless {
 		slog.Warn("[DualUpstream] -dual is ignored in -headless Hub mode (no local Antigravity Desktop or CLI)")
+	}
+	if config.StrictAntigravityDataDirEnabled() {
+		if *cliFlag {
+			slog.Warn("[Profile] ⚠️  Ignoring -cli / MGY_AUTO_START_CLI under strict --profile / --antigravity-data-dir isolation so unscoped ~/.gemini/antigravity-cli is not spawned")
+			*cliFlag = false
+			cliExplicitlySet = false
+		}
+		if dualActive {
+			slog.Warn("[Profile] ⚠️  Ignoring -dual under strict --profile / --antigravity-data-dir isolation")
+			dualActive = false
+		}
 	}
 	if cliExplicitlySet && *cliFlag && !dualActive && firstNonEmptyEnv("MGY_PREFER_TARGET", "MULTIGRAVITY_PREFER_TARGET") == "" {
 		_ = os.Setenv("MGY_PREFER_TARGET", "cli")
@@ -750,18 +910,23 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		}
 	}
 
+	activeDataDir := config.GetDataDir()
+	activeProfile := config.ActiveProfile()
+	if !hubCfg.Headless && activeProfile != "" && config.ExplicitAntigravityDataDir() == "" {
+		log.Fatalf("❌ Profile %q has no Antigravity data directory configured (and no ParaGravity profile was found under ~/.antigravity-profiles/%s). Pass --antigravity-data-dir <path>, set MGY_ANTIGRAVITY_DATA_DIR in %s, or create the profile first.", activeProfile, activeProfile, filepath.Join(absCleanPath(activeDataDir), ".env"))
+	}
+
 	// Acquire a non-inheritable single-instance OS file lock for this data directory BEFORE
 	// binding TCP listeners or touching admin_token, preventing duplicate gateways from competing
 	// on credentials, SQLite stores, or tunnels. Released explicitly before performSelfRestart.
-	activeDataDir := config.GetDataDir()
 	instLock, lockErr := acquireInstanceLock(activeDataDir)
 	if lockErr != nil {
 		if errors.Is(lockErr, ErrInstanceAlreadyRunning) {
 			detail := formatRunningInstanceDetail(activeDataDir)
 			if detail != "" {
-				log.Fatalf("❌ Another Multigravity gateway instance is already running for %s (%s). Use `mgy stop` or a separate `--data-dir`.", absCleanPath(activeDataDir), detail)
+				log.Fatalf("❌ Another Multigravity gateway instance is already running for %s (%s). Use `mgy stop` or a separate `--profile` / `--data-dir`.", absCleanPath(activeDataDir), detail)
 			}
-			log.Fatalf("❌ Another Multigravity gateway instance is already running for %s. Use `mgy stop` or a separate `--data-dir`.", absCleanPath(activeDataDir))
+			log.Fatalf("❌ Another Multigravity gateway instance is already running for %s. Use `mgy stop` or a separate `--profile` / `--data-dir`.", absCleanPath(activeDataDir))
 		}
 		log.Fatalf("❌ Failed to acquire gateway instance lock in %s: %v", absCleanPath(activeDataDir), lockErr)
 	}
@@ -770,20 +935,42 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		_ = instLock.Release()
 	}()
 
+	// Optional dedicated native HTTPS listener config (evaluated early so profile auto-port avoids colliding with -tls-port).
+	tlsCertPath := strings.TrimSpace(*tlsCertFlag)
+	tlsKeyPath := strings.TrimSpace(*tlsKeyFlag)
+	avoidPort := config.DefaultTLSPort
+	if tlsCertPath != "" && tlsKeyPath != "" && *tlsPortFlag > 0 {
+		avoidPort = *tlsPortFlag
+	}
+
 	// Bind the TCP listener BEFORE touching ~/.multigravity/admin_token or starting background workers,
 	// so a duplicate `mgy` launch fails fast without mutating or rotating credentials owned by the running instance.
 	// Defaults to IPv4-only ("tcp4"); opt-in `-ipv6` / MULTIGRAVITY_ENABLE_IPV6=1 (or explicit IPv6 -host) binds dual-stack ("tcp").
-	listenNet, listenAddr, ipv6Active := resolveListenSpec(*host, *port, *enableIPv6)
-	rawListener, err := net.Listen(listenNet, listenAddr)
-	if err != nil {
-		log.Fatalf("❌ Failed to bind server address %s (%s): %v", listenAddr, listenNet, err)
+	var (
+		listenNet   string
+		listenAddr  string
+		ipv6Active  bool
+		rawListener net.Listener
+		err         error
+	)
+	if activeProfile != "" && !portExplicitlySet && strings.TrimSpace(os.Getenv("MULTIGRAVITY_PORT")) == "" {
+		var boundPort int
+		rawListener, boundPort, listenNet, listenAddr, ipv6Active, err = bindProfileGatewayListener(*host, *enableIPv6, activeDataDir, activeProfile, avoidPort)
+		if err != nil {
+			log.Fatalf("❌ Failed to bind isolated profile %q listener: %v", activeProfile, err)
+		}
+		*port = boundPort
+	} else {
+		listenNet, listenAddr, ipv6Active = resolveListenSpec(*host, *port, *enableIPv6)
+		rawListener, err = net.Listen(listenNet, listenAddr)
+		if err != nil {
+			log.Fatalf("❌ Failed to bind server address %s (%s): %v", listenAddr, listenNet, err)
+		}
 	}
 	defer rawListener.Close()
 
 	// Optional dedicated native HTTPS listener (when both -tls-cert and -tls-key are configured).
 	// Kept on its own port (default 58943) so local CLI (`mgy pair/list/clear`), LAN HTTP, and tunnels remain untouched.
-	tlsCertPath := strings.TrimSpace(*tlsCertFlag)
-	tlsKeyPath := strings.TrimSpace(*tlsKeyFlag)
 	var (
 		rawTLSListener net.Listener
 		nativeTLSConf  *tls.Config
@@ -878,9 +1065,9 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		actualTLSPort = tlsPort
 		p.AddGatewayListenPort(tlsPort)
 	}
-	desktopCLISup := cliSup
-	if dualActive {
-		desktopCLISup = nil
+	var desktopCLISup proxy.UpstreamCLIWaker
+	if !dualActive && cliSup != nil {
+		desktopCLISup = cliSup
 	}
 	p.SetUpstreamLaunchConfig(proxy.UpstreamLaunchConfig{
 		Headless:           hubCfg.Headless,
@@ -895,9 +1082,13 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		if actualTLSPort > 0 {
 			cliProxy.AddGatewayListenPort(actualTLSPort)
 		}
+		var managedCLISup proxy.UpstreamCLIWaker
+		if cliSup != nil {
+			managedCLISup = cliSup
+		}
 		cliProxy.SetUpstreamLaunchConfig(proxy.UpstreamLaunchConfig{
 			Headless:           false,
-			CLISupervisor:      cliSup,
+			CLISupervisor:      managedCLISup,
 			DesktopProxyLoader: cockpit.LoadDesktopLaunchOptions,
 		})
 	}
@@ -960,6 +1151,10 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		gatewayName = hubCfg.HubName
 	} else if hubCfg.Mode == modeNode && hubCfg.NodeName != "" {
 		gatewayName = hubCfg.NodeName
+	} else if hubCfg.Mode == modeStandalone && nameExplicitlySet && hubCfg.HubName != "" &&
+		strings.TrimSpace(os.Getenv("MGY_GATEWAY_NAME")) == "" &&
+		strings.TrimSpace(os.Getenv("MULTIGRAVITY_GATEWAY_NAME")) == "" {
+		gatewayName = config.NormalizeGatewayName(hubCfg.HubName)
 	}
 	var gatewayID string
 	if e2eeID, eErr := e2ee.LoadOrCreateIdentity(config.GetDataDir()); eErr != nil {
@@ -1775,12 +1970,16 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	adminStopCh := make(chan struct{}, 1)
 	shutdownCtx, cancelShutdown := context.WithCancel(context.Background())
 	defer cancelShutdown()
+	var cliDiscoverer inspector.UpstreamDiscoverer
+	if cliInsp != nil {
+		cliDiscoverer = cliInsp
+	}
 	router := buildRouterWithOptions(authStore, authHandler, p, insp, time.Now(), webHandler, authPolicy, routerOptions{
 		LocalWSAddr:     func() string { return localWSAddr },
 		HubMgr:          hubMgr,
 		NodeAgent:       nodeAgent,
 		CLIProxy:        cliProxy,
-		CLIInsp:         cliInsp,
+		CLIInsp:         cliDiscoverer,
 		RelayDisableWeb: relayDisableWeb,
 		StrictReplay:    strictReplay,
 		QuotaAlerter:    quotaAlerter,
@@ -3739,6 +3938,7 @@ func runHelpCmd() {
   service           安装与管理开机自动接管后台服务 (install/uninstall/start/stop/restart/status/logs)
   update            检查并一键更新 mgy 网关到最新正式版 (支持 -check/-force/-beta/-version/--json)
   status            查看网关在线状态、上游连接、后台服务与端点概况 (支持 --json / --no-service)
+  instances         列出本机所有实例（默认 / --profile / ParaGravity 分身）的端口与运行状态 (支持 --json)
   stop              优雅停止运行中的本地网关并防后台服务自动拉起 (支持 --json / --no-service)
   version           查看当前版本信息 (支持 --json)
   help              显示帮助信息
@@ -3759,6 +3959,9 @@ func runHelpCmd() {
   -log-file <文件路径>    追加写入运行日志并自动按 10MB 轮转 (环境变量: MULTIGRAVITY_LOG_FILE)
   -cli                    自动托管启动 Antigravity CLI (agy --csrf_token=<随机UUID> remote-control serve, 环境变量: MGY_AUTO_START_CLI=1)
   -dual                   单机同时连接 Antigravity 桌面客户端与 CLI (agy)，会话自动聚合且 CLI 带 [CLI] 前缀 (环境变量: MGY_DUAL_UPSTREAM=1)
+  --profile <名称>        启用独立多实例隔离配置 (~/.multigravity/profiles/<名称>, 自动持久化独立端口与 <主机名> · <名称> 标识, 环境变量: MGY_PROFILE)
+  --antigravity-data-dir <路径> 指定并严格钉死上游 Antigravity 数据目录 (支持 ParaGravity 目录或直指 .gemini/antigravity, 环境变量: MGY_ANTIGRAVITY_DATA_DIR)
+  --host-name <显示名>    自定义手机端与推送通知中的主机显示名 (环境变量: MGY_GATEWAY_NAME)
 `, Version)
 	} else if i18n.IsZhHant() {
 		fmt.Printf(`Multigravity (mgy) %s - Antigravity 統一行動伴侶與遠端閘道
@@ -3780,6 +3983,7 @@ func runHelpCmd() {
   service           安裝與管理開機自動接管背景服務 (install/uninstall/start/stop/restart/status/logs)
   update            檢查並一鍵更新 mgy 閘道至最新正式版 (支援 -check/-force/-beta/-version/--json)
   status            檢視閘道線上狀態、上游連線、背景服務與端點概況 (支援 --json / --no-service)
+  instances         列出本機所有實例（預設 / --profile / ParaGravity 分身）的連接埠與執行狀態 (支援 --json)
   stop              優雅停止執行中的本機閘道並防背景服務自動拉起 (支援 --json / --no-service)
   version           檢視目前版本資訊 (支援 --json)
   help              顯示說明資訊
@@ -3821,6 +4025,7 @@ func runHelpCmd() {
   service           自動起動バックグラウンドサービスを管理 (install/uninstall/start/stop/restart/status/logs)
   update            mgy ゲートウェイを最新リリースへ更新 (-check/-force/-beta/-version/--json)
   status            ゲートウェイ状態・上流接続・サービス・エンドポイントを表示 (--json / --no-service 対応)
+  instances         ローカルの全インスタンス（既定 / --profile / ParaGravity）のポートと稼働状態を一覧表示 (--json 対応)
   stop              稼働中のローカルゲートウェイを安全に停止 (--json / --no-service 対応)
   version           現在のバージョンを表示 (--json 対応)
   help              このヘルプを表示
@@ -3862,6 +4067,7 @@ Temel Alt Komutlar:
   service           Otomatik başlayan arka plan servisini kur ve yönet (install/uninstall/start/stop/restart/status/logs)
   update            mgy Gateway'i en son sürüme denetle ve güncelle (-check/-force/-beta/-version/--json)
   status            Ağ geçidi durumunu, yukarı akış bağlantısını ve uç noktaları göster (--json / --no-service)
+  instances         Tüm yerel örnekleri (varsayılan / --profile / ParaGravity) port ve durumlarıyla listele (--json)
   stop              Çalışan yerel ağ geçidini güvenli şekilde durdur (--json / --no-service)
   version           Mevcut sürüm bilgisini göster (--json)
   help              Bu yardım mesajını göster
@@ -3903,6 +4109,7 @@ Các lệnh con phổ biến:
   service           Cài đặt & quản lý dịch vụ nền tự khởi động gốc (install/uninstall/start/stop/restart/status/logs)
   update            Kiểm tra và cập nhật Gateway mgy lên phiên bản mới nhất (-check/-force/-beta/-version/--json)
   status            Xem trạng thái gateway, kết nối Antigravity, dịch vụ nền và điểm cuối (--json / --no-service)
+  instances         Liệt kê mọi phiên bản trên máy (mặc định / --profile / ParaGravity) cùng cổng và trạng thái (--json)
   stop              Dừng an toàn gateway cục bộ đang chạy (--json / --no-service)
   version           Hiển thị phiên bản hiện tại (--json)
   help              Hiển thị thông tin trợ giúp này
@@ -3944,6 +4151,7 @@ Tùy chọn khởi chạy Gateway (cho mgy hoặc mgy run):
   service           자동 시작 백그라운드 서비스 설치 및 관리 (install/uninstall/start/stop/restart/status/logs)
   update            mgy 게이트웨이 최신 버전 확인 및 업데이트 (-check/-force/-beta/-version/--json)
   status            게이트웨이 상태, 업스트림 연결, 백그라운드 서비스 및 엔드포인트 표시 (--json / --no-service)
+  instances         로컬 인스턴스(기본 / --profile / ParaGravity)의 포트와 실행 상태 목록 표시 (--json)
   stop              실행 중인 로컬 게이트웨이를 안전하게 중지 (--json / --no-service)
   version           현재 버전 정보 표시 (--json)
   help              이 도움말 표시
@@ -3985,6 +4193,7 @@ Subcomandos comuns:
   service           Instalar e gerenciar serviço nativo em segundo plano (install/uninstall/start/stop/restart/status/logs)
   update            Verificar e atualizar o Gateway mgy para a versão mais recente (-check/-force/-beta/-version/--json)
   status            Exibir estado do gateway, conexão upstream, serviço e endpoints (--json / --no-service)
+  instances         Listar instâncias locais (padrão / --profile / ParaGravity) com portas e estado (--json)
   stop              Parar o gateway local em execução com segurança (--json / --no-service)
   version           Exibir informações da versão atual (--json)
   help              Exibir esta mensagem de ajuda
@@ -4026,6 +4235,7 @@ Opções de inicialização do Gateway (para mgy ou mgy run):
   service           Установить и управлять фоновым сервисом автозапуска (install/uninstall/start/stop/restart/status/logs)
   update            Проверить и обновить шлюз mgy до последней версии (-check/-force/-beta/-version/--json)
   status            Показать состояние шлюза, Antigravity, службы и адресов (--json / --no-service)
+  instances         Список локальных экземпляров (по умолчанию / --profile / ParaGravity) с портами и состоянием (--json)
   stop              Корректно остановить запущенный локальный шлюз (--json / --no-service)
   version           Показать текущую версию (--json)
   help              Показать эту справку
@@ -4067,6 +4277,7 @@ Subcomandos principales:
   service           Instala y gestiona el servicio de inicio automático en segundo plano (install/uninstall/start/stop/restart/status/logs)
   update            Comprueba y actualiza el Gateway mgy a la última versión (-check/-force/-beta/-version/--json)
   status            Muestra el estado del gateway, conexión con Antigravity, servicio y endpoints (--json / --no-service)
+  instances         Lista las instancias locales (predeterminada / --profile / ParaGravity) con puertos y estado (--json)
   stop              Detiene de forma segura el gateway local en ejecución (--json / --no-service)
   version           Muestra la versión actual (--json)
   help              Muestra esta ayuda
@@ -4108,6 +4319,7 @@ Häufige Unterbefehle:
   service           Autostart-Hintergrunddienst installieren & verwalten (install/uninstall/start/stop/restart/status/logs)
   update            mgy-Gateway prüfen und auf die neueste Version aktualisieren (-check/-force/-beta/-version/--json)
   status            Gateway-Status, Upstream-Verbindung, Dienst und Endpunkte anzeigen (--json / --no-service)
+  instances         Lokale Instanzen (Standard / --profile / ParaGravity) mit Ports und Status auflisten (--json)
   stop              Laufendes lokales Gateway sauber stoppen (--json / --no-service)
   version           Aktuelle Version anzeigen (--json)
   help              Diese Hilfe anzeigen
@@ -4149,6 +4361,7 @@ Sous-commandes courantes :
   service           Installer et gérer le service d'arrière-plan natif (install/uninstall/start/stop/restart/status/logs)
   update            Vérifier et mettre à jour mgy vers la dernière version (-check/-force/-beta/-version/--json)
   status            Afficher l'état de la passerelle, la connexion Antigravity, le service et les points d'accès (--json / --no-service)
+  instances         Lister les instances locales (par défaut / --profile / ParaGravity) avec ports et état (--json)
   stop              Arrêter proprement la passerelle locale en cours d'exécution (--json / --no-service)
   version           Afficher la version actuelle (--json)
   help              Afficher cette aide
@@ -4190,6 +4403,7 @@ Subperintah Umum:
   service           Pasang & kelola layanan latar belakang mulai otomatis asli (install/uninstall/start/stop/restart/status/logs)
   update            Periksa dan perbarui gateway mgy ke rilis terbaru (-check/-force/-beta/-version/--json)
   status            Tampilkan status gateway, koneksi upstream, layanan, dan endpoint (--json / --no-service)
+  instances         Daftar instans lokal (default / --profile / ParaGravity) beserta port dan status (--json)
   stop              Hentikan gateway lokal yang sedang berjalan dengan aman (--json / --no-service)
   version           Tampilkan informasi versi saat ini (--json)
   help              Tampilkan pesan bantuan ini
@@ -4231,6 +4445,7 @@ Opsi Mulai Gateway (untuk mgy atau mgy run):
   service           ติดตั้งและจัดการบริการพื้นหลังเริ่มอัตโนมัติของระบบ (install/uninstall/start/stop/restart/status/logs)
   update            ตรวจสอบและอัปเดตเกตเวย์ mgy เป็นเวอร์ชันล่าสุด (-check/-force/-beta/-version/--json)
   status            ดูสถานะเกตเวย์ การเชื่อมต่อ Antigravity บริการพื้นหลัง และเอนด์พอยต์ (--json / --no-service)
+  instances         แสดงอินสแตนซ์บนเครื่อง (ค่าเริ่มต้น / --profile / ParaGravity) พร้อมพอร์ตและสถานะ (--json)
   stop              หยุดเกตเวย์บนเครื่องที่กำลังทำงานอยู่อย่างปลอดภัย (--json / --no-service)
   version           แสดงข้อมูลเวอร์ชันปัจจุบัน (--json)
   help              แสดงข้อความช่วยเหลือนี้
@@ -4272,6 +4487,7 @@ Common Subcommands:
   service           Install & manage native auto-start background service (install/uninstall/start/stop/restart/status/logs)
   update            Check and update mgy gateway to the latest release (supports -check/-force/-beta/-version/--json)
   status            Inspect gateway health, upstream connection, service, and endpoints (--json / --no-service)
+  instances         List local instances (default / --profile / ParaGravity) with ports and state (--json)
   stop              Gracefully stop the running local gateway (--json / --no-service)
   version           Show current version information (--json)
   help              Show this help message
@@ -4292,6 +4508,9 @@ Gateway Startup Flags (for mgy or mgy run):
   -log-file <file-path>       Append runtime logs with automatic 10MB rotation (env: MULTIGRAVITY_LOG_FILE)
   -cli                        Auto-launch & supervise Antigravity CLI (agy --csrf_token=<random-uuid> remote-control serve, env: MGY_AUTO_START_CLI=1)
   -dual                       Connect to both Antigravity Desktop and CLI (agy) simultaneously on one machine (CLI prefixed [CLI], env: MGY_DUAL_UPSTREAM=1)
+  --profile <name>            Run an isolated multi-instance profile (~/.multigravity/profiles/<name>, persisted port & "<Host> · <name>" label, env: MGY_PROFILE)
+  --antigravity-data-dir <dir> Pin upstream discovery & data paths strictly to a specific Antigravity data dir (env: MGY_ANTIGRAVITY_DATA_DIR)
+  --host-name <name>          Override the host display name in mobile Multi-Host switcher & push notifications (env: MGY_GATEWAY_NAME)
 `, Version)
 	}
 }
@@ -4396,6 +4615,9 @@ func registerProxyRoutes(mux *http.ServeMux, p *proxy.Proxy) {
 }
 
 func buildVirtualNodeHandler(p *proxy.Proxy, insp inspector.UpstreamDiscoverer) http.Handler {
+	if isNilUpstreamDiscoverer(insp) {
+		insp = nil
+	}
 	mux := http.NewServeMux()
 	registerProxyRoutes(mux, p)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -4764,6 +4986,14 @@ func buildRouterWithHub(
 	})
 }
 
+func isNilUpstreamDiscoverer(d inspector.UpstreamDiscoverer) bool {
+	if d == nil {
+		return true
+	}
+	rv := reflect.ValueOf(d)
+	return rv.Kind() == reflect.Ptr && rv.IsNil()
+}
+
 func buildRouterWithOptions(
 	authStore *auth.AuthStore,
 	authHandler *auth.AuthHandler,
@@ -4774,6 +5004,12 @@ func buildRouterWithOptions(
 	authPolicy auth.AuthPolicy,
 	opts routerOptions,
 ) http.Handler {
+	if isNilUpstreamDiscoverer(insp) {
+		insp = nil
+	}
+	if isNilUpstreamDiscoverer(opts.CLIInsp) {
+		opts.CLIInsp = nil
+	}
 	localWSAddr := opts.LocalWSAddr
 	hubMgr := opts.HubMgr
 	relayDisableWeb := opts.RelayDisableWeb
@@ -5338,7 +5574,10 @@ func buildRouterWithOptions(
 		writeJSON(w, http.StatusOK, resp)
 	})
 	rootMux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		cur := insp.Current()
+		var cur *inspector.InstanceInfo
+		if insp != nil {
+			cur = insp.Current()
+		}
 		isReady := cur != nil && cur.IsHealthy && cur.Port > 0
 		status := "ready"
 		httpCode := http.StatusOK
@@ -5421,8 +5660,11 @@ func buildRouterWithOptions(
 		// when Desktop is stopped and only CLI is online), default PC browsers to PWA so CLI-originated
 		// history conversations remain immediately visible.
 		cliOnlyView := p.IsCLIUpstream()
-		if !cliOnlyView && opts.CLIInsp != nil {
-			desktopCur := insp.Current()
+		if !cliOnlyView && !isNilUpstreamDiscoverer(opts.CLIInsp) {
+			var desktopCur *inspector.InstanceInfo
+			if !isNilUpstreamDiscoverer(insp) {
+				desktopCur = insp.Current()
+			}
 			cliCur := opts.CLIInsp.Current()
 			if (desktopCur == nil || !desktopCur.IsHealthy) && cliCur != nil && cliCur.IsHealthy {
 				cliOnlyView = true

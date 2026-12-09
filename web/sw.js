@@ -1,12 +1,13 @@
 const SW_CACHE_PREFIX = "antigravity-mobile-";
-const CACHE_NAME = "antigravity-mobile-v181";
+const CACHE_NAME = "antigravity-mobile-v183";
 const ASSETS = [
   "/index.html",
-  "/style.css?v=114",
-  "/js/boot.js?v=11",
+  "/style.css?v=115",
+  "/js/boot.js?v=12",
   "/js/embed_sandbox.html?v=1",
-  "/js/i18n.js?v=51",
-  "/js/shared/mgy_dialog.js?v=4",
+  "/js/i18n.js?v=52",
+  "/js/shared/mgy_dialog.js?v=5",
+  "/js/shared/text_interactions.js?v=1",
   "/js/shared/browser_alerts.js?v=5",
   "/js/shared/events_bus.js?v=1",
   "/js/shared/turn_outline.js?v=6",
@@ -19,7 +20,7 @@ const ASSETS = [
   "/js/shared/ui_prefs_sync.js?v=9",
   "/js/shared/drafts_sync.js?v=6",
   "/js/e2ee.js?v=11",
-  "/js/error_diagnostics.js?v=9",
+  "/js/error_diagnostics.js?v=10",
   "/js/core.js?v=61",
   "/js/nav.js?v=81",
   "/js/wechat_archive.js?v=3",
@@ -28,7 +29,7 @@ const ASSETS = [
   "/js/media.js?v=54",
   "/js/cockpit.js?v=58",
   "/js/scan.js?v=3",
-  "/js/msgmenu.js?v=13",
+  "/js/msgmenu.js?v=14",
   "/js/slash.js?v=10",
   "/js/workflows.js?v=4",
   "/js/changes.js?v=4",
@@ -47,7 +48,11 @@ const ASSETS = [
   "/icons/apple-touch-icon.png?v=4",
   "/icons/icon.svg",
   "/icons/icon-192.png?v=4",
-  "/icons/icon-512.png"
+  "/icons/icon-512.png",
+  "/icons/push-success.png?v=2",
+  "/icons/push-action.png?v=2",
+  "/icons/push-alert.png?v=2",
+  "/icons/push-quota.png?v=2"
 ];
 
 function isSwLocalHost(host) {
