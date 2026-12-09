@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -52,6 +53,8 @@ type GatewayStatus struct {
 	Platform              string                  `json:"platform,omitempty"`
 	GatewayID             string                  `json:"gateway_id,omitempty"`
 	GatewayName           string                  `json:"gateway_name,omitempty"`
+	GatewayVersion        string                  `json:"gateway_version,omitempty"`
+	GatewayArch           string                  `json:"gateway_arch,omitempty"`
 	Summary               *GatewaySummary         `json:"summary,omitempty"`
 	Upstream              *inspector.InstanceInfo `json:"upstream,omitempty"`
 	UpstreamReason        string                  `json:"upstream_reason,omitempty"`
@@ -187,6 +190,8 @@ type Proxy struct {
 	activeProxy        *httputil.ReverseProxy
 	activePort         int
 	activeToken        string
+	dataDirScope       inspector.TargetScope
+	activeDataDir      string
 	lastConnectedPID   int
 	lastConnectedPort  int
 	lastConnectedToken string
@@ -200,9 +205,10 @@ type Proxy struct {
 
 	// Gateway self-update job state & test hooks
 	selfUpdate        gatewaySelfUpdateState
-	selfUpdateCapFn   func(curVer string) updater.SelfUpdateCapability
-	selfUpdateCheckFn func(ctx context.Context, curVer string, force bool) (string, error)
-	selfUpdateRunFn   func(ctx context.Context, opts updater.Options) (*updater.Result, error)
+	selfUpdateCapFn       func(curVer string) updater.SelfUpdateCapability
+	selfUpdateCheckFn     func(ctx context.Context, curVer string, force bool) (string, error)
+	selfUpdateCheckBetaFn func(ctx context.Context, curVer string, force bool) (string, error)
+	selfUpdateRunFn       func(ctx context.Context, opts updater.Options) (*updater.Result, error)
 	selfRestartDelay  time.Duration
 
 	// Desktop remote manifest update check cache & test hook
@@ -879,6 +885,9 @@ func NewProxy(insp inspector.UpstreamDiscoverer) *Proxy {
 		queueStopCh:          make(chan struct{}),
 	}
 	p.events.rev = uint64(time.Now().UnixNano()&0xfffffff) + 1
+	if scoped, ok := insp.(interface{ TargetScope() inspector.TargetScope }); ok {
+		p.dataDirScope = scoped.TargetScope()
+	}
 	p.resumePersistedManagedQueues()
 
 	insp.OnUpdate(func(info inspector.InstanceInfo) {
@@ -1074,6 +1083,23 @@ func (p *Proxy) HasActiveDeviceStream(deviceID, cascadeID string) bool {
 	return p.deviceStreams[deviceID][cascadeID] > 0
 }
 
+// HasActiveDeviceConnection reports whether deviceID currently holds any open foreground
+// WebSocket connection (e.g. /gateway/events, chat stream, terminal, or RPC mux) to this proxy.
+func (p *Proxy) HasActiveDeviceConnection(deviceID string) bool {
+	deviceID = strings.TrimSpace(deviceID)
+	if p == nil || deviceID == "" {
+		return false
+	}
+	p.wsConnsMu.Lock()
+	defer p.wsConnsMu.Unlock()
+	for _, dev := range p.wsConnDevices {
+		if dev == deviceID {
+			return true
+		}
+	}
+	return false
+}
+
 // streamingHTTPClient returns a timeout-free HTTP client suitable for long-lived Connect streams,
 // falling back to a cloned mediumClient/shortClient transport in struct-literal unit tests.
 func (p *Proxy) streamingHTTPClient() *http.Client {
@@ -1177,7 +1203,14 @@ func (p *Proxy) updateUpstream(info inspector.InstanceInfo) {
 	}
 
 	if info.AppDataDir != "" {
-		setActiveAntigravityDataDir(info.AppDataDir)
+		cleanedDir := filepath.Clean(strings.TrimSpace(info.AppDataDir))
+		p.mu.Lock()
+		p.activeDataDir = cleanedDir
+		scope := p.dataDirScope
+		p.mu.Unlock()
+		if scope == inspector.ScopeAny {
+			setActiveAntigravityDataDir(cleanedDir)
+		}
 	}
 	p.invalidateDesktopRemoteUpdateCache()
 
@@ -1989,6 +2022,8 @@ func (p *Proxy) buildStatusPayload(r *http.Request) GatewayStatus {
 		Platform:              runtime.GOOS,
 		GatewayID:             gwID,
 		GatewayName:           gwName,
+		GatewayVersion:        p.GatewayVersion(),
+		GatewayArch:           runtime.GOARCH,
 		Summary:               summary,
 		Upstream:              publicInstanceInfo(cur),
 		UpstreamReason:        upstreamReason,

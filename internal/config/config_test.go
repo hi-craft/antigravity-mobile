@@ -235,6 +235,30 @@ func TestGetUpstreamLaunchConfig(t *testing.T) {
 	}
 }
 
+func TestGetDualUpstream(t *testing.T) {
+	t.Setenv("MGY_DUAL_UPSTREAM", "")
+	t.Setenv("MULTIGRAVITY_DUAL_UPSTREAM", "")
+
+	if GetDualUpstream() {
+		t.Fatalf("expected default GetDualUpstream() = false")
+	}
+
+	t.Setenv("MULTIGRAVITY_DUAL_UPSTREAM", "1")
+	if !GetDualUpstream() {
+		t.Fatalf("expected MULTIGRAVITY_DUAL_UPSTREAM=1 to enable dual upstream")
+	}
+
+	t.Setenv("MGY_DUAL_UPSTREAM", "0")
+	if GetDualUpstream() {
+		t.Fatalf("expected MGY_DUAL_UPSTREAM=0 to take precedence over MULTIGRAVITY_DUAL_UPSTREAM")
+	}
+
+	t.Setenv("MGY_DUAL_UPSTREAM", "true")
+	if !GetDualUpstream() {
+		t.Fatalf("expected MGY_DUAL_UPSTREAM=true to enable dual upstream")
+	}
+}
+
 func TestLoadDotEnv_SecurityPrecedenceAndChmodBoundary(t *testing.T) {
 	root := t.TempDir()
 	dataDir := filepath.Join(root, "data")
@@ -375,6 +399,8 @@ func TestPushChannelsConfigAndEnvChannels(t *testing.T) {
 	t.Setenv("TELEGRAM_BOT_TOKEN", "")
 	t.Setenv("TELEGRAM_CHAT_ID", "")
 	t.Setenv("TELEGRAM_API_BASE", "")
+	t.Setenv("DISCORD_WEBHOOK_URL", "")
+	t.Setenv("SLACK_WEBHOOK_URL", "")
 	t.Setenv("WEBHOOK_URL", "")
 	t.Setenv("WEBHOOK_SECRET", "")
 
@@ -388,7 +414,7 @@ func TestPushChannelsConfigAndEnvChannels(t *testing.T) {
 		t.Fatalf("expected 0 env push channels when unset, got %d", len(got))
 	}
 
-	// 2. Custom path override + all 5 env providers populated
+	// 2. Custom path override + all 7 env providers populated
 	customPath := filepath.Join(tmpHome, "custom_channels.json")
 	t.Setenv("MULTIGRAVITY_PUSH_CHANNELS_PATH", customPath)
 	t.Setenv("MGY_PUSH_WEB_URL", "https://web.example.com/")
@@ -405,6 +431,8 @@ func TestPushChannelsConfigAndEnvChannels(t *testing.T) {
 	t.Setenv("TELEGRAM_BOT_TOKEN", "123456:ABCDEF")
 	t.Setenv("TELEGRAM_CHAT_ID", "-100999")
 	t.Setenv("TELEGRAM_API_BASE", "https://tg-proxy.example.com/")
+	t.Setenv("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWx")
+	t.Setenv("SLACK_WEBHOOK_URL", "https://hooks.slack.com/services/example-team/example-bot/example-token")
 	t.Setenv("WEBHOOK_URL", "https://hooks.example.com/notify")
 	t.Setenv("WEBHOOK_SECRET", "wh-sec")
 
@@ -417,8 +445,8 @@ func TestPushChannelsConfigAndEnvChannels(t *testing.T) {
 	}
 
 	envs := GetEnvPushChannels()
-	if len(envs) != 5 {
-		t.Fatalf("expected 5 env push channels, got %d: %+v", len(envs), envs)
+	if len(envs) != 7 {
+		t.Fatalf("expected 7 env push channels, got %d: %+v", len(envs), envs)
 	}
 	byType := map[string]EnvPushChannel{}
 	for _, ch := range envs {
@@ -436,8 +464,61 @@ func TestPushChannelsConfigAndEnvChannels(t *testing.T) {
 	if tg.URL != "https://tg-proxy.example.com" || tg.BotToken != "123456:ABCDEF" || tg.ChatID != "-100999" {
 		t.Fatalf("unexpected telegram env config: %+v", tg)
 	}
+	dc := byType["discord"]
+	if dc.ID != "env-discord" || dc.Name != "Discord (ENV)" || dc.URL != "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWx" || dc.WebBaseURL != "https://web.example.com" {
+		t.Fatalf("unexpected discord env config: %+v", dc)
+	}
+	sl := byType["slack"]
+	if sl.ID != "env-slack" || sl.Name != "Slack (ENV)" || sl.URL != "https://hooks.slack.com/services/example-team/example-bot/example-token" || sl.WebBaseURL != "https://web.example.com" {
+		t.Fatalf("unexpected slack env config: %+v", sl)
+	}
 	wh := byType["webhook"]
 	if wh.Secret != "wh-sec" || wh.WebBaseURL != "https://web.example.com" {
 		t.Fatalf("unexpected webhook env config: %+v", wh)
+	}
+}
+
+func TestPushRelayFallbackAndFCMDefaults(t *testing.T) {
+	for _, k := range []string{
+		"APNS_RELAY_URL", "PUSH_RELAY_URL", "APNS_RELAY_FALLBACK_URL", "PUSH_RELAY_FALLBACK_URL",
+		"APNS_RELAY_AUTH_TOKEN", "FCM_RELAY_URL", "FCM_RELAY_FALLBACK_URL", "FCM_RELAY_AUTH_TOKEN",
+		"FCM_ENABLE", "FCM_ENABLED", "FCM_SERVER_KEY", "FCM_DEVICE_TOKEN", "FCM_ENDPOINT",
+	} {
+		t.Setenv(k, "")
+	}
+
+	// 1. Official default primary gets automatic push-cf fallback for both APNs & FCM.
+	cfg := GetNotificationConfig()
+	if cfg.APNSRelayURL != DefaultAPNSRelayURL || cfg.APNSRelayFallbackURL != DefaultPushRelayFallbackURL {
+		t.Fatalf("unexpected default APNs relay config: primary=%q fallback=%q", cfg.APNSRelayURL, cfg.APNSRelayFallbackURL)
+	}
+	if cfg.FCMRelayURL != DefaultAPNSRelayURL || cfg.FCMRelayFallbackURL != DefaultPushRelayFallbackURL {
+		t.Fatalf("unexpected default FCM relay config: primary=%q fallback=%q", cfg.FCMRelayURL, cfg.FCMRelayFallbackURL)
+	}
+	if cfg.FCMEndpoint != "" || cfg.FCMDisabled {
+		t.Fatalf("expected empty legacy FCMEndpoint and FCMDisabled=false by default, got endpoint=%q disabled=%v", cfg.FCMEndpoint, cfg.FCMDisabled)
+	}
+
+	// 2. Custom self-hosted primary MUST NOT leak traffic to official Cloudflare fallback.
+	t.Setenv("APNS_RELAY_URL", "https://my-private-push.example.com/")
+	t.Setenv("APNS_RELAY_AUTH_TOKEN", "priv-tok")
+	cfgCustom := GetNotificationConfig()
+	if cfgCustom.APNSRelayURL != "https://my-private-push.example.com" || cfgCustom.APNSRelayFallbackURL != "" {
+		t.Fatalf("custom primary must disable default fallback: primary=%q fallback=%q", cfgCustom.APNSRelayURL, cfgCustom.APNSRelayFallbackURL)
+	}
+	if cfgCustom.FCMRelayURL != "https://my-private-push.example.com" || cfgCustom.FCMRelayFallbackURL != "" || cfgCustom.FCMRelayAuthToken != "priv-tok" {
+		t.Fatalf("FCM should inherit custom relay + auth without fallback: %+v", cfgCustom)
+	}
+
+	// 3. Explicit PUSH_RELAY_FALLBACK_URL=off disables fallback even on official primary; FCM_ENABLED=0 marks FCMDisabled.
+	t.Setenv("APNS_RELAY_URL", "https://push.jiuge.space")
+	t.Setenv("PUSH_RELAY_FALLBACK_URL", "off")
+	t.Setenv("FCM_ENABLED", "0")
+	cfgOff := GetNotificationConfig()
+	if cfgOff.APNSRelayFallbackURL != "" || cfgOff.FCMRelayFallbackURL != "" {
+		t.Fatalf("expected fallback disabled when PUSH_RELAY_FALLBACK_URL=off, got apns=%q fcm=%q", cfgOff.APNSRelayFallbackURL, cfgOff.FCMRelayFallbackURL)
+	}
+	if !cfgOff.FCMDisabled || cfgOff.FCMEnabled {
+		t.Fatalf("expected FCMDisabled=true when FCM_ENABLED=0, got %+v", cfgOff)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,8 @@ const (
 	PushChannelTypeFeishu   = "feishu"
 	PushChannelTypeDingTalk = "dingtalk"
 	PushChannelTypeTelegram = "telegram"
+	PushChannelTypeDiscord  = "discord"
+	PushChannelTypeSlack    = "slack"
 	PushChannelTypeWebhook  = "webhook"
 
 	PushChannelSourceStore = "store"
@@ -57,7 +60,7 @@ var canonicalPushEventOrder = []string{
 // PushChannel represents one configured external push destination (persisted in store or derived from .env).
 type PushChannel struct {
 	ID            string   `json:"id"`
-	Type          string   `json:"type"` // "bark" | "feishu" | "dingtalk" | "telegram" | "webhook"
+	Type          string   `json:"type"` // "bark" | "feishu" | "dingtalk" | "telegram" | "discord" | "slack" | "webhook"
 	Name          string   `json:"name"`
 	Enabled       bool     `json:"enabled"`
 	Source        string   `json:"source"` // "store" | "env"
@@ -173,13 +176,19 @@ type PushChannelInput struct {
 }
 
 // WebhookChannelStore persists user-configured external push channels atomically with 0600 permissions
-// and merges read-only channels configured via environment variables.
+// and merges read-only channels configured via environment variables (whose enabled/disabled toggle
+// state can be persisted separately without altering env credentials or config).
 type WebhookChannelStore struct {
 	mu           sync.RWMutex
 	filePath     string
 	channels     []PushChannel
+	envDisabled  map[string]bool
 	urlValidator func(string) error
 	envProvider  func() []config.EnvPushChannel
+}
+
+type envChannelToggleState struct {
+	DisabledIDs []string `json:"disabled_ids"`
 }
 
 // NewWebhookChannelStore creates a store backed by filePath (or in-memory when filePath == "").
@@ -187,6 +196,7 @@ func NewWebhookChannelStore(filePath string) (*WebhookChannelStore, error) {
 	s := &WebhookChannelStore{
 		filePath:     strings.TrimSpace(filePath),
 		channels:     make([]PushChannel, 0),
+		envDisabled:  make(map[string]bool),
 		urlValidator: func(u string) error { return ValidateWebhookURL(u, nil) },
 		envProvider:  config.GetEnvPushChannels,
 	}
@@ -196,6 +206,14 @@ func NewWebhookChannelStore(filePath string) (*WebhookChannelStore, error) {
 		}
 		if err := securefile.Restrict(s.filePath); err != nil && !os.IsNotExist(err) {
 			slog.Warn("[WebhookStore] failed to enforce private permissions", "path", s.filePath, "err", err)
+		}
+		if envPath := s.envStatePath(); envPath != "" {
+			if err := s.loadEnvState(); err != nil && !os.IsNotExist(err) {
+				slog.Warn("[WebhookStore] failed to load env channel toggle state; defaulting enabled", "path", envPath, "err", err)
+			}
+			if err := securefile.Restrict(envPath); err != nil && !os.IsNotExist(err) {
+				slog.Warn("[WebhookStore] failed to enforce private permissions", "path", envPath, "err", err)
+			}
 		}
 	}
 	return s, nil
@@ -222,6 +240,15 @@ func (s *WebhookChannelStore) ListAll() []PushChannel {
 	}
 	s.mu.RLock()
 	envFn := s.envProvider
+	var disabledEnv map[string]bool
+	if len(s.envDisabled) > 0 {
+		disabledEnv = make(map[string]bool, len(s.envDisabled))
+		for k, v := range s.envDisabled {
+			if v {
+				disabledEnv[k] = true
+			}
+		}
+	}
 	stored := make([]PushChannel, len(s.channels))
 	for i, ch := range s.channels {
 		stored[i] = clonePushChannel(ch)
@@ -229,6 +256,11 @@ func (s *WebhookChannelStore) ListAll() []PushChannel {
 	s.mu.RUnlock()
 
 	envChannels := loadEnvChannels(envFn)
+	for i := range envChannels {
+		if disabledEnv[envChannels[i].ID] {
+			envChannels[i].Enabled = false
+		}
+	}
 	out := make([]PushChannel, 0, len(envChannels)+len(stored))
 	out = append(out, envChannels...)
 	out = append(out, stored...)
@@ -322,15 +354,22 @@ func (s *WebhookChannelStore) Create(input PushChannelInput) (MaskedPushChannel,
 }
 
 // Update modifies an existing stored push channel while preserving blank secret fields
-// unless explicit clear_* flags are set. Rejects mutating env channels.
+// unless explicit clear_* flags are set. For env channels, allows toggle-only enable/disable
+// updates (persisted in a private sibling state file) while rejecting any config/credential mutations.
 func (s *WebhookChannelStore) Update(id string, input PushChannelInput) (MaskedPushChannel, error) {
 	id = strings.TrimSpace(id)
 	if s == nil || id == "" {
 		return MaskedPushChannel{}, ErrChannelNotFound
 	}
-	for _, envCh := range loadEnvChannels(s.envProvider) {
+	s.mu.RLock()
+	envFn := s.envProvider
+	s.mu.RUnlock()
+	for _, envCh := range loadEnvChannels(envFn) {
 		if envCh.ID == id {
-			return MaskedPushChannel{}, ErrReadOnlyEnvChannel
+			if !isToggleOnlyInput(input) {
+				return MaskedPushChannel{}, ErrReadOnlyEnvChannel
+			}
+			return s.setEnvChannelEnabled(envCh, *input.Enabled)
 		}
 	}
 
@@ -384,7 +423,10 @@ func (s *WebhookChannelStore) Delete(id string) error {
 	if s == nil || id == "" {
 		return ErrChannelNotFound
 	}
-	for _, envCh := range loadEnvChannels(s.envProvider) {
+	s.mu.RLock()
+	envFn := s.envProvider
+	s.mu.RUnlock()
+	for _, envCh := range loadEnvChannels(envFn) {
 		if envCh.ID == id {
 			return ErrReadOnlyEnvChannel
 		}
@@ -590,7 +632,7 @@ func (s *WebhookChannelStore) normalizeAndValidate(ch PushChannel, allowDefaultN
 func validateChannelWith(ch PushChannel, urlValidator func(string) error, allowDefaultName bool) (PushChannel, error) {
 	ch.Type = strings.ToLower(strings.TrimSpace(ch.Type))
 	switch ch.Type {
-	case PushChannelTypeBark, PushChannelTypeFeishu, PushChannelTypeDingTalk, PushChannelTypeTelegram, PushChannelTypeWebhook:
+	case PushChannelTypeBark, PushChannelTypeFeishu, PushChannelTypeDingTalk, PushChannelTypeTelegram, PushChannelTypeDiscord, PushChannelTypeSlack, PushChannelTypeWebhook:
 	default:
 		return PushChannel{}, fmt.Errorf("%w: unsupported channel type %q", ErrInvalidChannel, ch.Type)
 	}
@@ -685,7 +727,7 @@ func validateChannelWith(ch PushChannel, urlValidator func(string) error, allowD
 			}
 		}
 
-	case PushChannelTypeFeishu, PushChannelTypeDingTalk, PushChannelTypeWebhook:
+	case PushChannelTypeFeishu, PushChannelTypeDingTalk, PushChannelTypeDiscord, PushChannelTypeSlack, PushChannelTypeWebhook:
 		if ch.URL == "" {
 			return PushChannel{}, fmt.Errorf("%w: webhook url is required", ErrInvalidChannel)
 		}
@@ -769,6 +811,10 @@ func defaultChannelNameForType(chType string) string {
 		return "DingTalk"
 	case PushChannelTypeTelegram:
 		return "Telegram"
+	case PushChannelTypeDiscord:
+		return "Discord"
+	case PushChannelTypeSlack:
+		return "Slack"
 	default:
 		return "Webhook"
 	}
@@ -864,13 +910,52 @@ func MaskChannelURL(chType, rawURL string) string {
 	cleanPath := strings.TrimRight(u.Path, "/")
 	if cleanPath != "" {
 		segs := strings.Split(cleanPath, "/")
-		if chType == PushChannelTypeTelegram {
+		switch chType {
+		case PushChannelTypeTelegram:
 			for i := range segs {
 				if strings.HasPrefix(strings.ToLower(segs[i]), "bot") && len(segs[i]) > 3 {
 					segs[i] = "bot***"
 				}
 			}
-		} else {
+		case PushChannelTypeDiscord:
+			// Standard Discord webhook: /api[/vN]/webhooks/<id>/<token>[/slack|/github]
+			// Always mask the token segment after /webhooks/<id>/, falling back to the last segment.
+			maskedToken := false
+			for i := 0; i < len(segs); i++ {
+				if strings.EqualFold(segs[i], "webhooks") && i+2 < len(segs) && segs[i+2] != "" {
+					segs[i+2] = maskSecretSegment(segs[i+2])
+					maskedToken = true
+					break
+				}
+			}
+			if !maskedToken {
+				lastIdx := len(segs) - 1
+				if lastIdx >= 0 && segs[lastIdx] != "" {
+					segs[lastIdx] = maskSecretSegment(segs[lastIdx])
+				}
+			}
+		case PushChannelTypeSlack:
+			// Standard Slack Incoming Webhook: /services/<T_ID>/<B_ID>/<token>
+			// Mask every secret segment after /services/, falling back to the last segment.
+			maskedService := false
+			for i := 0; i < len(segs); i++ {
+				if strings.EqualFold(segs[i], "services") && i+1 < len(segs) {
+					for j := i + 1; j < len(segs); j++ {
+						if segs[j] != "" {
+							segs[j] = maskSecretSegment(segs[j])
+							maskedService = true
+						}
+					}
+					break
+				}
+			}
+			if !maskedService {
+				lastIdx := len(segs) - 1
+				if lastIdx >= 0 && segs[lastIdx] != "" {
+					segs[lastIdx] = maskSecretSegment(segs[lastIdx])
+				}
+			}
+		default:
 			lastIdx := len(segs) - 1
 			if lastIdx >= 0 && segs[lastIdx] != "" {
 				if !(chType == PushChannelTypeDingTalk && segs[lastIdx] == "send") && segs[lastIdx] != "push" {
@@ -981,4 +1066,84 @@ func (s *WebhookChannelStore) saveLocked() error {
 		return err
 	}
 	return securefile.WriteFileAtomic(s.filePath, data)
+}
+
+func (s *WebhookChannelStore) envStatePath() string {
+	if s == nil || s.filePath == "" {
+		return ""
+	}
+	if strings.HasSuffix(strings.ToLower(s.filePath), ".json") {
+		return s.filePath[:len(s.filePath)-len(".json")] + "_env_state.json"
+	}
+	return s.filePath + ".env_state.json"
+}
+
+func (s *WebhookChannelStore) setEnvChannelEnabled(envCh PushChannel, enabled bool) (MaskedPushChannel, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.envDisabled == nil {
+		s.envDisabled = make(map[string]bool)
+	}
+	prevDisabled := s.envDisabled[envCh.ID]
+	if enabled {
+		delete(s.envDisabled, envCh.ID)
+	} else {
+		s.envDisabled[envCh.ID] = true
+	}
+	if err := s.saveEnvStateLocked(); err != nil {
+		if prevDisabled {
+			s.envDisabled[envCh.ID] = true
+		} else {
+			delete(s.envDisabled, envCh.ID)
+		}
+		return MaskedPushChannel{}, err
+	}
+	envCh.Enabled = enabled
+	return envCh.Mask(), nil
+}
+
+func (s *WebhookChannelStore) loadEnvState() error {
+	envPath := s.envStatePath()
+	if envPath == "" {
+		return nil
+	}
+	data, err := os.ReadFile(envPath)
+	if err != nil {
+		return err
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return nil
+	}
+	var st envChannelToggleState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.envDisabled = make(map[string]bool, len(st.DisabledIDs))
+	for _, rawID := range st.DisabledIDs {
+		if id := strings.TrimSpace(rawID); id != "" {
+			s.envDisabled[id] = true
+		}
+	}
+	return nil
+}
+
+func (s *WebhookChannelStore) saveEnvStateLocked() error {
+	envPath := s.envStatePath()
+	if envPath == "" {
+		return nil
+	}
+	disabledIDs := make([]string, 0, len(s.envDisabled))
+	for id, disabled := range s.envDisabled {
+		if disabled && strings.TrimSpace(id) != "" {
+			disabledIDs = append(disabledIDs, id)
+		}
+	}
+	sort.Strings(disabledIDs)
+	data, err := json.MarshalIndent(envChannelToggleState{DisabledIDs: disabledIDs}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return securefile.WriteFileAtomic(envPath, data)
 }

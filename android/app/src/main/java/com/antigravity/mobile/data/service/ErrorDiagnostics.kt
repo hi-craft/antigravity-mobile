@@ -243,6 +243,9 @@ object ErrorDiagnostics {
         "relay_capacity_full",
         "gateway_unreachable",
         "tunnel_busy",
+        "tunnel_ip_busy",
+        "tunnel_rate_limited",
+        "tunnel_quota_exceeded",
         "upstream_five_hour_limit",
         "upstream_rate_limited",
         "gemini_api_key_error",
@@ -288,6 +291,9 @@ object ErrorDiagnostics {
         "relay_capacity_full",
         "gateway_unreachable",
         "tunnel_busy",
+        "tunnel_ip_busy",
+        "tunnel_rate_limited",
+        "tunnel_quota_exceeded",
         "upstream_context_overflow",
         "upstream_five_hour_limit",
         "upstream_rate_limited",
@@ -1090,11 +1096,11 @@ object ErrorDiagnostics {
                 title = "Gemini API 密钥请求失败".loc,
                 summary = rawMessage.ifBlank { "个人 Gemini API Key 调用失败，请检查密钥有效性与计费配额。".loc },
                 checks = listOf(
-                    "前往「设置 → Gemini API 密钥」检查或重新填写个人密钥".loc,
+                    "前往 Antigravity 桌面端设置检查或重新填写个人密钥".loc,
                     "确认对应 Google AI Studio 项目的计费与配额状态正常".loc
                 ),
-                primaryAction = ErrorSuggestedAction.OPEN_SETTINGS,
-                secondaryAction = ErrorSuggestedAction.DISMISS,
+                primaryAction = ErrorSuggestedAction.DISMISS,
+                secondaryAction = null,
                 technicalDetail = techDetail,
                 showsLinkDiagnostics = false
             )
@@ -1126,11 +1132,30 @@ object ErrorDiagnostics {
         if (statusCode == 429 ||
             code == "upstream_rate_limited" ||
             code == "tunnel_busy" ||
+            code == "tunnel_ip_busy" ||
+            code == "tunnel_rate_limited" ||
+            code == "tunnel_quota_exceeded" ||
             lower.contains("resource has been exhausted") ||
             lower.contains("rate limit") ||
             lower.contains("quota exceeded")
         ) {
-            val isTunnelBusy = code == "tunnel_busy"
+            if (code == "tunnel_quota_exceeded") {
+                return FriendlyErrorGuide(
+                    category = ErrorCategory.RATE_LIMITED,
+                    severity = ErrorSeverity.WARNING,
+                    title = "公网中继 24 小时流量已达上限".loc,
+                    summary = "当前隧道或所在出口 IP 在过去 24 小时内通过免费公网中继传输的数据已触及防滥用硬顶，系统已临时限流保护节点。".loc,
+                    checks = listOf(
+                        "手机与电脑连入同一局域网 Wi-Fi 直连，完全不走公网中继流量".loc,
+                        "等待滚动 24 小时窗口自动释放后重试，或参考文档部署自建中继".loc
+                    ),
+                    primaryAction = ErrorSuggestedAction.DISMISS,
+                    secondaryAction = null,
+                    technicalDetail = techDetail,
+                    showsLinkDiagnostics = true
+                )
+            }
+            val isTunnelBusy = code == "tunnel_busy" || code == "tunnel_ip_busy" || code == "tunnel_rate_limited"
             return FriendlyErrorGuide(
                 category = ErrorCategory.RATE_LIMITED,
                 severity = ErrorSeverity.WARNING,

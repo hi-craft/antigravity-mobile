@@ -137,7 +137,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.antigravity.mobile.ui.viewmodel.addEditedImage
 import com.antigravity.mobile.ui.viewmodel.addImagesFromUris
+import com.antigravity.mobile.ui.viewmodel.replaceDraftImage
 import com.antigravity.mobile.ui.viewmodel.cancelExecution
 import com.antigravity.mobile.ui.viewmodel.clearSlashCommands
 import com.antigravity.mobile.ui.viewmodel.removeSlashCommand
@@ -149,7 +151,6 @@ import com.antigravity.mobile.ui.viewmodel.closeChangesSheet
 import com.antigravity.mobile.ui.viewmodel.closeGitSheet
 import com.antigravity.mobile.ui.viewmodel.commitGit
 import com.antigravity.mobile.ui.viewmodel.delegateCommitToAgent
-import com.antigravity.mobile.ui.viewmodel.exportMarkdown
 import com.antigravity.mobile.ui.viewmodel.openChangesSheet
 import com.antigravity.mobile.ui.viewmodel.loadMoreCascadeChanges
 import com.antigravity.mobile.ui.viewmodel.openGitSheet
@@ -1152,7 +1153,6 @@ fun ChatScreen(
     val enableVoiceMode by voicePrefs.enableVoiceModeFlow.collectAsState()
     val fontSizeScaleSetting by voicePrefs.fontSizeScaleFlow.collectAsState()
     val showToolDetails by voicePrefs.showToolDetailsFlow.collectAsState()
-    val showRunningTasksExpanded by voicePrefs.showRunningTasksExpandedFlow.collectAsState()
     val showAlwaysContextMeter by voicePrefs.showAlwaysContextMeterFlow.collectAsState()
     val newChatLaunchpadEnabled by voicePrefs.newChatLaunchpadEnabledFlow.collectAsState()
     val showInputBarPermissionChip by voicePrefs.showInputBarPermissionChipFlow.collectAsState()
@@ -1196,7 +1196,6 @@ fun ChatScreen(
     val modelCatalog by voicePrefs.modelCatalogFlow.collectAsState()
 
     val shouldCollapseTools = !showToolDetails
-    val shouldCollapseTasks = !showRunningTasksExpanded
     val isSessionRunning = uiState.isRunning || uiState.isAwaitingResponse
     val hasPendingApproval = uiState.pendingInteraction != null || uiState.canProceed
     val shouldShowRealtimeContext = uiState.contextMeter?.let { meter ->
@@ -3132,17 +3131,19 @@ fun ChatScreen(
                                     { target -> latestViewModel.requestUndo(target) }
                                 } else null
                             }
-                            val canExport = compat.isAvailable(com.antigravity.mobile.data.model.GatewayFeature.EXPORT)
-                            val stableOnExportMarkdownClick = remember<(() -> Unit)?>(canExport, coroutineScope) {
-                                if (canExport) {
-                                    {
-                                        latestViewModel.exportMarkdown { title, markdown ->
-                                            coroutineScope.launch {
-                                                com.antigravity.mobile.ui.util.MarkdownExportUtils.shareMarkdown(latestContext, title, markdown)
-                                            }
+                            val stableOnExportMarkdownClick = remember<((String) -> Unit)>(coroutineScope) {
+                                { rawMarkdown ->
+                                    val prepared = com.antigravity.mobile.ui.util.MarkdownExportUtils.prepareMessageMarkdown(rawMarkdown)
+                                    if (prepared.isNotEmpty()) {
+                                        val exportTitle = com.antigravity.mobile.ui.util.MarkdownExportUtils.preferredTitle(
+                                            latestUiState.title,
+                                            prepared
+                                        )
+                                        coroutineScope.launch {
+                                            com.antigravity.mobile.ui.util.MarkdownExportUtils.shareMarkdown(latestContext, exportTitle, prepared)
                                         }
                                     }
-                                } else null
+                                }
                             }
                             val stableShareContextProvider = remember<((com.antigravity.mobile.data.model.GatewayMessageItem) -> ShareCardContext)> {
                                 { pacedTarget ->
@@ -4135,7 +4136,7 @@ fun ChatScreen(
                                 viewModel.sendTaskToBackground(task.stepIndex) { msg -> phase3Notice = msg }
                             },
                             cascadeId = uiState.cascadeId.ifBlank { cascadeId },
-                            compactMode = shouldCollapseTasks,
+                            compactMode = false,
                             confirmBeforeStop = confirmBeforeStop,
                             onToggleExpand = { isExpanded ->
                                 handleFloatingCardToggle(isExpanded)
@@ -5212,6 +5213,10 @@ fun ChatScreen(
                 showAttachmentSheet = false
                 viewModel.addAttachmentsFromUris(context, uris)
             },
+            onEditedImagePicked = { editedBitmap ->
+                showAttachmentSheet = false
+                viewModel.addEditedImage(editedBitmap)
+            },
             isDocumentScannerSupported = isDocumentScannerSupported,
             onScanDocument = launchDocumentScanner,
             onRecordAudio = launchAudioRecording,
@@ -5252,7 +5257,12 @@ fun ChatScreen(
     uiState.imageViewerData?.let { viewerData ->
         ImageViewerSheet(
             data = viewerData,
-            onDismiss = { viewModel.closeImageViewer() }
+            onDismiss = { viewModel.closeImageViewer() },
+            onReplaceImage = if (viewerData.isEditableDraft) {
+                { index, editedBitmap ->
+                    viewModel.replaceDraftImage(index, editedBitmap)
+                }
+            } else null
         )
     }
 

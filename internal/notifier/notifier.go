@@ -171,7 +171,7 @@ func NewNotifier(cfg config.NotificationConfig) *Notifier {
 		desktopPresence:  NewDesktopPresenceDetector(),
 		cacheMissAuditor: NewCacheMissShadowAuditor("", ""),
 	}
-	if cfg.FCMEnabled || (cfg.FCMServerKey != "" && cfg.FCMDeviceToken != "") {
+	if !cfg.FCMDisabled && (cfg.FCMEnabled || (cfg.FCMServerKey != "" && cfg.FCMDeviceToken != "")) {
 		n.senders = append(n.senders, NewFCMClient(cfg))
 	}
 	return n
@@ -269,6 +269,35 @@ func (n *Notifier) shouldSuppressLiveActivityStart(cascadeID string, hasPendingA
 		return dec.suppressed, dec.idle, dec.thresholdS
 	}
 	return n.shouldSuppressDesktopPush(false, false)
+}
+
+// evaluateLiveActivityDesktopRoutine reports whether routine (priority=5) Live Activity progress
+// pushes should be paused (when DesktopActiveMute is enabled and desktop is active) or relaxed to
+// the slow cadence (when Antigravity Desktop itself is actively in the foreground).
+func (n *Notifier) evaluateLiveActivityDesktopRoutine() (muted bool, antigravityForeground bool, idle time.Duration, thresholdSec int) {
+	if n == nil {
+		return false, false, 0, 0
+	}
+	prefs := n.AlertPreferences()
+	thresholdSec = clampDesktopIdleSeconds(prefs.DesktopIdleSeconds)
+	n.mu.RLock()
+	detector := n.desktopPresence
+	n.mu.RUnlock()
+	if detector == nil {
+		return false, false, 0, thresholdSec
+	}
+	snap := detector.Snapshot()
+	if !snap.Supported || snap.ScreenLocked {
+		return false, false, snap.IdleDuration, thresholdSec
+	}
+	active := snap.IdleDuration < time.Duration(thresholdSec)*time.Second
+	if !active {
+		return false, false, snap.IdleDuration, thresholdSec
+	}
+	if prefs.DesktopActiveMute {
+		return true, snap.ForegroundSupported && snap.ForegroundIsAntigravity, snap.IdleDuration, thresholdSec
+	}
+	return false, snap.ForegroundSupported && snap.ForegroundIsAntigravity, snap.IdleDuration, thresholdSec
 }
 
 func (n *Notifier) shouldSuppressDesktopPush(isApproval bool, forwardedFromNode bool) (bool, time.Duration, int) {
@@ -405,6 +434,9 @@ func (n *Notifier) UpdateFCMDeviceTokenWithLang(token, lang string) {
 	if token == "" {
 		return
 	}
+	if n.cfg.FCMDisabled {
+		return
+	}
 	for _, s := range n.senders {
 		if fcm, ok := s.(*FCMClient); ok {
 			fcm.SetDeviceToken(token)
@@ -478,7 +510,7 @@ func (n *Notifier) AttachPushStore(store *PushDeviceStore) {
 			break
 		}
 	}
-	if fcmClient == nil && (n.cfg.FCMEnabled || store.HasFCMTargets()) {
+	if fcmClient == nil && !n.cfg.FCMDisabled && (n.cfg.FCMEnabled || store.HasFCMTargets()) {
 		fcmCfg := n.cfg
 		fcmCfg.FCMEnabled = true
 		fcmClient = NewFCMClient(fcmCfg)
@@ -575,13 +607,13 @@ func (n *Notifier) UpsertFCMDeviceWithSounds(
 			break
 		}
 	}
-	if fcmClient == nil && (cleanToken != "" || hasTargets) {
+	if fcmClient == nil && !n.cfg.FCMDisabled && (cleanToken != "" || hasTargets) {
 		fcmCfg := n.cfg
 		fcmCfg.FCMEnabled = true
 		n.cfg.Enabled = true
 		fcmClient = NewFCMClient(fcmCfg)
 		n.senders = append(n.senders, fcmClient)
-	} else if fcmClient != nil && (cleanToken != "" || hasTargets) {
+	} else if fcmClient != nil && !n.cfg.FCMDisabled && (cleanToken != "" || hasTargets) {
 		n.cfg.Enabled = true
 	}
 	n.mu.Unlock()
@@ -621,13 +653,14 @@ func (n *Notifier) AttachAPNsClient(client *APNsRelayClient, liveActivityEnabled
 		la.SetGatewayIdentity(n.gatewayID, n.gatewayName)
 		la.SetRedact(n.cfg.PushRedact)
 		la.SetDesktopMuteStartChecker(n.shouldSuppressLiveActivityStart)
+		la.SetDesktopMuteRoutineChecker(n.evaluateLiveActivityDesktopRoutine)
 		n.liveActivity = la
 	} else {
 		n.liveActivity = nil
 	}
 }
 
-// AttachWebhookDispatcher attaches an external push channel dispatcher (Bark / Feishu / DingTalk / Telegram / Webhook).
+// AttachWebhookDispatcher attaches an external push channel dispatcher (Bark / Feishu / DingTalk / Telegram / Discord / Slack / Webhook).
 func (n *Notifier) AttachWebhookDispatcher(d *WebhookDispatcher) {
 	if n == nil {
 		return

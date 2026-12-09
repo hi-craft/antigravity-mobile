@@ -166,6 +166,9 @@ public nonisolated enum ErrorDiagnostics {
         "relay_capacity_full",
         "gateway_unreachable",
         "tunnel_busy",
+        "tunnel_ip_busy",
+        "tunnel_rate_limited",
+        "tunnel_quota_exceeded",
         "upstream_context_overflow",
         "context_overflow",
         "upstream_five_hour_limit",
@@ -893,11 +896,11 @@ public nonisolated enum ErrorDiagnostics {
                     ? String(localized: "个人 Gemini API Key 调用失败，请检查密钥有效性与计费配额。")
                     : rawMessage,
                 checks: [
-                    String(localized: "前往「设置 → Gemini API 密钥」检查或重新填写个人密钥"),
+                    String(localized: "前往 Antigravity 桌面端设置检查或重新填写个人密钥"),
                     String(localized: "确认对应 Google AI Studio 项目的计费与配额状态正常")
                 ],
-                primaryAction: .openSettings,
-                secondaryAction: .dismiss,
+                primaryAction: .dismiss,
+                secondaryAction: nil,
                 technicalDetail: techDetail,
                 showsLinkDiagnostics: false
             )
@@ -928,10 +931,29 @@ public nonisolated enum ErrorDiagnostics {
         if statusCode == 429 ||
             code == "upstream_rate_limited" ||
             code == "tunnel_busy" ||
+            code == "tunnel_ip_busy" ||
+            code == "tunnel_rate_limited" ||
+            code == "tunnel_quota_exceeded" ||
             lower.contains("resource has been exhausted") ||
             lower.contains("rate limit") ||
             lower.contains("quota exceeded") {
-            let isTunnelBusy = code == "tunnel_busy"
+            if code == "tunnel_quota_exceeded" {
+                return FriendlyErrorGuide(
+                    category: .rateLimited,
+                    severity: .warning,
+                    title: String(localized: "公网中继 24 小时流量已达上限"),
+                    summary: String(localized: "当前隧道或所在出口 IP 在过去 24 小时内通过免费公网中继传输的数据已触及防滥用硬顶，系统已临时限流保护节点。"),
+                    checks: [
+                        String(localized: "手机与电脑连入同一局域网 Wi-Fi 直连，完全不走公网中继流量"),
+                        String(localized: "等待滚动 24 小时窗口自动释放后重试，或参考文档部署自建中继")
+                    ],
+                    primaryAction: .dismiss,
+                    secondaryAction: nil,
+                    technicalDetail: techDetail,
+                    showsLinkDiagnostics: true
+                )
+            }
+            let isTunnelBusy = code == "tunnel_busy" || code == "tunnel_ip_busy" || code == "tunnel_rate_limited"
             return FriendlyErrorGuide(
                 category: .rateLimited,
                 severity: .warning,
@@ -1281,6 +1303,9 @@ public nonisolated enum ErrorDiagnostics {
             "relay_capacity_full",
             "gateway_unreachable",
             "tunnel_busy",
+            "tunnel_ip_busy",
+            "tunnel_rate_limited",
+            "tunnel_quota_exceeded",
             "upstream_context_overflow",
             "upstream_rate_limited",
             "upstream_auth_expired",

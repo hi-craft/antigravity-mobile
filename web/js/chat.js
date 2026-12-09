@@ -3934,6 +3934,39 @@ function getStepMarkdownRaw(bodyEl) {
   return bodyEl.dataset?.rawText ?? bodyEl.textContent ?? "";
 }
 
+// In-memory store for raw Markdown of rendered chat messages (user / agent),
+// so single-message "Export MD" outputs exact original Markdown without DOM innerText loss or attribute bloat.
+const messageRawMarkdownStore = new Map();
+const MAX_MESSAGE_RAW_MD_ENTRIES = 1200;
+
+function setMessageRawMarkdown(id, rawText) {
+  if (!id) return;
+  const text = typeof rawText === "string" ? rawText : "";
+  if (messageRawMarkdownStore.has(id)) {
+    messageRawMarkdownStore.delete(id);
+  }
+  if (messageRawMarkdownStore.size >= MAX_MESSAGE_RAW_MD_ENTRIES) {
+    const oldest = messageRawMarkdownStore.keys().next().value;
+    if (oldest !== undefined) messageRawMarkdownStore.delete(oldest);
+  }
+  messageRawMarkdownStore.set(id, text);
+}
+
+function getMessageRawMarkdown(rowOrId) {
+  const id = typeof rowOrId === "string"
+    ? rowOrId
+    : (rowOrId && typeof rowOrId.id === "string" ? rowOrId.id : "");
+  if (id && messageRawMarkdownStore.has(id)) {
+    return messageRawMarkdownStore.get(id);
+  }
+  return null;
+}
+
+if (typeof window !== "undefined") {
+  window.setMessageRawMarkdown = setMessageRawMarkdown;
+  window.getMessageRawMarkdown = getMessageRawMarkdown;
+}
+
 function hydrateLazyMarkdownIn(root) {
   if (!root || typeof root.querySelectorAll !== "function") return false;
   const targets = root.querySelectorAll('[data-lazy-md-key][data-md-hydrated="0"]');
@@ -5199,6 +5232,7 @@ function generateItemHtml(item, isRunning, isLastItem, isActivePlan = false) {
     const parsedUser = (typeof parseUserAttachmentBlock === "function" && item.text)
       ? parseUserAttachmentBlock(item.text)
       : { body: item.text || "", files: [] };
+    setMessageRawMarkdown(item.id, parsedUser.body || "");
     const filesHtml = (typeof buildUserAttachmentCardsHtml === "function" && parsedUser.files.length > 0)
       ? buildUserAttachmentCardsHtml(parsedUser.files)
       : "";
@@ -5233,6 +5267,7 @@ function generateItemHtml(item, isRunning, isLastItem, isActivePlan = false) {
   }
 
   if (item.type === "agent") {
+    setMessageRawMarkdown(item.id, item.text || "");
     let thoughtHtml = "";
     if (item.thinking) {
       const thoughtKey = `thought:${item.id}`;
@@ -6008,6 +6043,7 @@ function renderMessages(steps, isRunning = false, options = null) {
           const bubble = existingEl.querySelector(".bubble.markdown-body");
           const bodyEl = existingEl.querySelector(".agent-message-body");
           if (item.type === "agent" && bubble && bodyEl) {
+            setMessageRawMarkdown(item.id, item.text || "");
             let thoughtDetails = bubble.querySelector(".thought-box");
             if (item.thinking) {
               const thoughtKey = `thought:${item.id}`;
@@ -7633,7 +7669,7 @@ function getVoiceTroubleshootPrompt() {
       "   - 如需重新授權，先退出 Antigravity，將 jetski-standalone-oauth-token 檔案重新命名或移走，再重新啟動並登入以取得完整 Scope",
       "2. 網路、防火牆與代理長連線：",
       "   - 語音依賴對 *.googleapis.com 的雙向串流長連線（HTTP/2 / gRPC bidi stream）",
-      "   - 檢查目前網路、VPN 或防火牆是否攔截了該長連線；如本機使用代理工具（如 Clash / Sing-box 等），確認已開啟 TUN 模式或支援 HTTP/2 與 gRPC 轉發",
+      "   - 檢查目前網路、VPN、防火牆或代理是否攔截或中斷了 HTTP/2 與 gRPC 長連線",
       "   - 檢查日誌中是否出現 context canceled while waiting for connections 或連線逾時特徵",
       "3. 系統麥克風：",
       "   - 確認系統麥克風權限已授予桌面用戶端，且預設輸入裝置正常、未被其他程式佔用",
