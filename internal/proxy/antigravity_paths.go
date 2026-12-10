@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"os"
+	stdpath "path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -32,14 +34,26 @@ func setActiveAntigravityDataDir(dir string) {
 }
 
 func isPathWithinHome(home, path string) bool {
-	if home == "" || path == "" {
+	return isPathWithinHomeForOS(runtime.GOOS, home, path)
+}
+
+func isPathWithinHomeForOS(goos, home, target string) bool {
+	if strings.TrimSpace(home) == "" || strings.TrimSpace(target) == "" {
 		return false
 	}
-	rel, err := filepath.Rel(filepath.Clean(home), filepath.Clean(path))
-	if err != nil {
-		return false
+	cleanHome := stdpath.Clean(strings.ReplaceAll(strings.TrimSpace(home), `\`, "/"))
+	cleanPath := stdpath.Clean(strings.ReplaceAll(strings.TrimSpace(target), `\`, "/"))
+	if goos == "windows" {
+		cleanHome = strings.ToLower(cleanHome)
+		cleanPath = strings.ToLower(cleanPath)
 	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	if cleanPath == cleanHome {
+		return true
+	}
+	if cleanHome == "/" {
+		return strings.HasPrefix(cleanPath, "/")
+	}
+	return strings.HasPrefix(cleanPath, cleanHome+"/")
 }
 
 func explicitAntigravityDataDirEnv() string {

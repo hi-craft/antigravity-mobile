@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -204,7 +205,7 @@ func main() {
 			runURLCmd(args[1:])
 			return
 		case "cockpit":
-			cockpit.RunCockpitCmd(args[1:])
+			runCockpitCmd(args[1:], cliOpts)
 			return
 		case "cloudflare", "cf":
 			tunnel.RunCloudflareCmd(args[1:])
@@ -426,17 +427,131 @@ func localControlHost() string {
 	return "127.0.0.1"
 }
 
+const (
+	startupAcquireRetryWindow   = 3 * time.Second
+	startupAcquireRetryInterval = 150 * time.Millisecond
+	winWSAEADDRINUSE            = syscall.Errno(10048)
+)
+
+func isAddrInUseError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) && runtime.GOOS == "windows" && errno == winWSAEADDRINUSE {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "address already in use") ||
+		strings.Contains(lower, "only one usage of each socket address")
+}
+
+// acquireInstanceLockWithRetry absorbs brief OS handle-release races during gateway self-restart
+// handover while preserving fast failure for non-contention errors.
+func acquireInstanceLockWithRetry(dataDir string, window, interval time.Duration) (*instanceLock, error) {
+	lock, err := acquireInstanceLock(dataDir)
+	if err == nil || !errors.Is(err, ErrInstanceAlreadyRunning) || window <= 0 {
+		return lock, err
+	}
+	if interval <= 0 {
+		interval = 100 * time.Millisecond
+	}
+	deadline := time.Now().Add(window)
+	attempts := 1
+	for time.Now().Before(deadline) {
+		time.Sleep(interval)
+		attempts++
+		lock, err = acquireInstanceLock(dataDir)
+		if err == nil {
+			slog.Info("🔓 [Startup] Acquired gateway instance lock after brief restart contention", "attempts", attempts)
+			return lock, nil
+		}
+		if !errors.Is(err, ErrInstanceAlreadyRunning) {
+			return nil, err
+		}
+	}
+	return nil, err
+}
+
+// listenWithTransientRetry retries net.Listen briefly when the port is momentarily busy
+// (EADDRINUSE / WSAEADDRINUSE) during process handover on self-restart.
+func listenWithTransientRetry(network, address string, window, interval time.Duration) (net.Listener, error) {
+	ln, err := net.Listen(network, address)
+	if err == nil || !isAddrInUseError(err) || window <= 0 {
+		return ln, err
+	}
+	if interval <= 0 {
+		interval = 100 * time.Millisecond
+	}
+	deadline := time.Now().Add(window)
+	attempts := 1
+	for time.Now().Before(deadline) {
+		time.Sleep(interval)
+		attempts++
+		ln, err = net.Listen(network, address)
+		if err == nil {
+			slog.Info("🔌 [Startup] Bound gateway listener after brief port release delay", "addr", address, "attempts", attempts)
+			return ln, nil
+		}
+		if !isAddrInUseError(err) {
+			return nil, err
+		}
+	}
+	return nil, err
+}
+
 func runGatewayServer(args []string) {
 	runGatewayServerWithMode(modeStandalone, args)
 }
 
+type gatewayRunResult struct {
+	restartBinaryPath string
+	rotLog            *logx.RotatingFileWriter
+}
+
 func runGatewayServerWithMode(mode gatewayMode, args []string) {
-	if restartBinaryPath := runGatewayServerOnce(mode, args); restartBinaryPath != "" {
-		performSelfRestart(restartBinaryPath)
+	res := runGatewayServerOnce(mode, args)
+	if res.restartBinaryPath != "" {
+		performSelfRestart(res.restartBinaryPath, res.rotLog)
+		if res.rotLog != nil {
+			_ = res.rotLog.Close()
+		}
 	}
 }
 
-func runGatewayServerOnce(mode gatewayMode, args []string) string {
+const (
+	defaultGatewayMemoryLimitBytes int64 = 256 << 20 // 256 MiB soft Go runtime memory limit
+	defaultGatewayGCPercent        int   = 75
+)
+
+// configureGatewayMemoryPolicy applies conservative Go GC and soft memory limit defaults
+// for the long-running gateway daemon unless explicitly overridden via GOMEMLIMIT / GOGC
+// or MGY_MEMORY_LIMIT_MB (set to "0" or "off" to disable the soft limit).
+func configureGatewayMemoryPolicy() {
+	if strings.TrimSpace(os.Getenv("GOGC")) == "" {
+		debug.SetGCPercent(defaultGatewayGCPercent)
+	}
+	if strings.TrimSpace(os.Getenv("GOMEMLIMIT")) != "" {
+		return
+	}
+	limitBytes := defaultGatewayMemoryLimitBytes
+	if raw := strings.TrimSpace(os.Getenv("MGY_MEMORY_LIMIT_MB")); raw != "" {
+		low := strings.ToLower(raw)
+		if low == "0" || low == "off" || low == "false" || low == "none" {
+			return
+		}
+		if mb, err := strconv.ParseInt(raw, 10, 64); err == nil && mb >= 64 {
+			limitBytes = mb << 20
+		}
+	}
+	debug.SetMemoryLimit(limitBytes)
+}
+
+func runGatewayServerOnce(mode gatewayMode, args []string) gatewayRunResult {
+	configureGatewayMemoryPolicy()
 	// ==============================================================================
 	// 启动项配置参数定义与中文说明
 	// 1. host: 监听主机/IP 地址。默认 "" 监听本机所有 IPv4 接口；设为 127.0.0.1 则仅限本机访问
@@ -856,13 +971,20 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		i18n.SetLang(*langFlag)
 	}
 
+	var rotLog *logx.RotatingFileWriter
+	keepLogOpenForRestart := false
 	if logFilePath := strings.TrimSpace(*logFileFlag); logFilePath != "" {
-		rotLog, logErr := logx.NewRotatingFileWriter(logFilePath, logx.DefaultLogMaxBytes)
+		rl, logErr := logx.NewRotatingFileWriter(logFilePath, logx.DefaultLogMaxBytes)
 		if logErr != nil {
 			fmt.Fprintf(os.Stderr, "⚠️  Failed to open log file %s: %v\n", logFilePath, logErr)
 		} else {
-			defer rotLog.Close()
-			logx.Init(io.MultiWriter(os.Stderr, rotLog))
+			rotLog = rl
+			defer func() {
+				if rotLog != nil && !keepLogOpenForRestart {
+					_ = rotLog.Close()
+				}
+			}()
+			logx.Init(logx.SyncMultiWriter(os.Stderr, rotLog))
 		}
 	}
 
@@ -919,7 +1041,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	// Acquire a non-inheritable single-instance OS file lock for this data directory BEFORE
 	// binding TCP listeners or touching admin_token, preventing duplicate gateways from competing
 	// on credentials, SQLite stores, or tunnels. Released explicitly before performSelfRestart.
-	instLock, lockErr := acquireInstanceLock(activeDataDir)
+	instLock, lockErr := acquireInstanceLockWithRetry(activeDataDir, startupAcquireRetryWindow, startupAcquireRetryInterval)
 	if lockErr != nil {
 		if errors.Is(lockErr, ErrInstanceAlreadyRunning) {
 			detail := formatRunningInstanceDetail(activeDataDir)
@@ -962,7 +1084,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		*port = boundPort
 	} else {
 		listenNet, listenAddr, ipv6Active = resolveListenSpec(*host, *port, *enableIPv6)
-		rawListener, err = net.Listen(listenNet, listenAddr)
+		rawListener, err = listenWithTransientRetry(listenNet, listenAddr, startupAcquireRetryWindow, startupAcquireRetryInterval)
 		if err != nil {
 			log.Fatalf("❌ Failed to bind server address %s (%s): %v", listenAddr, listenNet, err)
 		}
@@ -993,7 +1115,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		}
 		var tlsNet string
 		tlsNet, tlsListenAddr, _ = resolveListenSpec(*host, *tlsPortFlag, *enableIPv6)
-		rawTLSListener, tlsErr = net.Listen(tlsNet, tlsListenAddr)
+		rawTLSListener, tlsErr = listenWithTransientRetry(tlsNet, tlsListenAddr, startupAcquireRetryWindow, startupAcquireRetryInterval)
 		if tlsErr != nil {
 			log.Fatalf("❌ Failed to bind native TLS address %s (%s): %v", tlsListenAddr, tlsNet, tlsErr)
 		}
@@ -1091,6 +1213,8 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 			CLISupervisor:      managedCLISup,
 			DesktopProxyLoader: cockpit.LoadDesktopLaunchOptions,
 		})
+		p.AddSiblingProxy(cliProxy)
+		cliProxy.AddSiblingProxy(p)
 	}
 	restartCh := make(chan string, 1)
 	p.SetSelfRestartFunc(func(binaryPath string) {
@@ -1336,6 +1460,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	notifCfg := config.GetNotificationConfig()
 	watcherCtx, cancelWatcher := context.WithCancel(context.Background())
 	proxy.StartInboxJanitor(watcherCtx.Done())
+	p.StartMemoryJanitor(watcherCtx.Done())
 	defer cancelWatcher()
 
 	// Start desktop focus watcher (annotations filesystem poller)
@@ -1360,6 +1485,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	notif := notifier.NewNotifier(notifCfg)
 	notif.SetGatewayIdentity(gatewayID, gatewayName)
 	notif.SetUpstreamCLIChecker(p.IsCLIUpstream)
+	notif.SetUpstreamAppIdentityResolver(p.UpstreamDesktopAppIdentity)
 	alertPrefsStore := notifier.NewAlertPreferencesStore(filepath.Join(config.GetDataDir(), "notification_prefs.json"))
 	notif.SetAlertPreferencesStore(alertPrefsStore)
 	if cacheMode := notifier.CacheMissAlertMode(); cacheMode != notifier.CacheMissModeOff {
@@ -1625,8 +1751,6 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		}
 		hubMgr = hm
 		hubMgrRef.Store(hubMgr)
-		proxy.SetHubDraftChangeSink(hubMgr.BroadcastDraftEvent)
-		proxy.SetHubConversationOrderChangeSink(hubMgr.BroadcastConversationOrderChanged)
 		defer hubMgr.Stop()
 	} else {
 		passiveStandalone := hubCfg.Mode == modeStandalone
@@ -1681,10 +1805,11 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 			}
 			hubMgr = hm
 			hubMgrRef.Store(hubMgr)
-			proxy.SetHubDraftChangeSink(hubMgr.BroadcastDraftEvent)
-			proxy.SetHubConversationOrderChangeSink(hubMgr.BroadcastConversationOrderChanged)
 			defer hubMgr.Stop()
 		}
+	}
+	if hubMgr != nil {
+		defer wireHubEventSinks(hubMgr, p)()
 	}
 
 	if dualActive && hubMgr != nil && cliProxy != nil {
@@ -1694,6 +1819,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		})
 		cliNotif.SetGatewayIdentity(gatewayID, gatewayName)
 		cliNotif.SetUpstreamCLIChecker(cliProxy.IsCLIUpstream)
+		cliNotif.SetUpstreamAppIdentityResolver(cliProxy.UpstreamDesktopAppIdentity)
 		cliNotif.SetAlertPreferencesStore(alertPrefsStore)
 		hubMgr.AttachVirtualNodeNotifier(hub.LocalCLINodeID, cliProxy, cliNotif)
 		cliProxy.SetNotificationSink(cliNotif)
@@ -1860,7 +1986,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	// - Backup accounts refresh only on-demand via Cockpit Tools (lazy on quota-sheet open
 	//   with 10-minute cooldown, or explicit manual refresh), while Cockpit Tools' own
 	//   auto_refresh_minutes remains completely under user control (recommended: -1).
-	if !hubCfg.Headless {
+	if !hubCfg.Headless && !config.StrictAntigravityDataDirEnabled() {
 		if err := cockpit.EnsureCockpitAntigravityConfig(); err != nil {
 			slog.Info("[Cockpit] Note: EnsureCockpitAntigravityConfig", "err", err)
 		}
@@ -1891,6 +2017,9 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		}
 		alertCfg.OnSnapshot = func(q *cockpit.CockpitQuotaResponse, liveEmail string) {
 			p.ObserveLiveAccountEmail(liveEmail)
+			if config.StrictAntigravityDataDirEnabled() {
+				return
+			}
 			cockpit.EvaluateAutoSwitch(q, liveEmail, cockpit.AutoSwitchRuntime{
 				IsBusy: func() bool {
 					if watcher != nil {
@@ -1909,14 +2038,16 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 					savedPermMode := p.CaptureGlobalPermissionForSwitch(watcherCtx)
 					doneSwitch := p.BeginOwnedAccountSwitch()
 					defer doneSwitch()
+					if cliProxy != nil {
+						doneCLISwitch := cliProxy.BeginOwnedAccountSwitch()
+						defer doneCLISwitch()
+					}
 					if err := cockpit.SwitchAccount(accountID); err != nil {
 						return err
 					}
-					if insp != nil {
-						insp.ResetBackoff()
-						insp.ForceScan()
-					}
-					p.FinalizeAccountSwitch(watcherCtx, accountID, "auto_switch", savedPermMode)
+					rescanInspectorAfterSwitch(watcherCtx, insp, postSwitchRescanMaxWait, postSwitchRescanInterval)
+					switchedEmail, epoch := p.FinalizeAccountSwitch(watcherCtx, accountID, "auto_switch", savedPermMode)
+					syncDualCLIProxyAfterSwitch(watcherCtx, cliProxy, cliInsp, switchedEmail, epoch, "auto_switch")
 					return nil
 				},
 				Notify: alertCfg.Notify,
@@ -1940,7 +2071,7 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	authHandler.SetAuthPolicy(authPolicy)
 
 	if auth.AuthDisabledRequested() && (authPolicy.TunnelEnabled || !authPolicy.ListenLoopback) {
-		log.Fatalf("AUTH_DISABLED is not allowed when a tunnel is enabled or the gateway is not loopback-only")
+		log.Fatalf("❌ AUTH_DISABLED is not allowed when a tunnel is enabled or the gateway is not loopback-only")
 	}
 
 	// 6 & 7. Build combined Root Router with Middleware
@@ -2082,13 +2213,13 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 
 	go func() {
 		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Server error: %v", err)
+			log.Fatalf("❌ Server error: %v", err)
 		}
 	}()
 	if tlsServer != nil && tlsListener != nil {
 		go func() {
 			if err := tlsServer.Serve(tlsListener); err != nil && err != http.ErrServerClosed && err != net.ErrClosed {
-				log.Fatalf("Native TLS server error: %v", err)
+				log.Fatalf("❌ Native TLS server error: %v", err)
 			}
 		}()
 	}
@@ -3415,27 +3546,55 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 	}
 	stopCFTunnel()
 
-	// 2. Gracefully close all tracked WebSocket connections so server.Shutdown can drain
+	// 2. Gracefully close all tracked WebSocket connections (proxy + outer E2EE WS) so HTTP servers can drain
 	p.Shutdown()
 	if cliProxy != nil {
 		cliProxy.Shutdown()
 	}
-
-	// 3. Shutdown HTTP servers with 10s timeout (hijacked WS conns already closed)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = relayServer.Shutdown(ctx)
-	if innerWSServer != nil {
-		_ = innerWSServer.Shutdown(ctx)
+	if eh := e2eeHandlerRef.Load(); eh != nil {
+		eh.Shutdown()
 	}
-	if tlsServer != nil {
-		if err := tlsServer.Shutdown(ctx); err != nil {
-			slog.Warn("Native TLS server shutdown error", "err", err)
+
+	// 3. Shutdown all HTTP servers concurrently with a bounded timeout, forcing Close() on any
+	// server that still has non-WS streaming requests after the deadline so restart never stalls.
+	shutdownTimeout := 10 * time.Second
+	if restartBinaryPath != "" {
+		shutdownTimeout = 6 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	shutdownHTTPServer := func(name string, srv *http.Server, warnOnErr bool) {
+		if srv == nil {
+			return
+		}
+		if err := srv.Shutdown(ctx); err != nil {
+			if warnOnErr {
+				slog.Warn(name+" shutdown error, forcing close", "err", err)
+			}
+			_ = srv.Close()
 		}
 	}
-	if err := server.Shutdown(ctx); err != nil {
-		slog.Warn("Server shutdown error", "err", err)
+	var srvWG sync.WaitGroup
+	for _, item := range []struct {
+		name string
+		srv  *http.Server
+		warn bool
+	}{
+		{name: "Relay server", srv: relayServer, warn: false},
+		{name: "Inner E2EE WS server", srv: innerWSServer, warn: false},
+		{name: "Native TLS server", srv: tlsServer, warn: true},
+		{name: "Server", srv: server, warn: true},
+	} {
+		if item.srv == nil {
+			continue
+		}
+		srvWG.Add(1)
+		go func(name string, srv *http.Server, warn bool) {
+			defer srvWG.Done()
+			shutdownHTTPServer(name, srv, warn)
+		}(item.name, item.srv, item.warn)
 	}
+	srvWG.Wait()
 	// Note: runtime metadata removal and instLock.Release() run in the outermost defer registered
 	// at the top of runGatewayServerOnce — strictly AFTER deferred authStore/cacheAuditor/listener
 	// cleanup completes and strictly BEFORE runGatewayServerWithMode invokes performSelfRestart.
@@ -3455,7 +3614,11 @@ func runGatewayServerOnce(mode gatewayMode, args []string) string {
 		"✅ Gateway berhenti dengan bersih.",
 		"✅ หยุดเกตเวย์เรียบร้อยแล้ว",
 	))
-	return restartBinaryPath
+	if restartBinaryPath != "" {
+		keepLogOpenForRestart = true
+		return gatewayRunResult{restartBinaryPath: restartBinaryPath, rotLog: rotLog}
+	}
+	return gatewayRunResult{}
 }
 
 func formatPIDList(pids []int) string {
@@ -4614,6 +4777,48 @@ func registerProxyRoutes(mux *http.ServeMux, p *proxy.Proxy) {
 	mux.Handle("/exa.language_server_pb.LanguageServerService/", web.GzipHandler(p))
 }
 
+func wireHubEventSinks(hubMgr *hub.Hub, p *proxy.Proxy) func() {
+	if hubMgr == nil {
+		return func() {}
+	}
+
+	var orderRev, uiPrefsRev, draftsRev, accountEpoch uint64
+	if p != nil {
+		orderRev, uiPrefsRev, draftsRev, accountEpoch = p.EventWatermarks()
+		if st := p.GetConversationOrderStatus(); st.Rev > 0 && uint64(st.Rev) > orderRev {
+			orderRev = uint64(st.Rev)
+		}
+	}
+	if prefs := proxy.GetActiveUIPreferences(); prefs.UpdatedAtMs > 0 && uint64(prefs.UpdatedAtMs) > uiPrefsRev {
+		uiPrefsRev = uint64(prefs.UpdatedAtMs)
+	}
+	if gRev := proxy.CurrentDraftsGlobalRev(); gRev > draftsRev {
+		draftsRev = gRev
+	}
+	if ep := cockpit.CurrentAccountEpoch(); ep > accountEpoch {
+		accountEpoch = ep
+	}
+	hubMgr.SetInitialEventWatermarks(orderRev, uiPrefsRev, draftsRev, accountEpoch)
+
+	proxy.SetHubDraftChangeSink(hubMgr.BroadcastDraftEvent)
+	proxy.SetHubConversationOrderChangeSink(hubMgr.BroadcastConversationOrderChanged)
+	proxy.SetHubUIPreferencesChangeSink(hubMgr.BroadcastUIPreferencesChanged)
+	if p != nil {
+		p.SetHubAccountSwitchedSink(hubMgr.BroadcastAccountSwitched)
+		p.SetHubQuotaChangedSink(hubMgr.BroadcastQuotaChanged)
+	}
+
+	return func() {
+		proxy.SetHubDraftChangeSink(nil)
+		proxy.SetHubConversationOrderChangeSink(nil)
+		proxy.SetHubUIPreferencesChangeSink(nil)
+		if p != nil {
+			p.SetHubAccountSwitchedSink(nil)
+			p.SetHubQuotaChangedSink(nil)
+		}
+	}
+}
+
 func buildVirtualNodeHandler(p *proxy.Proxy, insp inspector.UpstreamDiscoverer) http.Handler {
 	if isNilUpstreamDiscoverer(insp) {
 		insp = nil
@@ -5195,6 +5400,7 @@ func buildRouterWithOptions(
 			gwID, gwName := p.GatewayIdentity()
 			newNotif.SetGatewayIdentity(gwID, gwName)
 			newNotif.SetUpstreamCLIChecker(p.IsCLIUpstream)
+			newNotif.SetUpstreamAppIdentityResolver(p.UpstreamDesktopAppIdentity)
 			p.SetNotificationSink(newNotif)
 			sink = newNotif
 		}
@@ -5415,7 +5621,7 @@ func buildRouterWithOptions(
 		}
 
 		var outcome cockpit.RefreshOutcome
-		if cockpit.IsCockpitInstalled() {
+		if !config.StrictAntigravityDataDirEnabled() && cockpit.IsCockpitInstalled() {
 			slog.Info("[Cockpit] Triggering backup quota refresh...", "mode", mode)
 			_, outcome = cockpit.RefreshBackupQuotas(mode, liveEmail)
 			if outcome.Err != nil {
@@ -5458,6 +5664,11 @@ func buildRouterWithOptions(
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid account_id"})
 			return
 		}
+		if config.StrictAntigravityDataDirEnabled() {
+			status, code, msg := classifyCockpitSwitchError(proxy.ResolveDesktopLang(r), cockpit.ErrSwitchProfileIsolated)
+			writeJSON(w, status, map[string]string{"error": msg, "code": code})
+			return
+		}
 		if !cockpit.IsCockpitInstalled() {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": cockpit.CockpitInstallHint, "code": "COCKPIT_REQUIRED"})
 			return
@@ -5465,6 +5676,10 @@ func buildRouterWithOptions(
 		savedPermMode := p.CaptureGlobalPermissionForSwitch(r.Context())
 		doneSwitch := p.BeginOwnedAccountSwitch()
 		defer doneSwitch()
+		if opts.CLIProxy != nil {
+			doneCLISwitch := opts.CLIProxy.BeginOwnedAccountSwitch()
+			defer doneCLISwitch()
+		}
 		slog.Info(fmt.Sprintf("[Cockpit] Switching account to: %s (quit Antigravity first, then Cockpit inject+relaunch)", logx.MaskEmail(targetID)))
 		if err := cockpit.SwitchAccount(targetID); err != nil {
 			status, code, msg := classifyCockpitSwitchError(proxy.ResolveDesktopLang(r), err)
@@ -5472,17 +5687,9 @@ func buildRouterWithOptions(
 			writeJSON(w, status, map[string]string{"error": msg, "code": code})
 			return
 		}
-		if insp != nil {
-			if br, ok := insp.(inspector.BackoffResetter); ok {
-				br.ResetBackoff()
-			}
-			if fs, ok := insp.(inspector.ForceScanner); ok {
-				fs.ForceScan()
-			} else {
-				insp.Scan()
-			}
-		}
+		rescanInspectorAfterSwitch(r.Context(), insp, postSwitchRescanMaxWait, postSwitchRescanInterval)
 		switchedEmail, epoch := p.FinalizeAccountSwitch(r.Context(), targetID, "manual_switch", savedPermMode)
+		syncDualCLIProxyAfterSwitch(r.Context(), opts.CLIProxy, opts.CLIInsp, switchedEmail, epoch, "manual_switch")
 		slog.Info(fmt.Sprintf("[Cockpit] Account switched successfully to: %s (epoch=%d)", logx.MaskEmail(switchedEmail), epoch))
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":        "ok",
@@ -5498,6 +5705,11 @@ func buildRouterWithOptions(
 	})
 	rootMux.HandleFunc("POST /api/v1/cockpit/auto-switch", func(w http.ResponseWriter, r *http.Request) {
 		setJSONDeadline(w)
+		if config.StrictAntigravityDataDirEnabled() {
+			status, code, msg := classifyCockpitSwitchError(proxy.ResolveDesktopLang(r), cockpit.ErrSwitchProfileIsolated)
+			writeJSON(w, status, map[string]string{"error": msg, "code": code})
+			return
+		}
 		var patch cockpit.AutoSwitchConfigPatch
 		if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&patch); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
@@ -5505,6 +5717,11 @@ func buildRouterWithOptions(
 		}
 		resp, err := cockpit.UpdateAutoSwitchConfig(patch)
 		if err != nil {
+			if errors.Is(err, cockpit.ErrSwitchProfileIsolated) {
+				status, code, msg := classifyCockpitSwitchError(proxy.ResolveDesktopLang(r), err)
+				writeJSON(w, status, map[string]string{"error": msg, "code": code})
+				return
+			}
 			slog.Warn("[AutoSwitch] failed to update config", "err", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save auto-switch config"})
 			return

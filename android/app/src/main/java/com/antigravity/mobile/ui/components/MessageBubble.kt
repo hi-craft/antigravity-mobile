@@ -4,6 +4,7 @@ import com.antigravity.mobile.ui.util.loc
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,9 +43,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,6 +94,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.text.style.TextOverflow
 import com.antigravity.mobile.data.service.AttachmentRules
 import com.antigravity.mobile.data.service.FileIconResolver
+
+private val ATTEMPT_COUNT_REGEX = Regex("""(?i)\(attempt\s+(\d+)(?:\s*(?:of|/)\s*(\d+))?(?:\s*[·,]\s*[^)]*)?\)""")
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -224,7 +230,7 @@ fun MessageBubble(
             } else if (cur != null && cur > 0) {
                 Pair(cur, if (cur <= 9) 9 else cur)
             } else {
-                val match = Regex("""(?i)\(attempt\s+(\d+)(?:\s*(?:of|/)\s*(\d+))?(?:\s*[·,]\s*[^)]*)?\)""").find(errText)
+                val match = ATTEMPT_COUNT_REGEX.find(errText)
                 if (match != null) {
                     val c = match.groupValues[1].toIntOrNull() ?: 1
                     val m = match.groupValues.getOrNull(2)?.toIntOrNull() ?: if (c <= 9) 9 else c
@@ -1031,6 +1037,8 @@ fun MessageBubble(
                         ).isNotEmpty()
                     }
                     var userTextLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+                    val userHaptic = rememberHaptic()
+                    val latestUserTextCallbacks by rememberUpdatedState(LocalTextInteractionCallbacks.current)
                     Text(
                         text = userAnnotatedText,
                         inlineContent = inlineContentMap,
@@ -1051,12 +1059,28 @@ fun MessageBubble(
                                                 end = offset
                                             ).firstOrNull()
                                             if (webHit != null) {
-                                                try {
-                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(webHit.item)).apply {
-                                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                                val canonicalUrl = canonicalWebUrlString(webHit.item)
+                                                if (isExternalWebUrl(canonicalUrl) && isSafeExternalHttpUrl(canonicalUrl)) {
+                                                    val onExternalTap = latestUserTextCallbacks.onExternalLinkTapped
+                                                    if (onExternalTap != null) {
+                                                        userHaptic.light()
+                                                        onExternalTap(PendingExternalLinkAction(url = canonicalUrl, label = null))
+                                                    } else {
+                                                        try {
+                                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(canonicalUrl)).apply {
+                                                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                                            }
+                                                            context.startActivity(intent)
+                                                        } catch (_: Exception) {}
                                                     }
-                                                    context.startActivity(intent)
-                                                } catch (_: Exception) {}
+                                                } else if (isSafeExternalHttpUrl(canonicalUrl)) {
+                                                    try {
+                                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(canonicalUrl)).apply {
+                                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                                        }
+                                                        context.startActivity(intent)
+                                                    } catch (_: Exception) {}
+                                                }
                                                 return@detectTapGestures
                                             }
                                             if (onPlanClick != null) {
@@ -1162,15 +1186,15 @@ fun MessageBubble(
             }
             if (displayText.isNotBlank() || hasArtifacts || standaloneAgentImages.isNotEmpty()) {
                 val aiAssistStatus by AIAssistCache.statusFlow.collectAsState()
-                val contentTranslateActive = AIAssistCache.isAnyContentTranslateActive(aiAssistStatus)
+                val manualTranslateAvailable = AIAssistCache.isManualTranslateAvailable(aiAssistStatus)
                 val currentCascadeId = LocalCurrentCascadeId.current
-                var translatedAgentContent by remember(message.id, displayText, contentTranslateActive) {
+                val translateScope = rememberCoroutineScope()
+                var translatedAgentContent by remember(message.id, displayText, manualTranslateAvailable) {
                     mutableStateOf(
-                        if (!isStreaming && contentTranslateActive && displayText.isNotBlank()) {
-                            AIAssistCache.cachedMarkdownProseTranslation(
-                                raw = displayText,
-                                sourceModule = "android.agent_reply",
-                                cascadeId = currentCascadeId
+                        if (!isStreaming && manualTranslateAvailable && displayText.isNotBlank()) {
+                            AIAssistCache.cachedManualAgentReplyTranslation(
+                                messageId = message.id,
+                                raw = displayText
                             )
                         } else {
                             null
@@ -1178,29 +1202,21 @@ fun MessageBubble(
                     )
                 }
                 var showOriginalAgentContent by remember(message.id) { mutableStateOf(false) }
+                var isTranslatingAgentContent by remember(message.id, displayText) { mutableStateOf(false) }
 
-                LaunchedEffect(message.id, isStreaming, displayText, contentTranslateActive, currentCascadeId) {
-                    if (!isStreaming && contentTranslateActive && displayText.isNotBlank()) {
-                        val cached = AIAssistCache.cachedMarkdownProseTranslation(
-                            raw = displayText,
-                            sourceModule = "android.agent_reply",
-                            cascadeId = currentCascadeId
-                        )
-                        if (!cached.isNullOrBlank()) {
-                            translatedAgentContent = cached
-                        }
-                        val translated = AIAssistCache.translateMarkdownProseOnDemand(
-                            raw = displayText,
-                            sourceModule = "android.agent_reply",
-                            cascadeId = currentCascadeId
-                        )
-                        if (!translated.isNullOrBlank()) {
-                            translatedAgentContent = translated
-                        }
-                    }
+                val hasTranslatedAgentContent = !isStreaming && manualTranslateAvailable && !translatedAgentContent.isNullOrBlank()
+                val canManuallyTranslateAgentContent = remember(
+                    isStreaming,
+                    manualTranslateAvailable,
+                    hasTranslatedAgentContent,
+                    displayText
+                ) {
+                    !isStreaming &&
+                        manualTranslateAvailable &&
+                        !hasTranslatedAgentContent &&
+                        displayText.isNotBlank() &&
+                        AIAssistCache.needsStepDetailTranslation(displayText)
                 }
-
-                val hasTranslatedAgentContent = !isStreaming && contentTranslateActive && !translatedAgentContent.isNullOrBlank()
                 val effectiveAgentText = if (hasTranslatedAgentContent && !showOriginalAgentContent) {
                     translatedAgentContent!!
                 } else {
@@ -1273,6 +1289,14 @@ fun MessageBubble(
                                     ApiClient.withImagePreview(rawUrl, ApiClient.IMAGE_PREVIEW_THUMB)
                                 }
                                 val cacheKey = remember(previewUrl) { ApiClient.mediaCacheKey(previewUrl) }
+                                val imageRequest = remember(context, previewUrl, cacheKey) {
+                                    ImageRequest.Builder(context)
+                                        .data(previewUrl)
+                                        .diskCacheKey(cacheKey)
+                                        .memoryCacheKey(cacheKey)
+                                        .crossfade(true)
+                                        .build()
+                                }
                                 Box(
                                     modifier = Modifier
                                         .size(width = 148.dp, height = 112.dp)
@@ -1287,12 +1311,7 @@ fun MessageBubble(
                                         }
                                 ) {
                                     SubcomposeAsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(previewUrl)
-                                            .diskCacheKey(cacheKey)
-                                            .memoryCacheKey(cacheKey)
-                                            .crossfade(true)
-                                            .build(),
+                                        model = imageRequest,
                                         contentDescription = "Agent image",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
@@ -1321,6 +1340,45 @@ fun MessageBubble(
                                     onClick = {
                                         showAgentMenu = false
                                         showOriginalAgentContent = !showOriginalAgentContent
+                                    }
+                                )
+                                HorizontalDivider(color = colors.border.copy(alpha = 0.4f))
+                            } else if (canManuallyTranslateAgentContent) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isTranslatingAgentContent) "正在翻译…".loc else "翻译此条".loc) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Translate,
+                                            contentDescription = "翻译此条".loc,
+                                            tint = colors.accentIndigo
+                                        )
+                                    },
+                                    enabled = !isTranslatingAgentContent,
+                                    onClick = {
+                                        showAgentMenu = false
+                                        if (isTranslatingAgentContent) return@DropdownMenuItem
+                                        isTranslatingAgentContent = true
+                                        Toast.makeText(context, "正在翻译…".loc, Toast.LENGTH_SHORT).show()
+                                        val rawText = displayText
+                                        val msgId = message.id
+                                        val cid = currentCascadeId
+                                        translateScope.launch {
+                                            try {
+                                                val tr = AIAssistCache.translateAgentReplyManually(
+                                                    raw = rawText,
+                                                    messageId = msgId,
+                                                    cascadeId = cid
+                                                )
+                                                if (!tr.isNullOrBlank()) {
+                                                    translatedAgentContent = tr
+                                                    showOriginalAgentContent = false
+                                                } else {
+                                                    Toast.makeText(context, "翻译失败，请稍后重试".loc, Toast.LENGTH_SHORT).show()
+                                                }
+                                            } finally {
+                                                isTranslatingAgentContent = false
+                                            }
+                                        }
                                     }
                                 )
                                 HorizontalDivider(color = colors.border.copy(alpha = 0.4f))
@@ -1473,7 +1531,7 @@ fun ArtifactPreviewCard(
     val colors = AntigravityTheme.colors
     val haptic = rememberHaptic()
     val aiAssistStatus by AIAssistCache.statusFlow.collectAsState()
-    val contentTranslateActive = AIAssistCache.isAnyContentTranslateActive(aiAssistStatus)
+    val contentTranslateActive = AIAssistCache.isStepDetailTranslateActive(aiAssistStatus)
     val currentCascadeId = LocalCurrentCascadeId.current
     val isVideo = com.antigravity.mobile.data.service.FileIconResolver.isVideo(artifact.title) ||
         com.antigravity.mobile.data.service.FileIconResolver.isVideo(artifact.uri)
@@ -1509,8 +1567,7 @@ fun ArtifactPreviewCard(
         val map = AIAssistCache.translateStepDetailsOnDemand(
             items = reqItems,
             sourceModule = "android.artifact_card",
-            cascadeId = currentCascadeId,
-            allowAnyContentGate = true
+            cascadeId = currentCascadeId
         )
         map["title"]?.takeIf { it.isNotBlank() }?.let { translatedTitle = it }
         map["summary"]?.takeIf { it.isNotBlank() }?.let { translatedSummary = it }

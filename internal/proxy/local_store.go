@@ -367,6 +367,15 @@ func SearchConversationsFTS5ForDB(ctx context.Context, dbPath, query string, lim
 		return cliResults, nil
 	}
 
+	pyResults, err := searchConversationsFTS5ViaPython(ctx, dbPath, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	storeCached(pyResults)
+	return pyResults, nil
+}
+
+func searchConversationsFTS5ViaPython(ctx context.Context, dbPath, query string, limit int) ([]ConversationSearchResult, error) {
 	pyBin, err := findPythonExecutable()
 	if err != nil {
 		return nil, fmt.Errorf("python runtime required for SQLite FTS5 query: %w", err)
@@ -410,7 +419,7 @@ conn = open_db(db_path)
 cur = conn.cursor()
 sql = '''
 SELECT f.conversation_id, COALESCE(NULLIF(c.title, ''), f.title), COALESCE(NULLIF(f.project, ''), f.workspace), 
-       snippet(conversations_fts, 13, '<b>', '</b>', '...', 12),
+       COALESCE(snippet(conversations_fts, 13, '<b>', '</b>', '...', 12), ''),
        f.chunk_first_step, c.last_modified_time
 FROM conversations_fts f
 LEFT JOIN conversation_summaries c ON f.conversation_id = c.conversation_id
@@ -427,6 +436,7 @@ rows = cur.fetchall()
 results = []
 for r in rows:
     cid, title, ws, snip, step_idx, mod_time = r
+    snip = snip or ''
     clean_snip = snip.replace('<b>', '').replace('</b>', '')
     ranges = []
     curr = snip
@@ -473,7 +483,6 @@ sys.stdout.buffer.write(json.dumps({'results': results}, ensure_ascii=False).enc
 		return nil, fmt.Errorf("failed to decode search json: %w", err)
 	}
 
-	storeCached(searchResp.Results)
 	return searchResp.Results, nil
 }
 
@@ -918,25 +927,34 @@ func EnrichSummariesHierarchyForDB(ctx context.Context, dbPath string, summaries
 		flightKey = dbPath
 	}
 	onlyRunningRecheck := len(missingIDs) == 0
-	found, err := hierarchyFlights.do(flightKey, func() (map[string]hierarchyMeta, error) {
-		if onlyRunningRecheck && curStamp != "" {
+	_, err := hierarchyFlights.do(flightKey, func() (map[string]hierarchyMeta, error) {
+		if curStamp != "" {
 			hierarchyMu.RLock()
-			alreadyScanned := false
+			alreadySatisfied := false
 			if hierarchyDBStamp != "" {
 				if prevVal, ok := hierarchyDBStampByPath[dbPath]; ok {
-					alreadyScanned = curStampVal == prevVal
+					alreadySatisfied = curStampVal == prevVal
 				} else if curStamp == hierarchyDBStamp {
-					alreadyScanned = true
+					alreadySatisfied = true
+				}
+			}
+			if alreadySatisfied && !onlyRunningRecheck {
+				for _, id := range missingIDs {
+					if _, ok := hierarchyCache[id]; !ok {
+						alreadySatisfied = false
+						break
+					}
 				}
 			}
 			hierarchyMu.RUnlock()
-			if alreadyScanned {
+			if alreadySatisfied {
 				return nil, nil
 			}
 		}
 
+		var res map[string]hierarchyMeta
 		if pureRows, pureErr := readConversationSummariesPureGo(dbPath); pureErr == nil {
-			res := make(map[string]hierarchyMeta, len(pureRows))
+			res = make(map[string]hierarchyMeta, len(pureRows))
 			for _, r := range pureRows {
 				res[r.ConversationID] = hierarchyMeta{
 					parentID: r.ParentConversationID,
@@ -946,12 +964,9 @@ func EnrichSummariesHierarchyForDB(ctx context.Context, dbPath string, summaries
 					registerSubagentLink(r.ParentConversationID, r.ConversationID)
 				}
 			}
-			return res, nil
-		}
-
-		// Detached context so one cancelled waiter never aborts a shared singleflight DB scan.
-		if rows, cliErr := fetchHierarchyViaSQLiteCLI(context.Background(), dbPath); cliErr == nil {
-			res := make(map[string]hierarchyMeta, len(rows))
+		} else if rows, cliErr := fetchHierarchyViaSQLiteCLI(context.Background(), dbPath); cliErr == nil {
+			// Detached context so one cancelled waiter never aborts a shared singleflight DB scan.
+			res = make(map[string]hierarchyMeta, len(rows))
 			for _, r := range rows {
 				res[r.ConversationID] = hierarchyMeta{
 					parentID: r.ParentConversationID,
@@ -961,35 +976,31 @@ func EnrichSummariesHierarchyForDB(ctx context.Context, dbPath string, summaries
 					registerSubagentLink(r.ParentConversationID, r.ConversationID)
 				}
 			}
-			return res, nil
-		}
-
-		// Final fallback if sqlite3 CLI is unavailable.
-		localSummaries, localErr := FetchLocalConversationSummariesForDB(context.Background(), dbPath)
-		if localErr != nil {
-			return nil, localErr
-		}
-		res := make(map[string]hierarchyMeta, len(localSummaries))
-		for cid, loc := range localSummaries {
-			pid, _ := loc["parentConversationId"].(string)
-			depth, _ := loc["nestingDepth"].(int)
-			res[cid] = hierarchyMeta{parentID: pid, depth: depth}
-			if pid != "" {
-				registerSubagentLink(pid, cid)
+		} else {
+			// Final fallback if sqlite3 CLI is unavailable.
+			localSummaries, localErr := FetchLocalConversationSummariesForDB(context.Background(), dbPath)
+			if localErr != nil {
+				return nil, localErr
+			}
+			res = make(map[string]hierarchyMeta, len(localSummaries))
+			for cid, loc := range localSummaries {
+				pid, _ := loc["parentConversationId"].(string)
+				depth, _ := loc["nestingDepth"].(int)
+				res[cid] = hierarchyMeta{parentID: pid, depth: depth}
+				if pid != "" {
+					registerSubagentLink(pid, cid)
+				}
 			}
 		}
-		return res, nil
-	})
-	if err != nil {
-		return
-	}
 
-	hierarchyMu.Lock()
-	if found != nil {
-		if len(hierarchyCache)+len(found) >= maxHierarchyCacheEntries {
+		// Commit scanned rows and DB+WAL stamp inside the singleflight leader BEFORE
+		// releasing the flight key, so waiters and late-arriving callers immediately see
+		// the updated cache/stamp instead of triggering a duplicate scan in the gap.
+		hierarchyMu.Lock()
+		if len(hierarchyCache)+len(res) >= maxHierarchyCacheEntries {
 			pruneHierarchyCacheLocked()
 		}
-		for cid, meta := range found {
+		for cid, meta := range res {
 			if len(hierarchyCache) >= maxHierarchyCacheEntries {
 				if _, exists := hierarchyCache[cid]; !exists {
 					pruneHierarchyCacheLocked()
@@ -1008,7 +1019,14 @@ func EnrichSummariesHierarchyForDB(ctx context.Context, dbPath string, summaries
 			hierarchyDBStamp = curStamp
 			hierarchyDBStampVal = curStampVal
 		}
+		hierarchyMu.Unlock()
+		return res, nil
+	})
+	if err != nil {
+		return
 	}
+
+	hierarchyMu.Lock()
 	applyFromCache := func(ids []string) {
 		for _, id := range ids {
 			if _, exists := hierarchyCache[id]; !exists {

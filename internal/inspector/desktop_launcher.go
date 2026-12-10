@@ -2,6 +2,7 @@ package inspector
 
 import (
 	"errors"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/exec"
@@ -184,22 +185,59 @@ func appendDesktopProxyEnv(env []string, opts DesktopLaunchOptions) []string {
 	return env
 }
 
-// ProbeDesktopLaunchCapability probes whether the current host and session can launch Antigravity Desktop.
+// ProbeDesktopLaunchCapability probes whether the current host and session can launch Antigravity Desktop
+// (using the short-lived strict launcher cache when applicable).
 func ProbeDesktopLaunchCapability() DesktopLaunchCapability {
-	if config.StrictAntigravityDataDirEnabled() && config.GetDesktopAppPath() == "" {
-		return DesktopLaunchCapability{
-			CanLaunch: false,
-			Reason:    LaunchReasonProfileIsolated,
+	return probeDesktopLaunchCapability(false)
+}
+
+// ProbeDesktopLaunchCapabilityFresh probes whether the current host and session can launch
+// Antigravity Desktop without reading the strict launcher cache.
+func ProbeDesktopLaunchCapabilityFresh() DesktopLaunchCapability {
+	return probeDesktopLaunchCapability(true)
+}
+
+func probeDesktopLaunchCapability(fresh bool) DesktopLaunchCapability {
+	if config.StrictAntigravityDataDirEnabled() {
+		var res ProfileLauncherResolution
+		if fresh {
+			res = ResolveStrictDesktopLaunchTarget()
+		} else {
+			res = CachedStrictDesktopLaunchTarget()
 		}
+		if res.Path == "" {
+			return DesktopLaunchCapability{
+				CanLaunch: false,
+				Reason:    LaunchReasonProfileIsolated,
+			}
+		}
+		return probeDesktopLaunchCapabilityOS(res.Path)
 	}
-	return probeDesktopLaunchCapabilityOS()
+	return probeDesktopLaunchCapabilityOS("")
 }
 
 // LaunchDesktopApp launches the local Antigravity Desktop application (or Linux systemd service)
 // using strictly host-resolved whitelisted paths.
 func LaunchDesktopApp(opts DesktopLaunchOptions) error {
-	if config.StrictAntigravityDataDirEnabled() && config.GetDesktopAppPath() == "" {
-		return ErrDesktopProfileIsolated
+	if config.StrictAntigravityDataDirEnabled() {
+		res := ResolveStrictDesktopLaunchTarget()
+		if res.Path == "" {
+			logStrictLaunchRefusal(res)
+			return ErrDesktopProfileIsolated
+		}
+		return launchDesktopAppOS(opts, res.Path)
 	}
-	return launchDesktopAppOS(opts)
+	return launchDesktopAppOS(opts, "")
+}
+
+func logStrictLaunchRefusal(res ProfileLauncherResolution) {
+	source := "auto-discovery"
+	if res.Explicit {
+		source = "MGY_DESKTOP_APP_PATH"
+	}
+	attrs := []any{"profile", config.ActiveProfile(), "source", source, "problem", res.Problem}
+	if len(res.Candidates) > 0 {
+		attrs = append(attrs, "candidates", strings.Join(res.Candidates, ", "))
+	}
+	slog.Warn("[Launch] strict profile mode refused desktop launch target", attrs...)
 }

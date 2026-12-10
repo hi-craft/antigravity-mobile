@@ -75,17 +75,9 @@ function saveCurrentChatScrollBookmark(cascadeId) {
   }
 
   const streamRect = streamEl.getBoundingClientRect();
-  let topRow = null;
-  let topRowRect = null;
-  for (const r of rows) {
-    const rect = r.getBoundingClientRect();
-    if (rect.height <= 0) continue;
-    if (rect.bottom > streamRect.top + 8) {
-      topRow = r;
-      topRowRect = rect;
-      break;
-    }
-  }
+  const visibleMatch = findFirstVisibleMessageRow(rows, streamRect.top + 8);
+  let topRow = visibleMatch ? visibleMatch.row : null;
+  let topRowRect = visibleMatch ? visibleMatch.rect : null;
   if (!topRow) {
     topRow = rows[0];
     topRowRect = topRow.getBoundingClientRect();
@@ -98,6 +90,56 @@ function saveCurrentChatScrollBookmark(cascadeId) {
       offsetFromTop: clampedOffset,
     });
   }
+}
+
+function findFirstVisibleMessageRow(rows, thresholdTop) {
+  const n = rows ? rows.length : 0;
+  if (n === 0) return null;
+  let lo = 0;
+  let hi = n - 1;
+  let best = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    let probe = mid;
+    let rect = rows[probe].getBoundingClientRect();
+    if (rect.height <= 0) {
+      let found = -1;
+      for (let k = mid + 1; k <= hi; k++) {
+        const r = rows[k].getBoundingClientRect();
+        if (r.height > 0) {
+          found = k;
+          rect = r;
+          break;
+        }
+      }
+      if (found === -1) {
+        for (let k = mid - 1; k >= lo; k--) {
+          const r = rows[k].getBoundingClientRect();
+          if (r.height > 0) {
+            found = k;
+            rect = r;
+            break;
+          }
+        }
+        if (found === -1) break;
+        if (rect.bottom > thresholdTop) {
+          best = { row: rows[found], rect };
+          hi = found - 1;
+        } else {
+          break;
+        }
+        continue;
+      }
+      probe = found;
+    }
+    if (rect.bottom > thresholdTop) {
+      best = { row: rows[probe], rect };
+      hi = mid - 1;
+    } else {
+      lo = probe + 1;
+    }
+  }
+  return best;
 }
 
 let pendingScrollEndBookmarkCascadeId = null;
@@ -1854,7 +1896,19 @@ function initScrollListener() {
   }
 }
 
-function closeActiveWs(resetBackoff = false) {
+function cancelPendingRenderMessages() {
+  if (pendingRenderRaf) {
+    cancelAnimationFrame(pendingRenderRaf);
+    pendingRenderRaf = null;
+  }
+  pendingRenderData = null;
+}
+
+function closeActiveWs(resetBackoff = false, opts = {}) {
+  if (opts?.bumpSeq !== false) {
+    streamWsSeq++;
+  }
+  cancelPendingRenderMessages();
   if (resetBackoff) wsReconnectAttempts = 0;
   if (wsReconnectTimer) {
     clearTimeout(wsReconnectTimer);
@@ -2239,7 +2293,10 @@ async function loadEarlierSteps(cascadeId) {
     );
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const payload = await resp.json();
-    if (activeCascadeId !== cascadeId) return;
+    if (activeCascadeId !== cascadeId) {
+      setStepsWindowState(cascadeId, { loading: false });
+      return;
+    }
     const earlierSteps = Array.isArray(payload.steps) ? payload.steps : [];
     const curSteps = (activeWs && activeWs.__cascadeId === cascadeId && Array.isArray(activeWs.__steps))
       ? activeWs.__steps
@@ -2266,21 +2323,18 @@ async function loadEarlierSteps(cascadeId) {
       saveStreamResumeState(cascadeId, cachedResume.rev, mergedSteps, cachedResume.messages, updatedWin);
     }
 
-    // Capture the exact visual anchor element currently near top of viewport before prepending
+    // Capture the exact visual anchor element currently near top of viewport before prepending (O(log N) binary search)
     const streamRect = streamEl.getBoundingClientRect();
     let anchorSelector = "";
     let anchorPrevTop = 0;
-    const candidateRows = streamEl.querySelectorAll(".message-row[data-step-idx], .message-row[data-msg-id], .message-row");
-    for (let i = 0; i < candidateRows.length; i++) {
-      const r = candidateRows[i].getBoundingClientRect();
-      if (r.bottom > streamRect.top + 8) {
-        const stepAttr = candidateRows[i].getAttribute("data-step-idx");
-        const idAttr = candidateRows[i].getAttribute("data-msg-id");
-        if (stepAttr) anchorSelector = `.message-row[data-step-idx="${CSS.escape(stepAttr)}"]`;
-        else if (idAttr) anchorSelector = `.message-row[data-msg-id="${CSS.escape(idAttr)}"]`;
-        anchorPrevTop = r.top;
-        break;
-      }
+    const candidateRows = streamEl.querySelectorAll(".message-row[data-step-index], .message-row[id], .message-row");
+    const anchorHit = findFirstVisibleMessageRow(candidateRows, streamRect.top + 8);
+    if (anchorHit) {
+      const stepAttr = anchorHit.row.getAttribute("data-step-index");
+      const idAttr = anchorHit.row.id || anchorHit.row.getAttribute("data-msg-id");
+      if (idAttr) anchorSelector = `#${CSS.escape(idAttr)}`;
+      else if (stepAttr) anchorSelector = `.message-row[data-step-index="${CSS.escape(stepAttr)}"]`;
+      anchorPrevTop = anchorHit.rect.top;
     }
     const prevScrollHeight = streamEl.scrollHeight;
     const prevScrollTop = streamEl.scrollTop;
@@ -2494,8 +2548,8 @@ async function connectStreamWs(cascadeId, opts = {}) {
   } else if (activeWs && activeWs.__cascadeId === cascadeId && (activeWs.readyState === WebSocket.OPEN || activeWs.readyState === WebSocket.CONNECTING)) {
     return;
   }
-  const mySeq = ++streamWsSeq;
   closeActiveWs();
+  const mySeq = ++streamWsSeq;
 
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const webLangTag = window.AIAssist?.getTargetLangTag?.() || navigator.language || "";
@@ -2522,7 +2576,7 @@ async function connectStreamWs(cascadeId, opts = {}) {
 
   // Abort if active cascade changed or another connectStreamWs superseded us during ticket exchange
   if (mySeq !== streamWsSeq || activeCascadeId !== cascadeId) return;
-  closeActiveWs();
+  closeActiveWs(false, { bumpSeq: false });
 
   try {
     const ws = new WebSocket(wsUrl);
@@ -2747,6 +2801,7 @@ async function loadChat(cascadeId, isBackgroundPoll = false) {
 
   try {
     const data = await rpc("GetCascadeTrajectory", { cascadeId });
+    if (activeCascadeId !== cascadeId) return;
     setChatSyncPillState("live");
     const traj = data.trajectory || {};
     const steps = traj.steps || [];
@@ -3169,6 +3224,7 @@ function syncFocusElapsedTimers() {
     return;
   }
   const updateAll = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     const nodes = document.querySelectorAll(".focus-elapsed-timer[data-started-at]");
     if (!nodes.length) {
       if (_focusElapsedIntervalId) {
@@ -3950,6 +4006,24 @@ function setMessageRawMarkdown(id, rawText) {
     if (oldest !== undefined) messageRawMarkdownStore.delete(oldest);
   }
   messageRawMarkdownStore.set(id, text);
+}
+
+function clearChatMemoryCaches() {
+  lazyStepMarkdownStore.clear();
+  messageRawMarkdownStore.clear();
+  if (typeof chatScrollBookmarks !== "undefined" && chatScrollBookmarks?.clear) chatScrollBookmarks.clear();
+  if (typeof delta2FallbackCascades !== "undefined" && delta2FallbackCascades?.clear) delta2FallbackCascades.clear();
+  if (typeof scheduledTaskCascadeMap !== "undefined" && scheduledTaskCascadeMap?.clear) scheduledTaskCascadeMap.clear();
+  if (typeof pendingOptimisticSendsByCascade !== "undefined" && pendingOptimisticSendsByCascade?.clear) pendingOptimisticSendsByCascade.clear();
+  if (typeof recentlyDeliveredUserMsgByCascade !== "undefined") {
+    for (const entry of recentlyDeliveredUserMsgByCascade.values()) {
+      if (entry?.timer) clearTimeout(entry.timer);
+    }
+    recentlyDeliveredUserMsgByCascade.clear();
+  }
+}
+if (typeof window !== "undefined") {
+  window.clearChatMemoryCaches = clearChatMemoryCaches;
 }
 
 function getMessageRawMarkdown(rowOrId) {
@@ -5577,13 +5651,15 @@ function patchAgentBodyHtml(bodyEl, bodyHtml, streamingParts = null) {
 }
 
 function scheduleRenderMessages(steps, isRunning = false) {
-  pendingRenderData = { steps, isRunning };
+  const targetCascadeId = activeCascadeId;
+  pendingRenderData = { steps, isRunning, cascadeId: targetCascadeId };
   if (!pendingRenderRaf) {
     pendingRenderRaf = requestAnimationFrame(() => {
       pendingRenderRaf = null;
-      if (pendingRenderData) {
-        renderMessages(pendingRenderData.steps, pendingRenderData.isRunning);
-        pendingRenderData = null;
+      const queued = pendingRenderData;
+      pendingRenderData = null;
+      if (queued && queued.cascadeId === activeCascadeId) {
+        renderMessages(queued.steps, queued.isRunning);
       }
     });
   }
@@ -6079,16 +6155,30 @@ function renderMessages(steps, isRunning = false, options = null) {
             }
 
             if (item.text && isRunning && isLastItem && typeof getStreamingMarkdownParts === "function") {
+              delete existingEl.dataset.mgyManualTrState;
               const parts = getStreamingMarkdownParts(item.text);
               patchAgentBodyHtml(bodyEl, parts.fullHtml, parts);
               if (parts.fullHtml.includes("agent-embed-card")) {
                 existingEl.classList.add("has-live-embed");
               }
             } else {
-              const bodyHtml = item.text ? getCachedMarkdown(item.text, { streaming: false }) : '<span style="color:var(--text-muted);">执行中...</span>';
+              let renderedMarkdown = item.text || "";
+              if (existingEl.dataset.mgyManualTrState === "translated" && item.text) {
+                const trMsgId = existingEl.id || existingEl.getAttribute("data-step-index") || "";
+                const cachedTr = window.AIAssist?.getCachedManualAgentReply?.(trMsgId, item.text);
+                if (cachedTr) {
+                  renderedMarkdown = cachedTr;
+                } else {
+                  delete existingEl.dataset.mgyManualTrState;
+                }
+              }
+              const bodyHtml = renderedMarkdown ? getCachedMarkdown(renderedMarkdown, { streaming: false }) : '<span style="color:var(--text-muted);">执行中...</span>';
               patchAgentBodyHtml(bodyEl, bodyHtml);
               if (bodyHtml.includes("agent-embed-card")) {
                 existingEl.classList.add("has-live-embed");
+              }
+              if (typeof syncTranslateReplyActionButton === "function") {
+                syncTranslateReplyActionButton(existingEl);
               }
             }
 
@@ -6223,7 +6313,9 @@ function renderMessages(steps, isRunning = false, options = null) {
       window.V233?.hydrateChatPRPills?.(root);
     }
   }
-  window.V233?.applyBranchDecorations?.(streamEl, activeCascadeId);
+  if (hasDOMChanges || isSessionSwitch) {
+    window.V233?.applyBranchDecorations?.(streamEl, activeCascadeId);
+  }
 
   // Skip auto-scroll adjustments when prepending earlier history steps so scrollTop stays anchored
   if (preserveScrollOnPrepend) {
@@ -8114,7 +8206,7 @@ const WebVoiceCallManager = {
   FAILURE_REASON_RELAY_DISABLED: 100,
 
   async startCall() {
-    if (this.isInCall) {
+    if (this.isInCall || this.isStarting) {
       this.endCall();
       return;
     }
@@ -8122,10 +8214,12 @@ const WebVoiceCallManager = {
       showToast("当前后端未开启实时语音（如 agy CLI 模式），长按麦克风仍可使用流式语音听写。", 4500);
       return;
     }
+    this.isStarting = true;
+    const callSeq = (this._callSeq = (this._callSeq || 0) + 1);
     this.initUI();
 
     try {
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           channelCount: 1,
           sampleRate: 16000,
@@ -8134,7 +8228,13 @@ const WebVoiceCallManager = {
           autoGainControl: false
         }
       });
+      if (this._callSeq !== callSeq || !this.isStarting) {
+        try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        return;
+      }
+      this.mediaStream = stream;
     } catch (err) {
+      if (this._callSeq === callSeq) this.isStarting = false;
       showToast("需要麦克风权限才能开启实时语音对话");
       return;
     }
@@ -8160,12 +8260,20 @@ const WebVoiceCallManager = {
           body: JSON.stringify(createPayload)
         });
         const data = await res.json();
+        if (this._callSeq !== callSeq || !this.isStarting) {
+          this.cleanupMedia();
+          return;
+        }
         if (data && data.cascadeId) {
           targetCascadeId = data.cascadeId;
           const draftPermMode = window.Phase3?.localDraftPermissionMode || null;
           if (draftPermMode && window.Phase3?.applyDraftPermissionToCascade) {
             await window.Phase3.applyDraftPermissionToCascade(targetCascadeId, draftPermMode);
             window.Phase3.localDraftPermissionMode = null;
+          }
+          if (this._callSeq !== callSeq || !this.isStarting) {
+            this.cleanupMedia();
+            return;
           }
           if (draft && draft.draftScopeKey && window.MgyDraftsSync) {
             window.MgyDraftsSync.deleteDraft(draft.draftScopeKey, { reason: "sent", force: true });
@@ -8179,12 +8287,19 @@ const WebVoiceCallManager = {
           connectStreamWs(targetCascadeId);
         }
       } catch (e) {
+        if (this._callSeq === callSeq) this.isStarting = false;
         showToast("无法创建语音会话");
         this.cleanupMedia();
         return;
       }
     }
 
+    if (this._callSeq !== callSeq || !this.isStarting) {
+      this.cleanupMedia();
+      return;
+    }
+
+    this.isStarting = false;
     this.isInCall = true;
     this.callState = "connecting";
     this.isMicMuted = false;
@@ -8195,6 +8310,10 @@ const WebVoiceCallManager = {
     this.renderCard();
     updateChatControls(isCascadeRunning(activeCascadeId), null, false);
 
+    if (this.durationTimer) {
+      clearInterval(this.durationTimer);
+      this.durationTimer = null;
+    }
     this.durationTimer = setInterval(() => this.updateTimerUI(), 500);
 
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -8209,9 +8328,17 @@ const WebVoiceCallManager = {
       }
     } catch (_) {}
 
-    if (!this.isInCall) return;
+    if (!this.isInCall || this._callSeq !== callSeq) return;
 
-    const ws = new WebSocket(wsUrl, ["jetski-voice-proto"]);
+    let ws;
+    try {
+      ws = new WebSocket(wsUrl, ["jetski-voice-proto"]);
+    } catch (_) {
+      showToast("实时语音连接断开");
+      this.endCall();
+      this.showTroubleshootBubble();
+      return;
+    }
     ws.binaryType = "arraybuffer";
     this.ws = ws;
 
@@ -8267,6 +8394,8 @@ const WebVoiceCallManager = {
   },
 
   endCall() {
+    this._callSeq = (this._callSeq || 0) + 1;
+    this.isStarting = false;
     this.isInCall = false;
     this.callState = "idle";
     this.isAgentSpeaking = false;
@@ -8283,8 +8412,13 @@ const WebVoiceCallManager = {
       this.agentSpeakingTimer = null;
     }
     if (this.ws) {
-      try { this.ws.close(1000, "Hang up"); } catch (_) {}
+      const oldWs = this.ws;
       this.ws = null;
+      oldWs.onopen = null;
+      oldWs.onmessage = null;
+      oldWs.onerror = null;
+      oldWs.onclose = null;
+      try { oldWs.close(1000, "Hang up"); } catch (_) {}
     }
     this.cleanupMedia();
     const card = document.getElementById("voice-call-card");

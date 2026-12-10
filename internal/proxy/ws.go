@@ -442,6 +442,9 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		upstreamPort, upstreamToken = p.ActiveUpstream()
 	}
 	if upstreamPort <= 0 {
+		upstreamPort, upstreamToken, _ = p.ensureActiveUpstream(r.Context())
+	}
+	if upstreamPort <= 0 {
 		http.Error(w, "Antigravity language_server unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -502,6 +505,7 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	upstreamConn, resp, err := dialer.DialContext(r.Context(), upstreamURL, reqHeader)
 	if err != nil {
 		slog.Warn(fmt.Sprintf("[WS] Upstream dial failed (%s)", upstreamURL), "err", err)
+		p.triggerBackgroundRescanOnUpstreamError(upstreamPort)
 		if resp != nil {
 			if resp.Body != nil {
 				drainResponseBody(resp.Body)
@@ -828,8 +832,9 @@ func (p *Proxy) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				raw := peekBuf.Bytes()
 				if bytes.Contains(raw, []byte("FILE_TYPE_")) {
 					norm := normalizeFileTypes(raw)
+					writeErr := clientWriter.WriteMessage(msgType, norm)
 					PutLargeBuffer(peekBuf)
-					if writeErr := clientWriter.WriteMessage(msgType, norm); writeErr != nil {
+					if writeErr != nil {
 						break
 					}
 					continue
@@ -1094,6 +1099,14 @@ func encodeVoiceSessionFailedFrame(failureReason int, message string) []byte {
 
 // handleVoiceHealth proxies GET /voice/health to the active Antigravity language_server.
 func (p *Proxy) handleVoiceHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := validateUpstreamProxySubpath(r.URL, "/voice/"); !ok {
+		http.Error(w, "Invalid voice path", http.StatusBadRequest)
+		return
+	}
 	p.mu.RLock()
 	rp := p.activeProxy
 	p.mu.RUnlock()
@@ -1104,7 +1117,10 @@ func (p *Proxy) handleVoiceHealth(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"ready":false,"state":"unavailable"}`))
 		return
 	}
-	rp.ServeHTTP(w, r)
+	fwdReq := r.Clone(r.Context())
+	fwdReq.URL.Path = "/voice/health"
+	fwdReq.URL.RawPath = ""
+	rp.ServeHTTP(w, fwdReq)
 }
 
 var (
@@ -1160,8 +1176,12 @@ func (p *Proxy) HandleVoiceWebSocket(w http.ResponseWriter, r *http.Request) {
 		reqHeader.Set("x-codeium-csrf-token", token)
 	}
 
-	upstreamConn, resp, err := dialer.Dial(upstreamURL, reqHeader)
+	upstreamConn, resp, err := dialer.DialContext(r.Context(), upstreamURL, reqHeader)
 	if err != nil {
+		if resp != nil && resp.Body != nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+			_ = resp.Body.Close()
+		}
 		if resp != nil && resp.StatusCode == http.StatusNotFound {
 			p.markVoiceRelayDisabled()
 			slog.Warn(fmt.Sprintf("[VoiceWS] Upstream /voice/ws returned 404 (%s): real-time voice relay is disabled on this backend (e.g. agy CLI remote-control serve); use streaming voice dictation instead", upstreamURL))

@@ -37,15 +37,16 @@ func (p *Proxy) CancelCascadeStepContext(ctx context.Context, cascadeID string, 
 	}
 
 	buf := GetSmallBuffer()
-	defer PutSmallBuffer(buf)
 	buf.WriteString(`{"cascadeId":`)
 	buf.WriteString(strconv.Quote(cascadeID))
 	buf.WriteString(`,"stepIndices":[`)
 	buf.WriteString(strconv.Itoa(stepIndex))
 	buf.WriteString(`]}`)
+	payload := append([]byte(nil), buf.Bytes()...)
+	PutSmallBuffer(buf)
 
 	url := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/CancelCascadeSteps", port)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, buf)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -377,15 +378,28 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 		cascadeID string
 		modTime   time.Time
 	}
-	var candidates []historicalCandidate
 	defaultTrajCache.loadedCascadesMu.Lock()
+	if defaultTrajCache.lastSyncedPort != port {
+		defaultTrajCache.loadedCascadesMu.Unlock()
+		return nil
+	}
+	alreadyLoaded := make(map[string]bool, len(defaultTrajCache.loadedCascades))
+	for k, v := range defaultTrajCache.loadedCascades {
+		if v {
+			alreadyLoaded[k] = true
+		}
+	}
+	defaultTrajCache.loadedCascadesMu.Unlock()
+
+	var candidates []historicalCandidate
+	var preSkipped []string
 	for _, entry := range entries {
 		name := entry.Name()
 		if !strings.HasSuffix(name, ".db") {
 			continue
 		}
 		cascadeID := strings.TrimSuffix(name, ".db")
-		if defaultTrajCache.loadedCascades[cascadeID] || IsDeletedCascade(cascadeID) {
+		if alreadyLoaded[cascadeID] || IsDeletedCascade(cascadeID) {
 			continue
 		}
 
@@ -393,7 +407,7 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 		// budget and starve active conversations in other workspaces. Archived sessions still appear
 		// via JetboxSubscribeToSummaries and load on demand via LoadTrajectory when opened.
 		if archived, found := readAnnotationArchived(cascadeID); found && archived {
-			defaultTrajCache.loadedCascades[cascadeID] = true
+			preSkipped = append(preSkipped, cascadeID)
 			continue
 		}
 
@@ -409,7 +423,7 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 		// Empty session schemas are exactly 48KB (49152 bytes) with 0 steps.
 		// If older than 15 minutes and <= 49152 bytes, skip loading old empty drafts.
 		if info.Size() <= 49152 && time.Since(info.ModTime()) > 15*time.Minute {
-			defaultTrajCache.loadedCascades[cascadeID] = true
+			preSkipped = append(preSkipped, cascadeID)
 			continue
 		}
 
@@ -418,7 +432,18 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 			modTime:   info.ModTime(),
 		})
 	}
-	defaultTrajCache.loadedCascadesMu.Unlock()
+	if len(preSkipped) > 0 {
+		defaultTrajCache.loadedCascadesMu.Lock()
+		if defaultTrajCache.lastSyncedPort == port {
+			if defaultTrajCache.loadedCascades == nil {
+				defaultTrajCache.loadedCascades = make(map[string]bool)
+			}
+			for _, cid := range preSkipped {
+				defaultTrajCache.loadedCascades[cid] = true
+			}
+		}
+		defaultTrajCache.loadedCascadesMu.Unlock()
+	}
 
 	if len(candidates) == 0 {
 		return nil
@@ -438,8 +463,13 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 		// Mark deferred older sessions as processed for this port so repeated calls do not keep
 		// loading older batches; opening any of them still triggers on-demand LoadTrajectory.
 		defaultTrajCache.loadedCascadesMu.Lock()
-		for _, s := range skipped {
-			defaultTrajCache.loadedCascades[s.cascadeID] = true
+		if defaultTrajCache.lastSyncedPort == port {
+			if defaultTrajCache.loadedCascades == nil {
+				defaultTrajCache.loadedCascades = make(map[string]bool)
+			}
+			for _, s := range skipped {
+				defaultTrajCache.loadedCascades[s.cascadeID] = true
+			}
 		}
 		defaultTrajCache.loadedCascadesMu.Unlock()
 		slog.Info("[Proxy] Capping eager historical trajectory sync to newest sessions; older sessions load on demand",
@@ -493,8 +523,13 @@ func (p *Proxy) SyncHistoricalTrajectories(port int, token string) error {
 
 	// Batch-write all successes under a single lock acquisition instead of per-item locking.
 	defaultTrajCache.loadedCascadesMu.Lock()
-	for cid := range successCh {
-		defaultTrajCache.loadedCascades[cid] = true
+	if defaultTrajCache.lastSyncedPort == port {
+		if defaultTrajCache.loadedCascades == nil {
+			defaultTrajCache.loadedCascades = make(map[string]bool)
+		}
+		for cid := range successCh {
+			defaultTrajCache.loadedCascades[cid] = true
+		}
 	}
 	defaultTrajCache.loadedCascadesMu.Unlock()
 
@@ -676,6 +711,7 @@ func (p *Proxy) fetchUpstreamTrajectoryWithMaxAgeContext(ctx context.Context, ca
 	defaultTrajCache.trajCacheMu.RLock()
 	if cached, ok := defaultTrajCache.trajCache[cascadeID]; ok && cached.port == port {
 		if time.Since(cached.fetchedAt) < maxAge {
+			cached.touch(time.Now())
 			defaultTrajCache.trajCacheMu.RUnlock()
 			return cached.data, nil
 		}
@@ -722,8 +758,8 @@ var (
 	// maxRawTrajectoryCacheBytes bounds how large a raw GetCascadeTrajectory JSON payload
 	// may be preserved verbatim in trajCache for zero-overhead desktop RPC replay.
 	// Payloads larger than this threshold are decoded via streaming step-by-step JSON parsing
-	// so multi-tens-of-MB sessions never allocate a single contiguous raw JSON buffer.
-	maxRawTrajectoryCacheBytes int64 = 8 * 1024 * 1024
+	// so multi-MB sessions never allocate a single contiguous raw JSON buffer.
+	maxRawTrajectoryCacheBytes int64 = 2 * 1024 * 1024
 
 	// maxUpstreamTrajectoryBytes is the safety ceiling for streaming a single local
 	// language_server GetCascadeTrajectory response (overrideable via MGY_MAX_UPSTREAM_TRAJECTORY_BYTES).
@@ -1272,8 +1308,9 @@ func (p *Proxy) fetchCloudTrajectoryFallback(
 			if prev, ok := defaultTrajCache.trajCache[cascadeID]; ok && prev != nil {
 				prevParseCache = prev.parseCache
 			}
-			defaultTrajCache.trajCache[cascadeID] = &trajectoryCacheEntry{
-				fetchedAt:          time.Now(),
+			now := time.Now()
+			entry := &trajectoryCacheEntry{
+				fetchedAt:          now,
 				port:               port,
 				data:               &data,
 				rawJSON:            preservedRaw,
@@ -1283,7 +1320,10 @@ func (p *Proxy) fetchCloudTrajectoryFallback(
 				stepLightHashes:    stepLightHashes,
 				parseCache:         prevParseCache,
 			}
-			defaultTrajCache.evictTrajCacheLocked()
+			entry.touch(now)
+			entry.estimatedBytes = estimateTrajectoryEntryBytes(entry)
+			defaultTrajCache.trajCache[cascadeID] = entry
+			defaultTrajCache.evictTrajCacheLockedKeep(cascadeID)
 		}
 		defaultTrajCache.trajCacheMu.Unlock()
 	}
@@ -1415,7 +1455,7 @@ func (p *Proxy) tryIncrementalTrajectoryPatch(
 				nextLiveStatus = cur.liveStatus
 			}
 		}
-		defaultTrajCache.trajCache[cascadeID] = &trajectoryCacheEntry{
+		entry := &trajectoryCacheEntry{
 			fetchedAt:          nextFetchedAt,
 			port:               port,
 			data:               &nextData,
@@ -1428,7 +1468,10 @@ func (p *Proxy) tryIncrementalTrajectoryPatch(
 			stepLightHashes:    nextLightHashes,
 			parseCache:         prevParseCache,
 		}
-		defaultTrajCache.evictTrajCacheLocked()
+		entry.touch(time.Now())
+		entry.estimatedBytes = estimateTrajectoryEntryBytes(entry)
+		defaultTrajCache.trajCache[cascadeID] = entry
+		defaultTrajCache.evictTrajCacheLockedKeep(cascadeID)
 	}
 	defaultTrajCache.trajCacheMu.Unlock()
 
@@ -1464,13 +1507,14 @@ func (p *Proxy) fetchUpstreamTrajectoryUncached(ctx context.Context, cascadeID s
 	}
 
 	buf := GetSmallBuffer()
-	defer PutSmallBuffer(buf)
 	buf.WriteString(`{"cascadeId":`)
 	buf.WriteString(strconv.Quote(cascadeID))
 	buf.WriteString(`}`)
+	payload := append([]byte(nil), buf.Bytes()...)
+	PutSmallBuffer(buf)
 	url := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetCascadeTrajectory", port)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, buf)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -1595,8 +1639,9 @@ func (p *Proxy) fetchUpstreamTrajectoryUncached(ctx context.Context, cascadeID s
 			if prev, ok := defaultTrajCache.trajCache[cascadeID]; ok && prev != nil {
 				prevParseCache = prev.parseCache
 			}
-			defaultTrajCache.trajCache[cascadeID] = &trajectoryCacheEntry{
-				fetchedAt:          time.Now(),
+			now := time.Now()
+			entry := &trajectoryCacheEntry{
+				fetchedAt:          now,
 				port:               port,
 				data:               &data,
 				rawJSON:            preservedRaw,
@@ -1606,7 +1651,10 @@ func (p *Proxy) fetchUpstreamTrajectoryUncached(ctx context.Context, cascadeID s
 				stepLightHashes:    stepLightHashes,
 				parseCache:         prevParseCache,
 			}
-			defaultTrajCache.evictTrajCacheLocked()
+			entry.touch(now)
+			entry.estimatedBytes = estimateTrajectoryEntryBytes(entry)
+			defaultTrajCache.trajCache[cascadeID] = entry
+			defaultTrajCache.evictTrajCacheLockedKeep(cascadeID)
 		}
 		defaultTrajCache.trajCacheMu.Unlock()
 	}
@@ -1694,7 +1742,6 @@ func (p *Proxy) fetchUpstreamTrajectoryStepsPage(
 	trajectoryVerbosity string,
 ) ([]TrajectoryStep, error) {
 	buf := GetSmallBuffer()
-	defer PutSmallBuffer(buf)
 	buf.WriteString(`{"cascadeId":`)
 	buf.WriteString(strconv.Quote(cascadeID))
 	buf.WriteString(`,"stepOffset":`)
@@ -1704,9 +1751,11 @@ func (p *Proxy) fetchUpstreamTrajectoryStepsPage(
 		buf.WriteString(strconv.Quote(trajectoryVerbosity))
 	}
 	buf.WriteString(`}`)
+	payload := append([]byte(nil), buf.Bytes()...)
+	PutSmallBuffer(buf)
 
 	url := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetCascadeTrajectorySteps", port)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, buf)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -1823,6 +1872,7 @@ func (p *Proxy) ParseTrajectoryDetailsCached(rawResp *upstreamTrajectoryResp) Tr
 		defaultTrajCache.trajCacheMu.RLock()
 		if cached, ok := defaultTrajCache.trajCache[cid]; ok && cached != nil && cached.data == rawResp {
 			if cached.parsed != nil && cached.parsedSig == sig {
+				cached.touch(time.Now())
 				cp := *cached.parsed
 				defaultTrajCache.trajCacheMu.RUnlock()
 				cp.ProceedDismissed = cp.CanProceed && IsProceedDismissed(cp.CascadeID, cp.TotalSteps)
@@ -1853,6 +1903,9 @@ func (p *Proxy) ParseTrajectoryDetailsCached(rawResp *upstreamTrajectoryResp) Tr
 			if nextParseCache != nil {
 				cached.parseCache = nextParseCache
 			}
+			cached.touch(time.Now())
+			cached.estimatedBytes = estimateTrajectoryEntryBytes(cached)
+			defaultTrajCache.evictTrajCacheLockedKeep(cid)
 		}
 		defaultTrajCache.trajCacheMu.Unlock()
 		if rawResp.NumTotalSteps > 0 || len(rawResp.Trajectory.Steps) > 0 || details.HasError || details.PendingInteraction != nil {
@@ -2463,15 +2516,16 @@ func (p *Proxy) fetchUpstreamGeneratorMetadataContext(ctx context.Context, casca
 
 	doQuery := func(offset int) (*ContextMeterItem, generatorMetaSummary, bool) {
 		buf := GetSmallBuffer()
-		defer PutSmallBuffer(buf)
 		buf.WriteString(`{"cascadeId":`)
 		buf.WriteString(strconv.Quote(cascadeID))
 		buf.WriteString(`,"generatorMetadataOffset":`)
 		buf.WriteString(strconv.Itoa(offset))
 		buf.WriteString(`,"includeMessages":false}`)
+		payload := append([]byte(nil), buf.Bytes()...)
+		PutSmallBuffer(buf)
 
 		url := fmt.Sprintf("https://127.0.0.1:%d/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata", port)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, buf)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 		if err != nil {
 			return nil, generatorMetaSummary{}, false
 		}

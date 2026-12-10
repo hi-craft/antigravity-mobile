@@ -1,6 +1,7 @@
 package cockpit
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -16,12 +17,18 @@ const (
 	sqliteMagicHeader    = "SQLite format 3\x00"
 	walMagicLE           = 0x377f0682
 	walMagicBE           = 0x377f0683
-	maxSQLitePayload     = 16 << 20  // 16 MiB safety cap per row
-	maxSQLitePages       = 1 << 20   // 1M pages guard
+	maxSQLitePayload     = 16 << 20 // 16 MiB safety cap per row
+	maxSQLitePages       = 1 << 20  // 1M pages guard
 	maxOverflowHops      = 65536
-	maxCachedSQLitePages = 4096      // ~16 MiB cap per short-lived reader handle
-	maxContiguousWALRead = 256 << 20 // 256 MiB cap for single-read contiguous WAL load
+	maxSQLiteBTreeDepth  = 64   // guards against stack overflow on corrupt deep interior chains
+	maxCachedSQLitePages = 4096 // ~16 MiB cap per short-lived reader handle
+	walStreamReadBufSize = 256 << 10
 )
+
+// maxContiguousWALRead caps single-buffer WAL loading so multi-tens-of-MiB active conversation
+// WAL files stream through a 256 KiB buffer and deduplicate overwritten pages instead of
+// allocating 30-60 MiB contiguous heap slices on every poll.
+var maxContiguousWALRead int64 = 4 << 20
 
 var errSQLiteStopWalk = errors.New("sqlite stop btree walk")
 
@@ -175,9 +182,11 @@ func loadSQLiteWALPages(walPath string, expectedPageSize int) map[uint32][]byte 
 		return parseSQLiteWALBuffer(walBuf, expectedPageSize)
 	}
 
-	// Fallback streaming path for unusually large (>256 MiB) WAL files.
+	// Streaming path for larger WAL files (>4 MiB): sequential buffered read + page buffer reuse
+	// keeps peak heap proportional to unique committed pages rather than raw WAL file size.
+	br := bufio.NewReaderSize(f, walStreamReadBufSize)
 	var hdr [32]byte
-	if _, err := f.ReadAt(hdr[:], 0); err != nil {
+	if _, err := io.ReadFull(br, hdr[:]); err != nil {
 		return nil
 	}
 	bigEndian, salt1, salt2, s0, s1, ok := parseSQLiteWALHeader(hdr[:], expectedPageSize)
@@ -186,10 +195,11 @@ func loadSQLiteWALPages(walPath string, expectedPageSize int) map[uint32][]byte 
 	}
 	committed := make(map[uint32][]byte)
 	pending := make(map[uint32][]byte)
+	var freePages [][]byte
 	frameBuf := make([]byte, frameSize)
 
 	for offset := int64(32); offset+frameSize <= st.Size(); offset += frameSize {
-		if _, err := f.ReadAt(frameBuf, offset); err != nil {
+		if _, err := io.ReadFull(br, frameBuf); err != nil {
 			break
 		}
 		fSalt1 := binary.BigEndian.Uint32(frameBuf[8:12])
@@ -206,11 +216,23 @@ func loadSQLiteWALPages(walPath string, expectedPageSize int) map[uint32][]byte 
 		}
 		pageNum := binary.BigEndian.Uint32(frameBuf[0:4])
 		dbSizeAfterCommit := binary.BigEndian.Uint32(frameBuf[4:8])
-		pageCopy := make([]byte, expectedPageSize)
+		pageCopy, exists := pending[pageNum]
+		if !exists {
+			if n := len(freePages); n > 0 {
+				pageCopy = freePages[n-1]
+				freePages[n-1] = nil
+				freePages = freePages[:n-1]
+			} else {
+				pageCopy = make([]byte, expectedPageSize)
+			}
+			pending[pageNum] = pageCopy
+		}
 		copy(pageCopy, frameBuf[24:])
-		pending[pageNum] = pageCopy
 		if dbSizeAfterCommit > 0 {
 			for pNum, pBytes := range pending {
+				if prev, hadPrev := committed[pNum]; hadPrev {
+					freePages = append(freePages, prev)
+				}
 				committed[pNum] = pBytes
 			}
 			clear(pending)
@@ -409,11 +431,11 @@ func sqliteSerialTypeSize(st uint64) (int, bool) {
 	case 10, 11:
 		return 0, false
 	default:
-		n := int((st - 12) / 2)
-		if n < 0 {
+		nU64 := (st - 12) / 2
+		if nU64 > math.MaxInt {
 			return 0, false
 		}
-		return n, true
+		return int(nU64), true
 	}
 }
 
@@ -450,7 +472,7 @@ func decodeSQLiteRecordProjected(payload []byte, needed []bool) ([]any, error) {
 		st := serialTypes[i]
 		if needed != nil && !needed[i] {
 			n, valid := sqliteSerialTypeSize(st)
-			if !valid || valPos+n > len(payload) {
+			if !valid || n < 0 || n > len(payload)-valPos {
 				return nil, fmt.Errorf("invalid/truncated skipped serial type %d", st)
 			}
 			valPos += n
@@ -520,10 +542,11 @@ func decodeSQLiteRecordProjected(payload []byte, needed []bool) ([]any, error) {
 			return nil, fmt.Errorf("reserved serial type %d", st)
 		default:
 			if st >= 12 {
-				n := int((st - 12) / 2)
-				if n < 0 || valPos+n > len(payload) {
+				nU64 := (st - 12) / 2
+				if nU64 > uint64(len(payload)-valPos) {
 					return nil, errors.New("truncated blob/text column")
 				}
+				n := int(nU64)
 				if st%2 == 0 {
 					b := make([]byte, n)
 					copy(b, payload[valPos:valPos+n])
@@ -543,6 +566,13 @@ func (db *pureSQLiteDB) walkTableBTree(pageNum uint32, visited map[uint32]bool, 
 }
 
 func (db *pureSQLiteDB) walkTableBTreeProjected(pageNum uint32, visited map[uint32]bool, neededCols []bool, onRow func(sqliteRow) error) error {
+	return db.walkTableBTreeProjectedDepth(pageNum, visited, neededCols, 0, onRow)
+}
+
+func (db *pureSQLiteDB) walkTableBTreeProjectedDepth(pageNum uint32, visited map[uint32]bool, neededCols []bool, depth int, onRow func(sqliteRow) error) error {
+	if depth > maxSQLiteBTreeDepth {
+		return errors.New("sqlite btree depth limit exceeded")
+	}
 	if visited[pageNum] {
 		return errors.New("sqlite btree cycle detected")
 	}
@@ -577,11 +607,11 @@ func (db *pureSQLiteDB) walkTableBTreeProjected(pageNum uint32, visited map[uint
 				return errors.New("interior cell out of bounds")
 			}
 			leftChild := binary.BigEndian.Uint32(page[cellOff : cellOff+4])
-			if err := db.walkTableBTreeProjected(leftChild, visited, neededCols, onRow); err != nil {
+			if err := db.walkTableBTreeProjectedDepth(leftChild, visited, neededCols, depth+1, onRow); err != nil {
 				return err
 			}
 		}
-		return db.walkTableBTreeProjected(rightMost, visited, neededCols, onRow)
+		return db.walkTableBTreeProjectedDepth(rightMost, visited, neededCols, depth+1, onRow)
 
 	case 0x0d: // Table B-Tree Leaf Page
 		if hdrOff+8+cellCount*2 > len(page) {
@@ -651,11 +681,12 @@ func matchSQLiteInlineFirstCol(inline []byte, targetKey string) (matched bool, d
 		// Column 0 is NULL/int/float -> cannot equal non-empty string key.
 		return false, true
 	}
-	keyLen := int((st0 - 12) / 2)
 	hdrEnd := int(hdrSizeU64)
-	if keyLen < 0 || hdrEnd+keyLen > len(inline) {
+	keyLenU64 := (st0 - 12) / 2
+	if keyLenU64 > uint64(len(inline)-hdrEnd) {
 		return false, false
 	}
+	keyLen := int(keyLenU64)
 	if keyLen != len(targetKey) {
 		return false, true
 	}
@@ -678,6 +709,13 @@ func (db *pureSQLiteDB) inlinePayloadLen(payloadLen uint64) int {
 }
 
 func (db *pureSQLiteDB) lookupItemTableKeyBTree(pageNum uint32, visited map[uint32]bool, keyCol, valCol int, needed []bool, targetKey string) ([]byte, bool, error) {
+	return db.lookupItemTableKeyBTreeDepth(pageNum, visited, keyCol, valCol, needed, targetKey, 0)
+}
+
+func (db *pureSQLiteDB) lookupItemTableKeyBTreeDepth(pageNum uint32, visited map[uint32]bool, keyCol, valCol int, needed []bool, targetKey string, depth int) ([]byte, bool, error) {
+	if depth > maxSQLiteBTreeDepth {
+		return nil, false, errors.New("sqlite btree depth limit exceeded")
+	}
 	if visited[pageNum] {
 		return nil, false, errors.New("sqlite btree cycle detected")
 	}
@@ -712,12 +750,12 @@ func (db *pureSQLiteDB) lookupItemTableKeyBTree(pageNum uint32, visited map[uint
 				return nil, false, errors.New("interior cell out of bounds")
 			}
 			leftChild := binary.BigEndian.Uint32(page[cellOff : cellOff+4])
-			val, found, err := db.lookupItemTableKeyBTree(leftChild, visited, keyCol, valCol, needed, targetKey)
+			val, found, err := db.lookupItemTableKeyBTreeDepth(leftChild, visited, keyCol, valCol, needed, targetKey, depth+1)
 			if err != nil || found {
 				return val, found, err
 			}
 		}
-		return db.lookupItemTableKeyBTree(rightMost, visited, keyCol, valCol, needed, targetKey)
+		return db.lookupItemTableKeyBTreeDepth(rightMost, visited, keyCol, valCol, needed, targetKey, depth+1)
 
 	case 0x0d:
 		if hdrOff+8+cellCount*2 > len(page) {

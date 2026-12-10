@@ -1321,6 +1321,11 @@ fun ChatScreen(
     var pendingForkStepIndex by remember { mutableStateOf<Int?>(null) }
     var showSharedBranchContext by remember(cascadeId) { mutableStateOf(false) }
     var selectedGitHubPRUrl by remember { mutableStateOf<String?>(null) }
+    var pendingExternalLink by remember(cascadeId, effectiveCascadeId) { mutableStateOf<PendingExternalLinkAction?>(null) }
+    var pendingExternalLinkFromModal by remember(cascadeId, effectiveCascadeId) { mutableStateOf(false) }
+    var textCopiedHintVisible by remember(cascadeId, effectiveCascadeId) { mutableStateOf(false) }
+    var textCopiedHintMessage by remember(cascadeId, effectiveCascadeId) { mutableStateOf("") }
+    var textCopiedHintNonce by remember(cascadeId, effectiveCascadeId) { mutableIntStateOf(0) }
     var dictationBaseText by remember { mutableStateOf("") }
 
     var lastSeenDismissTrigger by remember { mutableIntStateOf(dismissModalsTrigger) }
@@ -1347,6 +1352,9 @@ fun ChatScreen(
             btwAnchorPreview = null
             selectedWorkflowSubagent = null
             selectedGitHubPRUrl = null
+            pendingExternalLink = null
+            pendingExternalLinkFromModal = false
+            textCopiedHintVisible = false
             viewModel.closeMarkdownViewer()
             viewModel.closeImageViewer()
             viewModel.closeDocumentPreview()
@@ -1400,8 +1408,8 @@ fun ChatScreen(
             audioRecorder.dispose()
             voiceCall.endCall()
             voiceCall.onCascadeBound = null
-            dictationManager.stop()
-            narrationPlayer.stop()
+            dictationManager.dispose()
+            narrationPlayer.dispose()
         }
     }
 
@@ -2280,6 +2288,14 @@ fun ChatScreen(
                     }
                 }
             }
+        } else if (isExternalWebUrl(clean) && isSafeExternalHttpUrl(clean)) {
+            if (GitHubPRLinkExtractor.parseUrl(clean) != null) {
+                haptic.light()
+                selectedGitHubPRUrl = clean
+            } else {
+                haptic.light()
+                com.antigravity.mobile.ui.util.InAppBrowserUtils.openUrl(context, clean)
+            }
         } else if (!com.antigravity.mobile.data.service.FileIconResolver.isScriptFile(clean) &&
             (uriFileName.isNotEmpty() || !com.antigravity.mobile.data.service.FileIconResolver.isScriptFile(displayTitle))
         ) {
@@ -2328,11 +2344,44 @@ fun ChatScreen(
         }
     }
 
+    DisposableEffect(cascadeId, effectiveCascadeId) {
+        onDispose {
+            pendingExternalLink = null
+            pendingExternalLinkFromModal = false
+            textCopiedHintVisible = false
+        }
+    }
+    val mainTextInteractionCallbacks = remember(cascadeId, effectiveCascadeId) {
+        TextInteractionCallbacks(
+            onInlineHighlightCopied = { msg ->
+                textCopiedHintMessage = msg
+                textCopiedHintNonce += 1
+                textCopiedHintVisible = true
+            },
+            onExternalLinkTapped = { action ->
+                pendingExternalLinkFromModal = false
+                pendingExternalLink = action
+            }
+        )
+    }
+    val modalTextInteractionCallbacks = remember(cascadeId, effectiveCascadeId, context) {
+        TextInteractionCallbacks(
+            onInlineHighlightCopied = { msg ->
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onExternalLinkTapped = { action ->
+                pendingExternalLinkFromModal = true
+                pendingExternalLink = action
+            }
+        )
+    }
+
     CompositionLocalProvider(
         com.antigravity.mobile.ui.components.LocalMarkdownBodyScale provides com.antigravity.mobile.data.service.PreferencesManager.bodyScaleFactor(fontSizeScaleSetting),
         com.antigravity.mobile.ui.components.LocalMarkdownCodeScale provides com.antigravity.mobile.data.service.PreferencesManager.codeScaleFactor(fontSizeScaleSetting),
         com.antigravity.mobile.ui.components.LocalCurrentCascadeId provides uiState.cascadeId,
-        com.antigravity.mobile.ui.components.LocalKnowledgeModeEnabled provides shouldCollapseTools
+        com.antigravity.mobile.ui.components.LocalKnowledgeModeEnabled provides shouldCollapseTools,
+        com.antigravity.mobile.ui.components.LocalTextInteractionCallbacks provides modalTextInteractionCallbacks
     ) {
     Box(
         modifier = Modifier
@@ -2345,6 +2394,9 @@ fun ChatScreen(
                 workflowSlidePickerState.containerSize = it.size
                 commitSlidePickerState.containerSize = it.size
             }
+    ) {
+    CompositionLocalProvider(
+        com.antigravity.mobile.ui.components.LocalTextInteractionCallbacks provides mainTextInteractionCallbacks
     ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -3287,12 +3339,8 @@ fun ChatScreen(
                                 tsSpringJob = null
                                 tsRevealPxState.floatValue = 0f
                             }
-                            val sharedTSMap = remember(sharedPrefixMessages) {
-                                buildMessageTimestampDecorations(sharedPrefixMessages)
-                            }
-                            val branchTSMap = remember(branchOnlyMessages) {
-                                buildMessageTimestampDecorations(branchOnlyMessages)
-                            }
+                            val sharedTSMap = rememberTimestampDecorations(sharedPrefixMessages)
+                            val branchTSMap = rememberTimestampDecorations(branchOnlyMessages)
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier
@@ -5064,6 +5112,7 @@ fun ChatScreen(
             }
         }
     }
+    }
 
     // 对话导轨与大纲导航抽屉 (Antigravity 2.30.0 对齐) — chapters computed lazily only while sheet is open.
     if (showNavigatorSheet) {
@@ -5590,6 +5639,46 @@ fun ChatScreen(
             }
         )
     }
+
+    pendingExternalLink?.let { pending ->
+        ExternalLinkActionSheet(
+            action = pending,
+            onOpenLink = { confirmed ->
+                // ExternalLinkActionSheet already triggered haptic.light() on row tap.
+                dismissKeyboard()
+                val clean = confirmed.url.trim()
+                if (isExternalWebUrl(clean) && isSafeExternalHttpUrl(clean)) {
+                    if (GitHubPRLinkExtractor.parseUrl(clean) != null) {
+                        selectedGitHubPRUrl = clean
+                    } else {
+                        com.antigravity.mobile.ui.util.InAppBrowserUtils.openUrl(context, clean)
+                    }
+                } else {
+                    handleFileOrLinkClick(confirmed.url, confirmed.label ?: confirmed.url)
+                }
+            },
+            onCopied = { msg ->
+                if (pendingExternalLinkFromModal) {
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    textCopiedHintMessage = msg
+                    textCopiedHintNonce += 1
+                    textCopiedHintVisible = true
+                }
+            },
+            onDismiss = {
+                pendingExternalLink = null
+                pendingExternalLinkFromModal = false
+            }
+        )
+    }
+
+    CopiedHint(
+        visible = textCopiedHintVisible,
+        message = textCopiedHintMessage,
+        nonce = textCopiedHintNonce,
+        onHidden = { textCopiedHintVisible = false }
+    )
 
     pendingForkStepIndex?.let { forkStep ->
         val runFork: (Boolean) -> Unit = { createWorktree ->
@@ -6546,6 +6635,57 @@ private data class MessageTimestampDecoration(
     val railDuration: String?
 )
 
+private class TimestampDecorationsMemo {
+    private var lastMessages: List<com.antigravity.mobile.data.model.GatewayMessageItem> = emptyList()
+    private var lastLocaleKey: String = ""
+    private var lastMap: Map<String, MessageTimestampDecoration> = emptyMap()
+
+    fun getOrCompute(
+        messages: List<com.antigravity.mobile.data.model.GatewayMessageItem>,
+        localeKey: String
+    ): Map<String, MessageTimestampDecoration> {
+        if (localeKey == lastLocaleKey && hasMatchingTimestampSignature(lastMessages, messages)) {
+            return lastMap
+        }
+        val computed = buildMessageTimestampDecorations(messages)
+        lastMessages = messages
+        lastLocaleKey = localeKey
+        lastMap = computed
+        return computed
+    }
+}
+
+internal fun hasMatchingTimestampSignature(
+    a: List<com.antigravity.mobile.data.model.GatewayMessageItem>,
+    b: List<com.antigravity.mobile.data.model.GatewayMessageItem>
+): Boolean {
+    if (a === b) return true
+    if (a.size != b.size) return false
+    for (i in a.indices) {
+        val ma = a[i]
+        val mb = b[i]
+        if (ma === mb) continue
+        if (ma.id != mb.id ||
+            ma.timestamp != mb.timestamp ||
+            ma.durationMs != mb.durationMs ||
+            ma.isUser != mb.isUser ||
+            ma.isAgent != mb.isAgent
+        ) {
+            return false
+        }
+    }
+    return true
+}
+
+@Composable
+private fun rememberTimestampDecorations(
+    messages: List<com.antigravity.mobile.data.model.GatewayMessageItem>
+): Map<String, MessageTimestampDecoration> {
+    val memo = remember { TimestampDecorationsMemo() }
+    val localeKey = com.antigravity.mobile.ui.util.L10n.getLanguagePreference() + "|" + java.util.TimeZone.getDefault().id
+    return memo.getOrCompute(messages, localeKey)
+}
+
 private fun buildMessageTimestampDecorations(
     messages: List<com.antigravity.mobile.data.model.GatewayMessageItem>
 ): Map<String, MessageTimestampDecoration> {
@@ -6560,12 +6700,12 @@ private fun buildMessageTimestampDecorations(
         val divider = zoned?.let {
             com.antigravity.mobile.data.model.MessageTimestampFormatter.dividerLabel(it, prevZoned, now)
         }
-        val railTime = com.antigravity.mobile.data.model.MessageTimestampFormatter.railTimeLabel(msg.timestamp)
+        val railTime = com.antigravity.mobile.data.model.MessageTimestampFormatter.railTimeLabelFromParsed(zoned)
         val railDuration = if (msg.isAgent) {
-            com.antigravity.mobile.data.model.MessageTimestampFormatter.durationLabel(
+            com.antigravity.mobile.data.model.MessageTimestampFormatter.durationLabelFromParsed(
                 msg.durationMs,
-                msg.timestamp,
-                prevIso
+                zoned,
+                prevZoned
             )
         } else null
         result[msg.id] = MessageTimestampDecoration(
