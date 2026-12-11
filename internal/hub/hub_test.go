@@ -1092,15 +1092,15 @@ func TestNodePushRelaySender_FourLanguages(t *testing.T) {
 		Title:     "Task Complete",
 		Body:      "Done",
 		Localize: func(lang string) (string, string) {
-			return i18n.T14For(lang, "任务完成", "任務完成", "Task Complete", "タスク完了", "Görev Tamamlandı", "Hoàn thành tác vụ", "작업 완료", "Tarefa concluída", "Задача выполнена", "Tarea completada", "Aufgabe abgeschlossen", "Tâche terminée", "Tugas selesai", "งานเสร็จสิ้น"),
-				i18n.T14For(lang, "请查看终端输出", "請檢視終端機輸出", "Check terminal output", "ターミナル出力を確認してください", "Terminal çıktısını kontrol edin", "Kiểm tra đầu ra terminal", "터미널 출력을 확인하세요", "Verifique a saída do terminal", "Проверьте вывод терминала", "Revisa la salida del terminal", "Terminalausgabe prüfen", "Vérifiez la sortie du terminal", "Periksa output terminal", "ตรวจสอบเอาต์พุตเทอร์มินัล")
+			return i18n.T17For(lang, "任务完成", "任務完成", "Task Complete", "タスク完了", "Görev Tamamlandı", "Hoàn thành tác vụ", "작업 완료", "Tarefa concluída", "Задача выполнена", "Tarea completada", "Aufgabe abgeschlossen", "Tâche terminée", "Tugas selesai", "งานเสร็จสิ้น", "Attività completata", "Zadanie ukończone", "اكتملت المهمة"),
+				i18n.T17For(lang, "请查看终端输出", "請檢視終端機輸出", "Check terminal output", "ターミナル出力を確認してください", "Terminal çıktısını kontrol edin", "Kiểm tra đầu ra terminal", "터미널 출력을 확인하세요", "Verifique a saída do terminal", "Проверьте вывод терминала", "Revisa la salida del terminal", "Terminalausgabe prüfen", "Vérifiez la sortie du terminal", "Periksa output terminal", "ตรวจสอบเอาต์พุตเทอร์มินัล", "Controlla l'output del terminale", "Sprawdź wyjście terminala", "تحقق من مخرجات الطرفية")
 		},
 	})
 	if err != nil {
 		t.Fatalf("nodePushRelaySender.Send failed: %v", err)
 	}
 
-	for _, wantLang := range []string{i18n.LangZh, i18n.LangZhHant, i18n.LangEn, i18n.LangJa, i18n.LangTr, i18n.LangVi, i18n.LangKo, i18n.LangPtBR, i18n.LangRu, i18n.LangEs, i18n.LangDe, i18n.LangFr, i18n.LangId, i18n.LangTh} {
+	for _, wantLang := range []string{i18n.LangZh, i18n.LangZhHant, i18n.LangEn, i18n.LangJa, i18n.LangTr, i18n.LangVi, i18n.LangKo, i18n.LangPtBR, i18n.LangRu, i18n.LangEs, i18n.LangDe, i18n.LangFr, i18n.LangId, i18n.LangTh, i18n.LangIt, i18n.LangPl, i18n.LangAr} {
 		if _, ok := got.Localized[wantLang]; !ok {
 			t.Fatalf("missing language %q in relayed event Localized map: %+v", wantLang, got.Localized)
 		}
@@ -1137,6 +1137,15 @@ func TestNodePushRelaySender_FourLanguages(t *testing.T) {
 	}
 	if pair := got.Localized[i18n.LangTh]; pair[0] != "งานเสร็จสิ้น" || pair[1] != "ตรวจสอบเอาต์พุตเทอร์มินัล" {
 		t.Fatalf("unexpected th localized relay payload: %+v", pair)
+	}
+	if pair := got.Localized[i18n.LangIt]; pair[0] != "Attività completata" || pair[1] != "Controlla l'output del terminale" {
+		t.Fatalf("unexpected it localized relay payload: %+v", pair)
+	}
+	if pair := got.Localized[i18n.LangPl]; pair[0] != "Zadanie ukończone" || pair[1] != "Sprawdź wyjście terminala" {
+		t.Fatalf("unexpected pl localized relay payload: %+v", pair)
+	}
+	if pair := got.Localized[i18n.LangAr]; pair[0] != "اكتملت المهمة" || pair[1] != "تحقق من مخرجات الطرفية" {
+		t.Fatalf("unexpected ar localized relay payload: %+v", pair)
 	}
 }
 
@@ -1340,6 +1349,13 @@ func TestHubBtwRoutingAttachmentsAndLocalInspect(t *testing.T) {
 		case "/gateway/btw/reply":
 			_ = json.NewDecoder(r.Body).Decode(&remoteReplyBody)
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cascadeId": "side-m1"})
+		case "/gateway/btw/promote":
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":                    true,
+				"cascadeId":             "promoted-m1-new",
+				"promotedFromCascadeId": "side-m1",
+				"parentCascadeId":       "parent-m1",
+			})
 		case "/gateway/btw/list":
 			writeJSON(w, http.StatusOK, map[string]any{
 				"parentCascadeId": "parent-m1",
@@ -1441,6 +1457,19 @@ func TestHubBtwRoutingAttachmentsAndLocalInspect(t *testing.T) {
 	}
 	if nid, ok := h.lookupCascadeNode("local-fork-new"); !ok || nid != LocalNodeID {
 		t.Fatalf("expected local-fork-new indexed to local, got (%q, %v)", nid, ok)
+	}
+
+	// 4. Remote /gateway/btw/promote must route to m1, index the new standalone cascade, and evict the old side cascade.
+	promoteRec := httptest.NewRecorder()
+	handler.ServeHTTP(promoteRec, httptest.NewRequest(http.MethodPost, "/gateway/btw/promote", strings.NewReader(`{"cascadeId":"side-m1","parentCascadeId":"parent-m1"}`)))
+	if promoteRec.Code != http.StatusOK {
+		t.Fatalf("remote btw/promote failed: %d %s", promoteRec.Code, promoteRec.Body.String())
+	}
+	if nid, ok := h.lookupCascadeNode("promoted-m1-new"); !ok || nid != "m1" {
+		t.Fatalf("expected promoted-m1-new indexed to m1, got (%q, %v)", nid, ok)
+	}
+	if _, stillIndexed := h.lookupCascadeNode("side-m1"); stillIndexed {
+		t.Fatalf("expected side-m1 evicted from hub index after /gateway/btw/promote")
 	}
 }
 

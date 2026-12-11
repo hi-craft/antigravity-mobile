@@ -193,6 +193,45 @@ func desktopPairingCopyFor(lang string) desktopPairingCopy {
 			errHttpPrefix: "จับคู่ไม่สำเร็จ (HTTP ",
 			errExpired:    "จับคู่ไม่สำเร็จ กรุณาตรวจสอบว่ารหัสหมดอายุหรือไม่",
 		}
+	case i18n.LangIt:
+		return desktopPairingCopy{
+			htmlLang:      "it",
+			pageTitle:     "Multigravity - Associazione dispositivo",
+			heading:       "Associa questo dispositivo",
+			desc:          `L'autenticazione LAN / remota del gateway è attiva. Inserisci un codice o un link di associazione (<code>agy://pair?...&amp;code=...</code>) per accedere al Workbench desktop.`,
+			placeholder:   "Codice / link di associazione",
+			submit:        "Associa e continua",
+			hint:          "Trova il codice di associazione nel terminale che esegue mgy (sotto il codice QR) oppure generalo da un'app mobile già associata.",
+			errEmpty:      "Inserisci un codice o un link di associazione valido",
+			errHttpPrefix: "Associazione non riuscita (HTTP ",
+			errExpired:    "Associazione non riuscita. Verifica se il codice è scaduto.",
+		}
+	case i18n.LangPl:
+		return desktopPairingCopy{
+			htmlLang:      "pl",
+			pageTitle:     "Multigravity - Parowanie urządzenia",
+			heading:       "Sparuj to urządzenie",
+			desc:          `Uwierzytelnianie LAN / zdalne bramy jest włączone. Wprowadź kod lub link parowania (<code>agy://pair?...&amp;code=...</code>), aby przejść do Workbench na komputerze.`,
+			placeholder:   "Kod / link parowania",
+			submit:        "Sparuj i kontynuuj",
+			hint:          "Znajdź kod parowania w terminalu uruchomionego mgy (pod kodem QR) lub wygeneruj go w sparowanej aplikacji mobilnej.",
+			errEmpty:      "Wprowadź prawidłowy kod lub link parowania",
+			errHttpPrefix: "Parowanie nie powiodło się (HTTP ",
+			errExpired:    "Parowanie nie powiodło się. Sprawdź, czy kod nie wygasł.",
+		}
+	case i18n.LangAr:
+		return desktopPairingCopy{
+			htmlLang:      "ar",
+			pageTitle:     "Multigravity - إقران الجهاز",
+			heading:       "إقران هذا الجهاز",
+			desc:          `مصادقة البوابة عبر LAN أو الاتصال البعيد مفعّلة. أدخل رمز أو رابط الإقران (<code>agy://pair?...&amp;code=...</code>) للمتابعة إلى واجهة سطح المكتب.`,
+			placeholder:   "رمز / رابط الإقران",
+			submit:        "إقران ومتابعة",
+			hint:          "ابحث عن رمز الإقران في نافذة الطرفية التي تشغّل mgy (أسفل رمز QR) أو أنشئ رمزاً جديداً من تطبيق جوال مقترن.",
+			errEmpty:      "يرجى إدخال رمز أو رابط إقران صالح",
+			errHttpPrefix: "فشل الإقران (HTTP ",
+			errExpired:    "فشل الإقران. تحقق مما إذا كانت صلاحية الرمز قد انتهت.",
+		}
 	default:
 		return desktopPairingCopy{
 			htmlLang:      "en",
@@ -215,8 +254,12 @@ func renderDesktopPairingHTML(lang string) string {
 	if curLang == "" {
 		curLang = i18n.LangEn
 	}
+	htmlDirAttr := ""
+	if c.htmlLang == "ar" {
+		htmlDirAttr = ` dir="rtl"`
+	}
 	return fmt.Sprintf(`<!DOCTYPE html>
-<html lang="%s">
+<html lang="%s"%s>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -254,6 +297,9 @@ func renderDesktopPairingHTML(lang string) string {
     <button type="button" data-lang="es">Español</button>
     <button type="button" data-lang="de">Deutsch</button>
     <button type="button" data-lang="fr">Français</button>
+    <button type="button" data-lang="it">Italiano</button>
+    <button type="button" data-lang="pl">Polski</button>
+    <button type="button" data-lang="ar">العربية</button>
     <button type="button" data-lang="ru">Русский</button>
     <button type="button" data-lang="id">Bahasa Indonesia</button>
     <button type="button" data-lang="th">ภาษาไทย</button>
@@ -341,7 +387,7 @@ func renderDesktopPairingHTML(lang string) string {
 })();
 </script>
 </body>
-</html>`, c.htmlLang, c.pageTitle, c.heading, c.desc, c.placeholder, c.submit, c.hint, curLang, c.errEmpty, c.errHttpPrefix, c.errExpired)
+</html>`, c.htmlLang, htmlDirAttr, c.pageTitle, c.heading, c.desc, c.placeholder, c.submit, c.hint, curLang, c.errEmpty, c.errHttpPrefix, c.errExpired)
 }
 
 func serveDesktopPairingPage(w http.ResponseWriter, r *http.Request) {
@@ -431,10 +477,30 @@ func renderDesktopRelayShellHTML(lang string) string {
 		loadingDesc = "กำลังโหลด Workbench บนเดสก์ท็อปผ่านช่องทาง Relay ที่เข้ารหัสแบบต้นทางถึงปลายทาง (E2EE)"
 		retryLabel = "ลองอีกครั้ง"
 		repairLabel = "จับคู่เบราว์เซอร์ใหม่"
+	case i18n.LangIt:
+		loadingTitle = "Connessione a Workbench…"
+		loadingDesc = "Caricamento del Workbench desktop tramite il canale Relay crittografato end-to-end (E2EE)."
+		retryLabel = "Riprova"
+		repairLabel = "Riassocia browser"
+	case i18n.LangPl:
+		loadingTitle = "Łączenie z Workbench…"
+		loadingDesc = "Ładowanie Workbench na komputerze przez szyfrowany kanał Relay typu end-to-end (E2EE)."
+		retryLabel = "Spróbuj ponownie"
+		repairLabel = "Sparuj przeglądarkę ponownie"
+	case i18n.LangAr:
+		loadingTitle = "جارٍ الاتصال بواجهة العمل…"
+		loadingDesc = "جارٍ تحميل واجهة سطح المكتب عبر قناة Relay المشفّرة من طرف إلى طرف (E2EE)."
+		retryLabel = "إعادة المحاولة"
+		repairLabel = "إعادة إقران المتصفح"
+	}
+
+	htmlDirAttr := ""
+	if c.htmlLang == "ar" {
+		htmlDirAttr = ` dir="rtl"`
 	}
 
 	return fmt.Sprintf(`<!DOCTYPE html>
-<html lang="%s">
+<html lang="%s"%s>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -481,6 +547,9 @@ func renderDesktopRelayShellHTML(lang string) string {
     <button type="button" data-lang="es">Español</button>
     <button type="button" data-lang="de">Deutsch</button>
     <button type="button" data-lang="fr">Français</button>
+    <button type="button" data-lang="it">Italiano</button>
+    <button type="button" data-lang="pl">Polski</button>
+    <button type="button" data-lang="ar">العربية</button>
     <button type="button" data-lang="ru">Русский</button>
     <button type="button" data-lang="id">Bahasa Indonesia</button>
     <button type="button" data-lang="th">ภาษาไทย</button>
@@ -693,7 +762,7 @@ func renderDesktopRelayShellHTML(lang string) string {
 })();
 </script>
 </body>
-</html>`, c.htmlLang, c.pageTitle, loadingTitle, loadingDesc, retryLabel, repairLabel, c.heading, c.desc, c.placeholder, c.submit, c.hint, curLang, c.errEmpty, c.errHttpPrefix, c.errExpired)
+</html>`, c.htmlLang, htmlDirAttr, c.pageTitle, loadingTitle, loadingDesc, retryLabel, repairLabel, c.heading, c.desc, c.placeholder, c.submit, c.hint, curLang, c.errEmpty, c.errHttpPrefix, c.errExpired)
 }
 
 func serveDesktopRelayShellPage(w http.ResponseWriter, r *http.Request) {

@@ -86,6 +86,24 @@
             "state" : "translated",
             "value" : "ปิด"
           }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiudi"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zamknij"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إغلاق"
+          }
         }
       }
     },
@@ -173,6 +191,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "สลับไปที่ Multigravity เพื่อเลือกแชทที่ต้องการส่ง"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passa a Multigravity per scegliere una conversazione"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przejdź do Multigravity, aby wybrać rozmowę"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتقل إلى Multigravity لاختيار محادثة"
           }
         }
       }
@@ -262,6 +298,24 @@
             "state" : "translated",
             "value" : "เสร็จสิ้น"
           }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fine"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gotowe"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم"
+          }
         }
       }
     },
@@ -349,6 +403,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "บันทึกไว้ใน Multigravity แล้ว"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salvato in Multigravity"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapisano w Multigravity"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم الحفظ في Multigravity"
           }
         }
       }
@@ -438,6 +510,24 @@
             "state" : "translated",
             "value" : "ไม่สามารถบันทึกเนื้อหาที่แชร์ได้"
           }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile salvare il contenuto condiviso"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można zapisać udostępnionej treści"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر حفظ المحتوى المشترك"
+          }
         }
       }
     },
@@ -525,6 +615,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ไม่สามารถเข้าถึงพื้นที่จัดเก็บข้อมูลร่วมได้"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile accedere allo spazio condiviso"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można uzyskać dostępu do współdzielonej przestrzeni"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر الوصول إلى مساحة التخزين المشتركة"
           }
         }
       }
@@ -614,6 +722,24 @@
             "state" : "translated",
             "value" : "ไม่พบเนื้อหาที่แชร์ได้"
           }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessun contenuto condivisibile trovato"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie znaleziono treści do udostępnienia"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتم العثور على محتوى قابل للمشاركة"
+          }
         }
       }
     },
@@ -701,6 +827,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "กำลังส่งไปยัง Multigravity…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invio a Multigravity…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wysyłanie do Multigravity…"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ الإرسال إلى Multigravity…"
           }
         }
       }

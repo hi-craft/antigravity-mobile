@@ -49,7 +49,7 @@ public struct SubagentsCardView: View {
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
                             Spacer()
-                            Image(systemName: "chevron.right")
+                            Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(.secondary)
                         }
@@ -64,7 +64,7 @@ public struct SubagentsCardView: View {
                             .font(.system(size: 13))
                             .foregroundColor(.secondary)
                     }
-                    Text(runningCount > 0 ? String(localized: "\(runningCount) 个子代理运行中") : String(localized: "\(items.count) 个子代理"))
+                    Text(runningCount > 0 ? String(localized: "\(runningCount) 个子代理运行中", locale: AppUILanguage.westernDigitLocale) : String(localized: "\(items.count) 个子代理", locale: AppUILanguage.westernDigitLocale))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(.primary)
                     Text("\(items.count)")
@@ -185,6 +185,9 @@ public struct SubagentsCardView: View {
             case .fr: return "Navigateur"
             case .id: return "Peramban"
             case .th: return "เบราว์เซอร์"
+            case .it: return "Browser"
+            case .pl: return "Przeglądarka"
+            case .ar: return "المتصفح"
             case .en: return raw
             }
         case "research":
@@ -202,6 +205,9 @@ public struct SubagentsCardView: View {
             case .fr: return "Recherche"
             case .id: return "Riset"
             case .th: return "ค้นคว้า"
+            case .it: return "Ricerca"
+            case .pl: return "Badania"
+            case .ar: return "بحث"
             case .en: return raw
             }
         case "self":
@@ -219,6 +225,9 @@ public struct SubagentsCardView: View {
             case .fr: return "Général"
             case .id: return "Umum"
             case .th: return "ทั่วไป"
+            case .it: return "Generale"
+            case .pl: return "Ogólny"
+            case .ar: return "عام"
             case .en: return raw
             }
         case "image-generator", "image_generator":
@@ -236,6 +245,9 @@ public struct SubagentsCardView: View {
             case .fr: return "Image"
             case .id: return "Gambar"
             case .th: return "รูปภาพ"
+            case .it: return "Immagine"
+            case .pl: return "Obraz"
+            case .ar: return "صورة"
             case .en: return raw
             }
         default: return raw
@@ -251,7 +263,7 @@ public struct SubagentsCardView: View {
                 NavigationLink(value: item.conversationItem) {
                     HStack(spacing: 6) {
                         info(item)
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(.secondary.opacity(0.6))
                     }
@@ -455,7 +467,7 @@ public struct SubagentInlineCardView: View {
             }
             Spacer(minLength: 8)
             if !item.isGone {
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(.secondary.opacity(0.6))
             }
@@ -531,8 +543,8 @@ public struct SubagentGroupInlineCardView: View {
         let base: String
         if running > 0 {
             base = done > 0
-                ? String(localized: "\(running) 运行中 · \(done) 已完成")
-                : String(localized: "\(running) 运行中")
+                ? String(localized: "\(running) 运行中 · \(done) 已完成", locale: AppUILanguage.westernDigitLocale)
+                : String(localized: "\(running) 运行中", locale: AppUILanguage.westernDigitLocale)
         } else {
             base = String(localized: "全部已完成")
         }
@@ -563,7 +575,7 @@ public struct SubagentGroupInlineCardView: View {
                             .foregroundColor(.secondary)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(String(localized: "并行启动 \(items.count) 个子代理"))
+                        Text(String(localized: "并行启动 \(items.count) 个子代理", locale: AppUILanguage.westernDigitLocale))
                             .font(.system(size: 14, weight: .medium))
                             .foregroundColor(.primary)
                             .lineLimit(1)

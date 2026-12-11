@@ -1277,11 +1277,11 @@ public struct ConversationListView: View {
 
                 Text(daemonCount > 0
                      ? (daemonCount == 1
-                        ? String(localized: "\(count) 个后台任务运行中（1 个常驻）")
-                        : String(localized: "\(count) 个后台任务运行中（\(daemonCount) 个常驻）"))
+                        ? String(localized: "\(count) 个后台任务运行中（1 个常驻）", locale: AppUILanguage.westernDigitLocale)
+                        : String(localized: "\(count) 个后台任务运行中（\(daemonCount) 个常驻）", locale: AppUILanguage.westernDigitLocale))
                      : (count == 1
                         ? String(localized: "1 个后台任务运行中")
-                        : String(localized: "\(count) 个后台任务运行中")))
+                        : String(localized: "\(count) 个后台任务运行中", locale: AppUILanguage.westernDigitLocale)))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(.primary)
                     .lineLimit(1)
@@ -1296,7 +1296,7 @@ public struct ConversationListView: View {
                     Text("管理")
                         .font(.system(size: 11.5, weight: .semibold))
                         .lineLimit(1)
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                         .font(.system(size: 9.5, weight: .bold))
                 }
                 .fixedSize(horizontal: true, vertical: false)
@@ -1326,7 +1326,7 @@ public struct ConversationListView: View {
 
                 Text(count == 1
                      ? String(localized: "其他工作区有 1 个待审批")
-                     : String(localized: "其他工作区有 \(count) 个待审批"))
+                     : String(localized: "其他工作区有 \(count) 个待审批", locale: AppUILanguage.westernDigitLocale))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(.primary)
                     .lineLimit(1)
@@ -1340,7 +1340,7 @@ public struct ConversationListView: View {
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundColor(.orange)
                         .lineLimit(1)
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundColor(.orange.opacity(0.85))
                 }
@@ -1548,7 +1548,7 @@ public struct ConversationListView: View {
                 Button {
                     clearWorkspaceFilter()
                 } label: {
-                    Label(String(localized: "全部会话 (\(viewModel.totalVisibleCount))"), systemImage: "tray.full")
+                    Label(String(localized: "全部会话 (\(viewModel.totalVisibleCount))", locale: AppUILanguage.westernDigitLocale), systemImage: "tray.full")
                 }
 
                 if !options.isEmpty {
@@ -1616,7 +1616,7 @@ public struct ConversationListView: View {
 
             Spacer(minLength: 4)
 
-            Text(String(localized: "\(totalCount) 个会话"))
+            Text(String(localized: "\(totalCount) 个会话", locale: AppUILanguage.westernDigitLocale))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundColor(.secondary)
                 .lineLimit(1)
@@ -2700,7 +2700,7 @@ public struct ConversationListView: View {
                                 HStack(spacing: 6) {
                                     Image(systemName: "arrow.down.circle")
                                         .font(.system(size: 12.5, weight: .medium))
-                                    Text(String(localized: "加载更多已归档会话 (\(viewModel.archivedConversations.count)/\(viewModel.archivedTotalCount))"))
+                                    Text(String(localized: "加载更多已归档会话 (\(viewModel.archivedConversations.count)/\(viewModel.archivedTotalCount))", locale: AppUILanguage.westernDigitLocale))
                                         .font(.system(size: 12.5, weight: .medium))
                                 }
                                 .foregroundColor(.secondary)
@@ -2728,9 +2728,9 @@ public struct ConversationListView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "archivebox")
                                 .font(.system(size: 12, weight: .medium))
-                            Text(String(localized: "已归档会话 (\(viewModel.archivedCount))"))
+                            Text(String(localized: "已归档会话 (\(viewModel.archivedCount))", locale: AppUILanguage.westernDigitLocale))
                                 .font(.system(size: 12.5, weight: .medium))
-                            Image(systemName: "chevron.right")
+                            Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                                 .font(.system(size: 10, weight: .semibold))
                         }
                         .foregroundColor(.secondary)
@@ -3171,7 +3171,7 @@ public struct ConversationListView: View {
         }
         let scheme = info.ssl ? "HTTPS" : "HTTP"
         let gatewayName = info.gatewayDisplayName
-        return String(localized: "目标 \(info.host):\(info.port)（\(scheme)）。请确认这是你自己的 \(gatewayName)，不要配对来历不明的链接。")
+        return String(localized: "目标 \(info.host):\(info.port)（\(scheme)）。请确认这是你自己的 \(gatewayName)，不要配对来历不明的链接。", locale: AppUILanguage.westernDigitLocale)
     }
     
     @MainActor
@@ -3533,7 +3533,7 @@ public struct ConversationListView: View {
         } label: {
             HStack(spacing: iconOnlyCount ? 3.5 : 4.5) {
                 TerminalRunningIndicator(size: 11, color: .indigo)
-                Text(iconOnlyCount ? "\(total)" : String(localized: "\(total) 后台"))
+                Text(iconOnlyCount ? "\(total)" : String(localized: "\(total) 后台", locale: AppUILanguage.westernDigitLocale))
                     .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.indigo)
                     .lineLimit(1)
@@ -3549,7 +3549,7 @@ public struct ConversationListView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel(String(localized: "\(total) 个后台任务运行中"))
+        .accessibilityLabel(String(localized: "\(total) 个后台任务运行中", locale: AppUILanguage.westernDigitLocale))
     }
 
     private func statusQuickFilterBar(counts: ConversationListViewModel.StatusFilterCounts) -> some View {
@@ -3718,13 +3718,13 @@ public struct ConversationListView: View {
     private func groupCountSummaryText(count: Int, groupBy: AppSettings.ConversationGroupBy) -> String {
         switch groupBy {
         case .project:
-            return String(localized: "\(count) 个项目")
+            return String(localized: "\(count) 个项目", locale: AppUILanguage.westernDigitLocale)
         case .repo:
-            return String(localized: "\(count) 个代码库")
+            return String(localized: "\(count) 个代码库", locale: AppUILanguage.westernDigitLocale)
         case .environment:
-            return String(localized: "\(count) 个环境")
+            return String(localized: "\(count) 个环境", locale: AppUILanguage.westernDigitLocale)
         case .status:
-            return String(localized: "\(count) 个状态")
+            return String(localized: "\(count) 个状态", locale: AppUILanguage.westernDigitLocale)
         case .none:
             return String(localized: "全部会话")
         }
@@ -3775,7 +3775,7 @@ public struct ConversationListView: View {
                     workspaceDrawer.open(animated: true)
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "sidebar.left")
+                        Image(systemName: "sidebar.leading")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.indigo)
                         Text(countSummary)
@@ -3997,10 +3997,8 @@ public struct ConversationListView: View {
 
         let headerBody = HStack(spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10.5, weight: .bold))
+                AccordionChevronImage(isExpanded: !section.isCollapsed, size: 10.5, weight: .bold)
                     .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(section.isCollapsed ? 0 : 90))
                     .animation(.snappy(duration: 0.24, extraBounce: 0), value: section.isCollapsed)
                     .frame(width: 12, height: 12)
 
@@ -4273,7 +4271,7 @@ public struct ConversationListView: View {
                         Image(systemName: "rectangle.stack")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.secondary)
-                        Text(String(localized: "展开其余 \(section.hiddenOverflowCount) 个会话"))
+                        Text(String(localized: "展开其余 \(section.hiddenOverflowCount) 个会话", locale: AppUILanguage.westernDigitLocale))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(.primary.opacity(0.76))
                             .lineLimit(1)
@@ -4329,7 +4327,7 @@ public struct ConversationListView: View {
         let _ = draftsVersion
         let countLabel = branches.count == 1
             ? String(localized: "1 个旁路")
-            : String(localized: "\(branches.count) 个旁路")
+            : String(localized: "\(branches.count) 个旁路", locale: AppUILanguage.westernDigitLocale)
         let previewTitle = branches.first?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let drawerShape = UnevenRoundedRectangle(
             topLeadingRadius: 0,
@@ -4738,6 +4736,7 @@ public struct ConversationListView: View {
                         } label: {
                             HStack(spacing: 3) {
                                 Image(systemName: "arrow.uturn.backward")
+                                    .flipsForRightToLeftLayoutDirection(true)
                                     .font(.system(size: 9.5, weight: .semibold))
                                 Text("来自「\(parentTitle)」")
                                     .font(.system(size: 11.5, weight: .medium))
@@ -4832,6 +4831,7 @@ public struct ConversationListView: View {
                 
                 if item.nestingDepth > 0 || (item.parentConversationId != nil && !item.parentConversationId!.isEmpty) {
                     Image(systemName: "arrow.turn.down.right")
+                        .flipsForRightToLeftLayoutDirection(true)
                         .font(.system(size: 13, weight: .bold))
                         .foregroundColor(.indigo)
                 }
@@ -6381,12 +6381,12 @@ private struct SharePendingDeliveryPill: View {
 
     private var labelText: String {
         if fileCount > 0 && hasSharedText {
-            return String(localized: "文本与 \(fileCount) 个文件待投递 · 选择去向")
+            return String(localized: "文本与 \(fileCount) 个文件待投递 · 选择去向", locale: AppUILanguage.westernDigitLocale)
         }
         if hasSharedText {
             return String(localized: "分享文本待投递 · 选择去向")
         }
-        return String(localized: "\(fileCount) 个文件待投递 · 选择去向")
+        return String(localized: "\(fileCount) 个文件待投递 · 选择去向", locale: AppUILanguage.westernDigitLocale)
     }
 
     private var defaultBottomPadding: CGFloat {
@@ -6567,7 +6567,7 @@ private struct SidebarToggleToolbarItem: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Button(action: action) {
-                Image(systemName: "sidebar.left")
+                Image(systemName: "sidebar.leading")
                     .font(.system(size: 16, weight: .semibold))
             }
             .accessibilityLabel(isShown ? String(localized: "收起侧栏") : String(localized: "展开侧栏"))
@@ -7139,6 +7139,9 @@ fileprivate enum ConversationStatusBadgeStrings {
         case .fr: return "Action requise"
         case .id: return "Perlu tindakan"
         case .th: return "ต้องดำเนินการ"
+        case .it: return "Azione richiesta"
+        case .pl: return "Wymagana akcja"
+        case .ar: return "إجراء مطلوب"
         case .en: return "Action required"
         }
     }
@@ -7158,6 +7161,9 @@ fileprivate enum ConversationStatusBadgeStrings {
         case .fr: return "Action"
         case .id: return "Tindakan"
         case .th: return "รอยืนยัน"
+        case .it: return "Azione"
+        case .pl: return "Akcja"
+        case .ar: return "إجراء"
         case .en: return "Action"
         }
     }
@@ -7177,6 +7183,9 @@ fileprivate enum ConversationStatusBadgeStrings {
         case .fr: return "Erreur"
         case .id: return "Error"
         case .th: return "ผิดพลาด"
+        case .it: return "Errore"
+        case .pl: return "Błąd"
+        case .ar: return "خطأ"
         case .en: return "Error"
         }
     }
@@ -7196,6 +7205,9 @@ fileprivate enum ConversationStatusBadgeStrings {
         case .fr: return "En cours"
         case .id: return "Berjalan"
         case .th: return "กำลังทำงาน"
+        case .it: return "In corso"
+        case .pl: return "W toku"
+        case .ar: return "قيد العمل"
         case .en: return "Working"
         }
     }
@@ -7215,6 +7227,9 @@ fileprivate enum ConversationStatusBadgeStrings {
         case .fr: return "Commande en cours"
         case .id: return "Menjalankan perintah"
         case .th: return "กำลังรันคำสั่ง"
+        case .it: return "Comando"
+        case .pl: return "Polecenie"
+        case .ar: return "تنفيذ أمر"
         case .en: return "Running command"
         }
     }
@@ -7233,6 +7248,9 @@ fileprivate enum ConversationStatusBadgeStrings {
         case .fr: return "BROUILLON"
         case .id: return "DRAF"
         case .th: return "ฉบับร่าง"
+        case .it: return "BOZZA"
+        case .pl: return "SZKIC"
+        case .ar: return "مسودة"
         case .en: return "DRAFT"
         }
     }
@@ -7251,6 +7269,9 @@ fileprivate enum ConversationStatusBadgeStrings {
         case .fr: return "Ignoré"
         case .id: return "Diabaikan"
         case .th: return "ละเว้นแล้ว"
+        case .it: return "Ignorato"
+        case .pl: return "Zignorowano"
+        case .ar: return "مُتجاهَل"
         case .en: return "Ignored"
         }
     }
@@ -7269,6 +7290,9 @@ fileprivate enum ConversationStatusBadgeStrings {
         case .fr: return "Arrêté"
         case .id: return "Dihentikan"
         case .th: return "หยุดแล้ว"
+        case .it: return "Fermato"
+        case .pl: return "Zatrzymano"
+        case .ar: return "متوقف"
         case .en: return "Stopped"
         }
     }
@@ -7288,6 +7312,9 @@ fileprivate enum ConversationStatusBadgeStrings {
         case .fr: return "File \(count)"
         case .id: return "Antrean \(count)"
         case .th: return "คิว \(count)"
+        case .it: return "Coda \(count)"
+        case .pl: return "Kolejka \(count)"
+        case .ar: return "انتظار \(count)"
         case .en: return "Queue \(count)"
         }
     }
@@ -7309,6 +7336,9 @@ fileprivate enum ConversationStatusBadgeStrings {
             case .fr: return "Approuver"
             case .id: return "Setujui"
             case .th: return "อนุมัติ"
+            case .it: return "Approva"
+            case .pl: return "Zatwierdź"
+            case .ar: return "موافقة"
             case .en: return "Approve"
             }
         case "question":
@@ -7325,6 +7355,9 @@ fileprivate enum ConversationStatusBadgeStrings {
             case .fr: return "Question"
             case .id: return "Pertanyaan"
             case .th: return "คำถาม"
+            case .it: return "Domanda"
+            case .pl: return "Pytanie"
+            case .ar: return "سؤال"
             case .en: return "Question"
             }
         case "proceed":
@@ -7342,6 +7375,9 @@ fileprivate enum ConversationStatusBadgeStrings {
             case .fr: return short ? "Plan" : "Voir le plan"
             case .id: return short ? "Rencana" : "Tinjau rencana"
             case .th: return short ? "แผน" : "ตรวจแผน"
+            case .it: return short ? "Piano" : "Rivedi piano"
+            case .pl: return short ? "Plan" : "Przejrzyj plan"
+            case .ar: return short ? "الخطة" : "مراجعة الخطة"
             case .en: return "Review Plan"
             }
         default:
@@ -7488,7 +7524,7 @@ private struct ArchivedConversationsModalSheet: View {
                                     Button {
                                         Task { await viewModel.loadArchivedConversationsPage(reset: false, queryOverride: searchText) }
                                     } label: {
-                                        Text(String(localized: "加载更多已归档会话 (\(viewModel.archivedConversations.count)/\(viewModel.archivedTotalCount))"))
+                                        Text(String(localized: "加载更多已归档会话 (\(viewModel.archivedConversations.count)/\(viewModel.archivedTotalCount))", locale: AppUILanguage.westernDigitLocale))
                                             .font(.system(size: 12.5, weight: .medium))
                                             .foregroundStyle(.secondary)
                                     }
@@ -7504,7 +7540,7 @@ private struct ArchivedConversationsModalSheet: View {
                     .listStyle(.insetGrouped)
                 }
             }
-            .navigationTitle(String(localized: "已归档会话 (\(max(viewModel.archivedCount, viewModel.archivedConversations.count)))"))
+            .navigationTitle(String(localized: "已归档会话 (\(max(viewModel.archivedCount, viewModel.archivedConversations.count)))", locale: AppUILanguage.westernDigitLocale))
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: String(localized: "搜索归档会话"))
             .toolbar {
@@ -8425,6 +8461,7 @@ private struct ListBottomFloatingOverlayView: View {
 /// - 收起动画全程保持挂载直至完全归位后再释放。
 private struct WorkspaceQuickDrawerHostView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.layoutDirection) private var layoutDirection
     @Bindable var controller: WorkspaceDrawerController
     let drawerWidth: CGFloat
     let isGroupedByWorkspace: Bool
@@ -8453,7 +8490,8 @@ private struct WorkspaceQuickDrawerHostView: View {
         Group {
             if controller.isMounted {
                 let p = max(0, min(1, controller.progress))
-                let slideOffset = -drawerWidth * (1.0 - p)
+                let isRTL = layoutDirection == .rightToLeft
+                let slideOffset = (isRTL ? drawerWidth : -drawerWidth) * (1.0 - p)
 
                 ZStack(alignment: .leading) {
                     Color.black
@@ -8502,24 +8540,25 @@ private struct WorkspaceQuickDrawerHostView: View {
                             )
                             .allowsHitTesting(false)
                     }
-                    .shadow(color: Color.black.opacity(0.28 * Double(p)), radius: 22, x: 8, y: 0)
+                    .shadow(color: Color.black.opacity(0.28 * Double(p)), radius: 22, x: isRTL ? -8 : 8, y: 0)
                     .offset(x: slideOffset)
                 }
                 .allowsHitTesting(controller.isPresented || controller.isDragging)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 6)
                         .onChanged { value in
+                            let closingDx = isRTL ? value.translation.width : -value.translation.width
                             if isHorizontalClosingDrag == nil {
                                 let dx = abs(value.translation.width)
                                 let dy = abs(value.translation.height)
                                 if dx < 4 && dy < 4 { return }
-                                isHorizontalClosingDrag = (dx > dy * 1.15 && value.translation.width < 0)
+                                isHorizontalClosingDrag = (dx > dy * 1.15 && closingDx > 0)
                                 if isHorizontalClosingDrag == true {
                                     closeDragStartProgress = controller.progress
                                 }
                             }
                             guard isHorizontalClosingDrag == true, let startP = closeDragStartProgress else { return }
-                            let deltaP = value.translation.width / max(drawerWidth, 1)
+                            let deltaP = -closingDx / max(drawerWidth, 1)
                             controller.updateDrag(progress: startP + deltaP)
                         }
                         .onEnded { value in
@@ -8527,9 +8566,9 @@ private struct WorkspaceQuickDrawerHostView: View {
                             isHorizontalClosingDrag = nil
                             closeDragStartProgress = nil
                             guard wasClosing else { return }
-                            let leftward = max(0, -value.translation.width)
-                            let predictedLeftward = max(0, -value.predictedEndTranslation.width)
-                            let shouldClose = leftward > drawerWidth * 0.20 || predictedLeftward > drawerWidth * 0.36
+                            let closing = max(0, isRTL ? value.translation.width : -value.translation.width)
+                            let predictedClosing = max(0, isRTL ? value.predictedEndTranslation.width : -value.predictedEndTranslation.width)
+                            let shouldClose = closing > drawerWidth * 0.20 || predictedClosing > drawerWidth * 0.36
                             controller.endDrag(shouldOpen: !shouldClose)
                         }
                 )

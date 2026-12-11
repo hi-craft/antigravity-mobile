@@ -320,6 +320,7 @@ public struct RunningTasksCardView: View {
                         .lineLimit(isCmdExpanded ? nil : 3)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .environment(\.layoutDirection, .leftToRight)
                     
                     if isLong {
                         Button(action: {
@@ -581,6 +582,7 @@ struct InteractiveTerminalPanelView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
+            .environment(\.layoutDirection, .leftToRight)
             .frame(maxHeight: 130)
             .padding(8)
             .background(Color(uiColor: .tertiarySystemBackground))
@@ -596,6 +598,7 @@ struct InteractiveTerminalPanelView: View {
             HStack(spacing: 6) {
                 TextField("向终端发送输入...", text: $commandInput)
                     .font(.system(size: 12, design: .monospaced))
+                    .environment(\.layoutDirection, .leftToRight)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .padding(.horizontal, 8)
@@ -897,6 +900,30 @@ public struct ChatActivityFloatingHubView: View {
                 return "งาน \(taskCount)"
             }
             return "Subagent \(activeSubCount)"
+        case .it:
+            if taskCount > 0 && activeSubCount > 0 {
+                return "Attività \(taskCount) · Agenti \(activeSubCount)"
+            }
+            if taskCount > 0 {
+                return "Attività \(taskCount)"
+            }
+            return "Subagent \(activeSubCount)"
+        case .pl:
+            if taskCount > 0 && activeSubCount > 0 {
+                return "Zadania \(taskCount) · Agenci \(activeSubCount)"
+            }
+            if taskCount > 0 {
+                return "Zadania \(taskCount)"
+            }
+            return "Subagenci \(activeSubCount)"
+        case .ar:
+            if taskCount > 0 && activeSubCount > 0 {
+                return "المهام \(taskCount) · الوكلاء \(activeSubCount)"
+            }
+            if taskCount > 0 {
+                return "المهام \(taskCount)"
+            }
+            return "الوكلاء \(activeSubCount)"
         case .en:
             if taskCount > 0 && activeSubCount > 0 {
                 return "Tasks \(taskCount) · Agents \(activeSubCount)"
@@ -1138,7 +1165,7 @@ public struct ChatActivityFloatingHubView: View {
                                         .clipShape(Capsule())
                                 }
                                 Spacer()
-                                Image(systemName: "chevron.right")
+                                Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundColor(.secondary.opacity(0.65))
                             }
@@ -1273,7 +1300,7 @@ public struct ChatActivityFloatingHubView: View {
                                     HStack(spacing: 2) {
                                         Text(String(localized: "全部"))
                                             .font(.system(size: 11, weight: .medium))
-                                        Image(systemName: "chevron.right")
+                                        Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                                             .font(.system(size: 9.5, weight: .semibold))
                                     }
                                     .foregroundColor(.secondary)
@@ -1301,12 +1328,12 @@ public struct ChatActivityFloatingHubView: View {
                                             Circle()
                                                 .fill(Color.indigo)
                                                 .frame(width: 6, height: 6)
-                                            Text(String(localized: "工作区共有 \(globalBackgroundTasksCount) 个后台任务运行中"))
+                                            Text(String(localized: "工作区共有 \(globalBackgroundTasksCount) 个后台任务运行中", locale: AppUILanguage.westernDigitLocale))
                                                 .font(.system(size: 12))
                                                 .foregroundColor(.primary)
                                                 .lineLimit(1)
                                             Spacer()
-                                            Image(systemName: "chevron.right")
+                                            Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                                                 .font(.system(size: 10, weight: .semibold))
                                                 .foregroundColor(.secondary.opacity(0.6))
                                         }
@@ -1482,7 +1509,7 @@ public struct ChatActivityFloatingHubView: View {
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundColor(isDraftConversation ? .secondary : .primary)
                 Spacer()
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(.secondary.opacity(0.55))
             }
@@ -1541,7 +1568,7 @@ public struct ChatActivityFloatingHubView: View {
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundColor(.primary)
                 Spacer()
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(.secondary.opacity(0.55))
             }
@@ -1601,7 +1628,7 @@ public struct ChatActivityFloatingHubView: View {
                     .foregroundColor(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(.secondary.opacity(0.55))
             }
@@ -1630,7 +1657,7 @@ public struct ChatActivityFloatingHubView: View {
                     .foregroundColor(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(.secondary.opacity(0.55))
             }
@@ -1800,7 +1827,7 @@ public struct ChatActivityFloatingHubView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if !item.isGone {
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundColor(.secondary.opacity(0.6))
             }
@@ -1975,6 +2002,9 @@ public enum SubagentTypeLocalizer {
             case .fr: return "Navigateur"
             case .id: return "Peramban"
             case .th: return "เบราว์เซอร์"
+            case .it: return "Browser"
+            case .pl: return "Przeglądarka"
+            case .ar: return "المتصفح"
             case .en: return raw
             }
         case "research":
@@ -1992,6 +2022,9 @@ public enum SubagentTypeLocalizer {
             case .fr: return "Recherche"
             case .id: return "Riset"
             case .th: return "ค้นคว้า"
+            case .it: return "Ricerca"
+            case .pl: return "Badania"
+            case .ar: return "بحث"
             case .en: return raw
             }
         case "self":
@@ -2009,6 +2042,9 @@ public enum SubagentTypeLocalizer {
             case .fr: return "Général"
             case .id: return "Umum"
             case .th: return "ทั่วไป"
+            case .it: return "Generale"
+            case .pl: return "Ogólny"
+            case .ar: return "عام"
             case .en: return raw
             }
         case "image-generator", "image_generator":
@@ -2026,6 +2062,9 @@ public enum SubagentTypeLocalizer {
             case .fr: return "Image"
             case .id: return "Gambar"
             case .th: return "รูปภาพ"
+            case .it: return "Immagine"
+            case .pl: return "Obraz"
+            case .ar: return "صورة"
             case .en: return raw
             }
         default:

@@ -283,6 +283,12 @@ func normalizeTitleTargetLang(rawCode, rawName string) (string, string) {
 		return "id", "Indonesian"
 	case lower == "th" || strings.HasPrefix(lower, "th-") || lower == "tha" || lower == "thai" || lower == "ไทย" || lower == "ภาษาไทย":
 		return "th", "Thai"
+	case lower == "it" || strings.HasPrefix(lower, "it-") || lower == "ita" || lower == "italian" || lower == "italiano":
+		return "it", "Italian"
+	case lower == "pl" || strings.HasPrefix(lower, "pl-") || lower == "pol" || lower == "polish" || lower == "polski":
+		return "pl", "Polish"
+	case lower == "ar" || strings.HasPrefix(lower, "ar-") || lower == "ara" || lower == "arabic" || lower == "العربية":
+		return "ar", "Arabic"
 	case lower == "en" || strings.HasPrefix(lower, "en-"):
 		return "en", "English"
 	}
@@ -361,6 +367,25 @@ func isUntitledPlaceholderTitle(title string) bool {
 		t == "Aktueller Chat" ||
 		t == "Neuer Chat" ||
 		t == "Neue Unterhaltung" ||
+		t == "Senza titolo" ||
+		t == "Sessione senza titolo" ||
+		t == "Sessione corrente" ||
+		t == "Chat corrente" ||
+		t == "Nuova chat" ||
+		t == "Nuova conversazione" ||
+		t == "Bez tytułu" ||
+		t == "Sesja bez tytułu" ||
+		t == "Bieżąca sesja" ||
+		t == "Bieżący czat" ||
+		t == "Nowy czat" ||
+		t == "Nowa rozmowa" ||
+		t == "بدون عنوان" ||
+		t == "جلسة بدون عنوان" ||
+		t == "محادثة بدون عنوان" ||
+		t == "الجلسة الحالية" ||
+		t == "المحادثة الحالية" ||
+		t == "دردشة جديدة" ||
+		t == "محادثة جديدة" ||
 		strings.EqualFold(t, "Untitled") ||
 		strings.EqualFold(t, "Untitled Session") ||
 		strings.EqualFold(t, "Current Session") ||
@@ -625,9 +650,12 @@ func titleNeedsTranslation(title, targetLang string) bool {
 		return latinCount >= 3 || hanCount >= 2 || kanaCount > 0 || hangulCount > 0
 	case "ar", "fa":
 		if arabicCount >= 2 {
+			if latinCount >= 4 && hasCommonEnglishGlueWord(t) && arabicCount*3 < (arabicCount+latinCount) {
+				return true
+			}
 			return false
 		}
-		return latinCount >= 3 || hanCount >= 2
+		return latinCount >= 3 || hanCount >= 2 || kanaCount > 0 || hangulCount > 0 || cyrillicCount > 0 || thaiCount > 0
 	case "th":
 		if thaiCount >= 2 {
 			if latinCount >= 4 && hasCommonEnglishGlueWord(t) && thaiCount*3 < (thaiCount+latinCount) {

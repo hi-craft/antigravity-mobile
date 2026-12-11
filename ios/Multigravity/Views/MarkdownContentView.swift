@@ -87,6 +87,16 @@ public struct MarkdownContentView: View {
         markdownAllowLazyBlockStack && !isShareExport && !isStreaming && (blocks.count > 12 || content.utf16.count > 16_000)
     }
 
+    private var mayContainMath: Bool {
+        if content.contains("$") || content.contains("\\[") || content.contains("\\(") || content.contains("\\begin{") {
+            return true
+        }
+        return blocks.contains { block in
+            if case .mathBlock = block { return true }
+            return false
+        }
+    }
+
     @ViewBuilder
     private func renderAllBlocks(bodyScale: CGFloat, codeScale: CGFloat, lastBlockID: String?) -> some View {
         ForEach(blocks) { block in
@@ -124,6 +134,11 @@ public struct MarkdownContentView: View {
                 VStack(alignment: .leading, spacing: markdownBlockSpacing) {
                     renderAllBlocks(bodyScale: bodyScale, codeScale: codeScale, lastBlockID: lastBlockID)
                 }
+            }
+        }
+        .onAppear {
+            if !isShareExport && mayContainMath {
+                KaTeXRenderEngine.shared.prewarmIfNeeded()
             }
         }
         .modifier(OptionalInternalImageCoverModifier(
@@ -176,7 +191,7 @@ public struct MarkdownContentView: View {
                 case .documentWithMath:
                     if isShareExport {
                         let lines = code.split(separator: "\n", omittingEmptySubsequences: false).count
-                        shareExportPlaceholder(String(localized: "代码块（\(lines) 行），请在 App 中查看"))
+                        shareExportPlaceholder(String(localized: "代码块（\(lines) 行），请在 App 中查看", locale: AppUILanguage.westernDigitLocale))
                     } else {
                         LatexCodeBlockView(
                             lang: primaryLang,
@@ -191,7 +206,7 @@ public struct MarkdownContentView: View {
                 case .plainCode:
                     if isShareExport {
                         let lines = code.split(separator: "\n", omittingEmptySubsequences: false).count
-                        shareExportPlaceholder(String(localized: "代码块（\(lines) 行），请在 App 中查看"))
+                        shareExportPlaceholder(String(localized: "代码块（\(lines) 行），请在 App 中查看", locale: AppUILanguage.westernDigitLocale))
                     } else {
                         codeBlockView(lang: lang, code: code, codeScale: codeScale, isStreaming: isStreamingTail)
                     }
@@ -215,7 +230,7 @@ public struct MarkdownContentView: View {
                 case .documentWithMath:
                     if isShareExport {
                         let lines = code.split(separator: "\n", omittingEmptySubsequences: false).count
-                        shareExportPlaceholder(String(localized: "代码块（\(lines) 行），请在 App 中查看"))
+                        shareExportPlaceholder(String(localized: "代码块（\(lines) 行），请在 App 中查看", locale: AppUILanguage.westernDigitLocale))
                     } else {
                         LatexCodeBlockView(
                             lang: primaryLang,
@@ -230,14 +245,14 @@ public struct MarkdownContentView: View {
                 case .plainCode:
                     if isShareExport {
                         let lines = code.split(separator: "\n", omittingEmptySubsequences: false).count
-                        shareExportPlaceholder(String(localized: "代码块（\(lines) 行），请在 App 中查看"))
+                        shareExportPlaceholder(String(localized: "代码块（\(lines) 行），请在 App 中查看", locale: AppUILanguage.westernDigitLocale))
                     } else {
                         codeBlockView(lang: lang, code: code, codeScale: codeScale, isStreaming: isStreamingTail)
                     }
                 }
             } else if isShareExport {
                 let lines = code.split(separator: "\n", omittingEmptySubsequences: false).count
-                shareExportPlaceholder(String(localized: "代码块（\(lines) 行），请在 App 中查看"))
+                shareExportPlaceholder(String(localized: "代码块（\(lines) 行），请在 App 中查看", locale: AppUILanguage.westernDigitLocale))
             } else {
                 codeBlockView(lang: lang, code: code, codeScale: codeScale, isStreaming: isStreamingTail)
             }
@@ -248,7 +263,7 @@ public struct MarkdownContentView: View {
         case .table(_, let headers, let rows, let alignments):
             let columns = max(headers.count, rows.map(\.count).max() ?? 0)
             if isShareExport && (columns >= 4 || rows.count > 12) {
-                shareExportPlaceholder(String(localized: "表格（\(rows.count) 行 × \(columns) 列），请在 App 中查看"))
+                shareExportPlaceholder(String(localized: "表格（\(rows.count) 行 × \(columns) 列），请在 App 中查看", locale: AppUILanguage.westernDigitLocale))
             } else {
                 tableView(headers: headers, rows: rows, alignments: alignments, bodyScale: bodyScale, isStreaming: isStreamingTail)
             }
@@ -287,7 +302,7 @@ public struct MarkdownContentView: View {
             
         case .carousel(_, let slides):
             if isShareExport {
-                shareExportPlaceholder(String(localized: "图片轮播（\(slides.count) 张），请在 App 中查看"))
+                shareExportPlaceholder(String(localized: "图片轮播（\(slides.count) 张），请在 App 中查看", locale: AppUILanguage.westernDigitLocale))
             } else {
                 MarkdownCarouselView(slides: slides, onImageTap: { url in
                     handleImageTap(url: url)

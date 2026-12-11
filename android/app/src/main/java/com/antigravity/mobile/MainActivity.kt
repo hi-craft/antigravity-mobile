@@ -16,12 +16,15 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.navigation.NavHostController
@@ -43,6 +46,10 @@ import com.antigravity.mobile.data.service.GatewaySwitcher
 import com.antigravity.mobile.data.service.NotificationActionReceiver
 import com.antigravity.mobile.data.service.PreferencesManager
 import com.antigravity.mobile.data.service.StreamWebSocketClient
+import com.antigravity.mobile.ui.viewmodel.clearBackgroundStateWithoutReconnect
+import com.antigravity.mobile.ui.viewmodel.detachActiveStreamForRouteExit
+import com.antigravity.mobile.ui.viewmodel.handleAppBackgrounded
+import com.antigravity.mobile.ui.viewmodel.handleAppForegrounded
 import com.antigravity.mobile.ui.viewmodel.resetSession
 import com.antigravity.mobile.ui.screen.ChatScreen
 import com.antigravity.mobile.ui.screen.ConversationListScreen
@@ -50,6 +57,7 @@ import com.antigravity.mobile.ui.screen.ManualPairingBottomSheet
 import com.antigravity.mobile.ui.screen.PairingScreen
 import com.antigravity.mobile.ui.components.isCameraUnavailableOrRestricted
 import com.antigravity.mobile.ui.theme.AntigravityTheme
+import com.antigravity.mobile.ui.util.L10n
 import com.antigravity.mobile.ui.util.loc
 import com.antigravity.mobile.ui.viewmodel.ChatViewModel
 import com.antigravity.mobile.ui.viewmodel.ConversationListViewModel
@@ -225,6 +233,9 @@ class MainActivity : ComponentActivity() {
         chatViewModel.onConversationUpdated = { item ->
             conversationListViewModel.upsertConversation(item)
         }
+        chatViewModel.onConversationDeleted = { cid ->
+            conversationListViewModel.removeConversationLocally(cid)
+        }
         liveActivityManager.onBackgroundTaskEnded = { cid, _ ->
             lifecycleScope.launch(Dispatchers.Main) {
                 if (chatViewModel.uiState.value.cascadeId == cid) {
@@ -337,6 +348,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by prefs.themeModeFlow.collectAsState()
             val appLanguage by prefs.appLanguageFlow.collectAsState()
+            val currentLangPref by L10n.currentLangFlow.collectAsState()
+            val appLang = remember(appLanguage, currentLangPref) { L10n.currentLang }
+            val layoutDirection = if (appLang == L10n.AppLang.AR) LayoutDirection.Rtl else LayoutDirection.Ltr
+            CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
             AntigravityTheme(themeMode = themeMode) {
                 val navController = rememberNavController()
                 activeNavController = navController
@@ -384,7 +399,7 @@ class MainActivity : ComponentActivity() {
                     startDestination = startDestination,
                     enterTransition = {
                         slideIntoContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Left,
+                            AnimatedContentTransitionScope.SlideDirection.Start,
                             animationSpec = spring(
                                 dampingRatio = 0.82f,
                                 stiffness = Spring.StiffnessMediumLow
@@ -393,7 +408,7 @@ class MainActivity : ComponentActivity() {
                     },
                     exitTransition = {
                         slideOutOfContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Left,
+                            AnimatedContentTransitionScope.SlideDirection.Start,
                             animationSpec = spring(
                                 dampingRatio = 0.82f,
                                 stiffness = Spring.StiffnessMediumLow
@@ -402,7 +417,7 @@ class MainActivity : ComponentActivity() {
                     },
                     popEnterTransition = {
                         slideIntoContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Right,
+                            AnimatedContentTransitionScope.SlideDirection.End,
                             animationSpec = spring(
                                 dampingRatio = 0.82f,
                                 stiffness = Spring.StiffnessMediumLow
@@ -411,7 +426,7 @@ class MainActivity : ComponentActivity() {
                     },
                     popExitTransition = {
                         slideOutOfContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Right,
+                            AnimatedContentTransitionScope.SlideDirection.End,
                             animationSpec = spring(
                                 dampingRatio = 0.82f,
                                 stiffness = Spring.StiffnessMediumLow
@@ -629,6 +644,9 @@ class MainActivity : ComponentActivity() {
                                             lastModifiedTime = existing?.lastModifiedTime,
                                             isScheduledTask = existing?.isScheduledTask == true
                                         )
+                                        if (conversationListViewModel.isConversationDeleted(cascadeId)) {
+                                            navController.popBackStack()
+                                        }
                                         navController.navigate(
                                             buildChatRoute(
                                                 cascadeId = cleanId,
@@ -962,6 +980,7 @@ class MainActivity : ComponentActivity() {
                 }
                 }
             }
+            }
         }
     }
 
@@ -1275,6 +1294,9 @@ class MainActivity : ComponentActivity() {
                 dismissAllModals()
                 val navController = activeNavController
                 if (navController?.currentDestination?.route?.startsWith("chat/") == true) {
+                    if (::chatViewModel.isInitialized) {
+                        chatViewModel.detachActiveStreamForRouteExit()
+                    }
                     navController.popBackStack("conversations", false)
                 }
                 return
@@ -1316,6 +1338,9 @@ class MainActivity : ComponentActivity() {
         ShareInbox.hideSheet()
         if (navController.currentDestination?.route?.startsWith("chat/") == true) {
             dismissModalsTriggerFlow.value = dismissModalsTriggerFlow.value + 1
+            if (::chatViewModel.isInitialized) {
+                chatViewModel.detachActiveStreamForRouteExit()
+            }
             navController.popBackStack("conversations", false)
         }
         openQuotaRequestedFlow.value = true
@@ -1407,6 +1432,16 @@ class MainActivity : ComponentActivity() {
         if (::connectionManager.isInitialized && ::prefs.isInitialized) {
             connectionManager.setAppForeground(true, prefs)
         }
+        if (::chatViewModel.isInitialized) {
+            val onChatRoute = activeNavController?.currentDestination?.route?.startsWith("chat/") == true
+            if (onChatRoute) {
+                if (chatViewModel.isAppInBackground) {
+                    chatViewModel.handleAppForegrounded()
+                }
+            } else {
+                chatViewModel.clearBackgroundStateWithoutReconnect()
+            }
+        }
         if (::connectionManager.isInitialized && ::prefs.isInitialized && prefs.isPaired()) {
             connectionManager.noteForegroundResume()
             if (::draftSyncManager.isInitialized) {
@@ -1454,6 +1489,14 @@ class MainActivity : ComponentActivity() {
         com.antigravity.mobile.data.service.DiagnosticLogStore.markForegroundActive(applicationContext, false)
         if (::connectionManager.isInitialized) {
             connectionManager.setAppForeground(false)
+        }
+        if (::chatViewModel.isInitialized && !isChangingConfigurations) {
+            val onChatRoute = activeNavController?.currentDestination?.route?.startsWith("chat/") == true
+            if (onChatRoute) {
+                chatViewModel.handleAppBackgrounded()
+            } else {
+                chatViewModel.clearBackgroundStateWithoutReconnect()
+            }
         }
         if (::prefs.isInitialized) {
             prefs.flushPendingDraftWrites()

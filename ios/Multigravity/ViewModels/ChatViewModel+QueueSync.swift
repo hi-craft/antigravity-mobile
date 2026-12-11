@@ -679,6 +679,12 @@ extension ChatViewModel {
                         || lower.contains("habis waktu")
                         || lower.contains("waktu tunggu")
                         || desc.contains("หมดเวลา")
+                        || lower.contains("tempo scaduto")
+                        || lower.contains("scadut")
+                        || lower.contains("przekroczono limit czasu")
+                        || lower.contains("upłynął limit czasu")
+                        || desc.contains("انتهت مهلة")
+                        || desc.contains("انتهاء المهلة")
                         || desc.contains("送达服务器")
                         || desc.contains("送達伺服器")
                         || desc.contains("サーバーに届き")
@@ -692,6 +698,11 @@ extension ChatViewModel {
                         || lower.contains("a atteint le serveur")
                         || lower.contains("tiba di server")
                         || desc.contains("ถึงเซิร์ฟเวอร์แล้ว")
+                        || lower.contains("raggiunto il server")
+                        || lower.contains("dotarła do serwera")
+                        || lower.contains("dotarło do serwera")
+                        || desc.contains("وصلت إلى الخادم")
+                        || desc.contains("وصل إلى الخادم")
                 }
                 let attemptSend: () async throws -> Void = {
                     try await self.apiClient.sendMessage(
@@ -1030,6 +1041,12 @@ extension ChatViewModel {
                                        errorLower.contains("habis waktu") ||
                                        errorLower.contains("waktu tunggu") ||
                                        errorDesc.contains("หมดเวลา") ||
+                                       errorLower.contains("tempo scaduto") ||
+                                       errorLower.contains("scadut") ||
+                                       errorLower.contains("przekroczono limit czasu") ||
+                                       errorLower.contains("upłynął limit czasu") ||
+                                       errorDesc.contains("انتهت مهلة") ||
+                                       errorDesc.contains("انتهاء المهلة") ||
                                        errorDesc.contains("送达服务器") ||
                                        errorDesc.contains("送達伺服器") ||
                                        errorDesc.contains("サーバーに届き") ||
@@ -1042,7 +1059,12 @@ extension ChatViewModel {
                                        errorLower.contains("server erreicht") ||
                                        errorLower.contains("a atteint le serveur") ||
                                        errorLower.contains("tiba di server") ||
-                                       errorDesc.contains("ถึงเซิร์ฟเวอร์แล้ว")
+                                       errorDesc.contains("ถึงเซิร์ฟเวอร์แล้ว") ||
+                                       errorLower.contains("raggiunto il server") ||
+                                       errorLower.contains("dotarła do serwera") ||
+                                       errorLower.contains("dotarło do serwera") ||
+                                       errorDesc.contains("وصلت إلى الخادم") ||
+                                       errorDesc.contains("وصل إلى الخادم")
             
             if isTimeoutOrDispatched {
                 PendingOptimisticSendStore.shared.markConfirming(cascadeId: cascadeId, messageId: optId)
@@ -1095,7 +1117,7 @@ extension ChatViewModel {
 
     @MainActor
     public func ensureCascadeForVoiceCall() async throws -> String {
-        if !cascadeId.isEmpty {
+        if !isDraftConversation && !cascadeId.isEmpty && !cascadeId.hasPrefix("local_draft_") && !cascadeId.hasPrefix("draft_") {
             return cascadeId
         }
         guard let url = settings.serverURL else {
@@ -1166,6 +1188,28 @@ extension ChatViewModel {
         self.cacheManager.markConversationAsRead(cascadeId: newCascadeId)
         ChatScrollBookmarkStore.shared.clear(for: newCascadeId)
         connectStream()
+    }
+
+    /// 挂断实时语音通话后主动刷新消息流并检查 WebSocket 连接健康状态，确保上游 /voice/chats 与执行轨迹及时落地。
+    @MainActor
+    public func refreshAfterVoiceCall() async {
+        guard !isDraftConversation,
+              !cascadeId.isEmpty,
+              !cascadeId.hasPrefix("local_draft_"),
+              !cascadeId.hasPrefix("draft_") else { return }
+        connectStream()
+        await loadMessages(isBackgroundPoll: true)
+        let targetId = cascadeId
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard let self, self.cascadeId == targetId else { return }
+            await self.loadMessages(isBackgroundPoll: true)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard self.cascadeId == targetId else { return }
+            if self.messages.contains(where: { $0.voiceChat?.summaryPending == true }) || VoiceCallManager.shared.lastEndedCascadeId == targetId {
+                await self.loadMessages(isBackgroundPoll: true)
+            }
+        }
     }
 
 }

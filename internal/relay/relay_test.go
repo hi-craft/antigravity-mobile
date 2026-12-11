@@ -1875,30 +1875,40 @@ func TestRelayServer_DefaultStreamCapAndTieredReadTimeout(t *testing.T) {
 	}
 }
 
-func TestRelayOfflineHTML_14LangParity(t *testing.T) {
-	// 1. Official auto-heal offline HTML includes zh-mo, in- -> id, and all 14 locales
+func TestRelayOfflineHTML_17LangParity(t *testing.T) {
+	// 1. Official auto-heal offline HTML includes zh-mo, in- -> id, all 17 locales, and scoped RTL for ar only
 	rrOfficial := httptest.NewRecorder()
 	writeOfflineAutoHealHTML(rrOfficial, "a1b2c3d4", "r-a1b2c3d4.tw2.multigravity.app")
 	officialHTML := rrOfficial.Body.String()
 	for _, want := range []string{
 		`nav.startsWith("zh-mo")`,
 		`nav === "in" || nav.startsWith("in-")`,
+		`nav === "ar" || nav.startsWith("ar-")`,
+		`document.documentElement.dir = "rtl";`,
 		"Recherche d'un nœud Relay actif",
 		"Mencari node Relay aktif",
 		"กำลังค้นหาโหนด Relay ที่ออนไลน์",
+		"Ricerca di un nodo Relay attivo",
+		"Wyszukiwanie aktywnego węzła Relay",
+		"جارٍ البحث عن عقدة Relay نشطة",
 	} {
 		if !strings.Contains(officialHTML, want) {
 			t.Errorf("writeOfflineAutoHealHTML missing %q", want)
 		}
 	}
+	if strings.Contains(officialHTML, `<html lang="en" dir="rtl">`) {
+		t.Errorf("writeOfflineAutoHealHTML must not hardcode dir=\"rtl\" on initial LTR html tag")
+	}
 
-	// 2. Self-hosted BYO-Relay offline HTML includes all 14 locales + zh-mo + in- -> id
+	// 2. Self-hosted BYO-Relay offline HTML includes all 17 locales + zh-mo + in- -> id + scoped RTL for ar only
 	rrSelf := httptest.NewRecorder()
 	writeSelfHostedOfflineHTML(rrSelf, "r-a1b2c3d4.relay.example.com")
 	selfHTML := rrSelf.Body.String()
 	for _, want := range []string{
 		`nav.startsWith("zh-mo")`,
 		`nav === "in" || nav.startsWith("in-")`,
+		`nav === "ar" || nav.startsWith("ar-")`,
+		`document.documentElement.dir = "rtl";`,
 		"网关暂未在线",
 		"閘道暫未上線",
 		"ゲートウェイがオフラインです",
@@ -1912,10 +1922,16 @@ func TestRelayOfflineHTML_14LangParity(t *testing.T) {
 		"passerelle auto-hébergée",
 		"Gateway self-hosted ini sedang offline",
 		"ไม่พบ Gateway ที่ออนไลน์บน Relay ที่โฮสต์เองนี้",
+		"Questo gateway self-hosted è attualmente offline",
+		"Ten własny gateway (self-hosted) jest obecnie offline",
+		"هذه البوابة المستضافة ذاتياً غير متصلة حالياً",
 	} {
 		if !strings.Contains(selfHTML, want) {
 			t.Errorf("writeSelfHostedOfflineHTML missing %q", want)
 		}
+	}
+	if strings.Contains(selfHTML, `<html lang="en" dir="rtl">`) {
+		t.Errorf("writeSelfHostedOfflineHTML must not hardcode dir=\"rtl\" on initial LTR html tag")
 	}
 }
 

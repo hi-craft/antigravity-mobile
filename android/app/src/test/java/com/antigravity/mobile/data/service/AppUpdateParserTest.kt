@@ -327,6 +327,45 @@ class AppUpdateParserTest {
         val frFallback = AppUpdateParser.formatReleaseNotes(enOnlyNotes, preferChinese = false, preferFrench = true)
         assertTrue(frFallback.contains("Fixed connection issue"))
         assertFalse(frFallback.contains("修复连接问题"))
+
+        val itPlNotes = """
+            ## 🇺🇸 English
+            - Added Italian and Polish
+
+            ## 🇮🇹 Italiano
+            - Aggiunto supporto per l'italiano
+
+            ## 🇵🇱 Polski
+            - Dodano obsługę języka polskiego
+        """.trimIndent()
+        val it = AppUpdateParser.formatReleaseNotes(itPlNotes, preferChinese = false, preferItalian = true)
+        assertTrue(it.contains("supporto per l'italiano"))
+        assertFalse(it.contains("języka polskiego"))
+        val pl = AppUpdateParser.formatReleaseNotes(itPlNotes, preferChinese = false, preferPolish = true)
+        assertTrue(pl.contains("języka polskiego"))
+        assertFalse(pl.contains("supporto per l'italiano"))
+
+        // Missing IT/PL section falls back to English, never Chinese
+        val itFallback = AppUpdateParser.formatReleaseNotes(enOnlyNotes, preferChinese = false, preferItalian = true)
+        assertTrue(itFallback.contains("Fixed connection issue"))
+        assertFalse(itFallback.contains("修复连接问题"))
+        val plFallback = AppUpdateParser.formatReleaseNotes(enOnlyNotes, preferChinese = false, preferPolish = true)
+        assertTrue(plFallback.contains("Fixed connection issue"))
+        assertFalse(plFallback.contains("修复连接问题"))
+
+        val arNotes = """
+            ## 🇺🇸 English
+            - Added Arabic with RTL support
+
+            ## 🇸🇦 العربية
+            - إضافة دعم اللغة العربية واتجاه RTL
+        """.trimIndent()
+        val ar = AppUpdateParser.formatReleaseNotes(arNotes, preferChinese = false, preferArabic = true)
+        assertTrue(ar.contains("دعم اللغة العربية"))
+        assertFalse(ar.contains("Added Arabic"))
+        val arFallback = AppUpdateParser.formatReleaseNotes(enOnlyNotes, preferChinese = false, preferArabic = true)
+        assertTrue(arFallback.contains("Fixed connection issue"))
+        assertFalse(arFallback.contains("修复连接问题"))
     }
 
     @Test

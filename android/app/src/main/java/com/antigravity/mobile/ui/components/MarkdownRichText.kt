@@ -49,6 +49,9 @@ import coil.request.ImageRequest
 import com.antigravity.mobile.data.service.MathSymbolProcessor
 import com.antigravity.mobile.ui.theme.AppColors
 import com.antigravity.mobile.ui.util.rememberHaptic
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -259,25 +262,54 @@ internal fun RichTextRenderer(
     if (complexFormulas.isNotEmpty() && !isExport) {
         LaunchedEffect(text, mathFontSizeSp, colors.isDark) {
             val updated = inlineMathMap.toMutableMap()
+            val uncached = LinkedHashMap<String, Pair<String, Boolean>>()
             var changed = false
             for ((latex, isDisplay) in complexFormulas) {
                 val key = KaTeXRenderEngine.cacheKey(latex, isDisplay, mathFontSizeSp, colors.isDark)
-                if (updated.containsKey(key)) continue
-                val rendered = KaTeXRenderEngine.render(
-                    context = context,
+                if (updated.containsKey(key) || uncached.containsKey(key)) continue
+                val hit = KaTeXRenderEngine.cached(
                     latex = latex,
                     displayMode = isDisplay,
                     fontSizeSp = mathFontSizeSp,
-                    density = density.density,
                     isDark = colors.isDark
                 )
-                if (rendered != null) {
-                    updated[key] = rendered
+                if (hit != null) {
+                    updated[key] = hit
                     changed = true
+                } else {
+                    uncached[key] = latex to isDisplay
                 }
             }
             if (changed) {
-                inlineMathMap = updated
+                inlineMathMap = updated.toMap()
+            }
+            if (uncached.isEmpty()) return@LaunchedEffect
+
+            // Submit all uncached inline formulas concurrently so KaTeXRenderEngine coalesces
+            // them into a single Batch Atlas render instead of serializing one by one.
+            val renderedBatch = coroutineScope {
+                uncached.entries.map { (key, item) ->
+                    async {
+                        key to KaTeXRenderEngine.render(
+                            context = context,
+                            latex = item.first,
+                            displayMode = item.second,
+                            fontSizeSp = mathFontSizeSp,
+                            density = density.density,
+                            isDark = colors.isDark
+                        )
+                    }
+                }.awaitAll()
+            }
+            var newlyRendered = false
+            for ((key, rendered) in renderedBatch) {
+                if (rendered != null) {
+                    updated[key] = rendered
+                    newlyRendered = true
+                }
+            }
+            if (newlyRendered) {
+                inlineMathMap = updated.toMap()
             }
         }
     }
@@ -947,6 +979,8 @@ internal fun buildRichTextRenderData(
 
                 when {
                     angleUrl != null -> {
+                        val isolateRtlUrl = com.antigravity.mobile.ui.util.L10n.isArabic && angleUrl.isNotEmpty()
+                        if (isolateRtlUrl) append("\u2066")
                         val start = length
                         append(angleUrl)
                         if (angleUrl.isNotEmpty()) lastEmittedChar = angleUrl.last()
@@ -975,6 +1009,7 @@ internal fun buildRichTextRenderData(
                             start = start,
                             end = length
                         )
+                        if (isolateRtlUrl) append("\u2069")
                     }
 
                     linkText != null && linkUrl != null -> {
@@ -1087,6 +1122,8 @@ internal fun buildRichTextRenderData(
                             }
                         }
 
+                        val isolateRtlCode = com.antigravity.mobile.ui.util.L10n.isArabic && displayCode.isNotEmpty()
+                        if (isolateRtlCode) append("\u2066")
                         val codeStart = length
                         append(displayCode)
                         if (displayCode.isNotEmpty()) lastEmittedChar = displayCode.last()
@@ -1110,6 +1147,7 @@ internal fun buildRichTextRenderData(
                                 end = length
                             )
                         }
+                        if (isolateRtlCode) append("\u2069")
 
                         if (followingChar != null) {
                             when {
@@ -2118,6 +2156,8 @@ internal fun buildCompactMarkdownPreview(
                     }
                     inlineCode != null -> {
                         val displayCode = FileIconResolver.strippingWeChatDisplayPrefix(inlineCode)
+                        val isolateRtlCode = com.antigravity.mobile.ui.util.L10n.isArabic && displayCode.isNotEmpty()
+                        if (isolateRtlCode) append("\u2066")
                         val start = length
                         append(displayCode)
                         addStyle(
@@ -2132,6 +2172,7 @@ internal fun buildCompactMarkdownPreview(
                             start,
                             length
                         )
+                        if (isolateRtlCode) append("\u2069")
                     }
                     boldItalic1 != null || boldItalic2 != null -> {
                         appendInline(boldItalic1 ?: boldItalic2.orEmpty(), true, true, isStrike, isHighlight, depth + 1)

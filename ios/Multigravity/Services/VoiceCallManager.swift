@@ -9,7 +9,7 @@ import UIKit
 public final class VoiceCallManager {
     public static let shared = VoiceCallManager()
 
-    /// 语音连接失败后，用户点「一键排查」时发送给智能体的预设提示词（按当前客户端语言选择 zh-Hans / zh-Hant / en / ja / tr / vi / ko / pt-BR / ru / es / de / fr / id / th，三端保持一致）。
+    /// 语音连接失败后，用户点「一键排查」时发送给智能体的预设提示词（按当前客户端语言选择 zh-Hans / zh-Hant / en / ja / tr / vi / ko / pt-BR / ru / es / de / fr / id / th / it / pl / ar，三端保持一致）。
     public static var troubleshootPrompt: String {
         troubleshootPrompt(forLanguage: AppUILanguage.current.rawValue)
     }
@@ -354,6 +354,84 @@ public final class VoiceCallManager {
             - ดำเนินการแก้ไขที่ปลอดภัยได้ทันที แต่ให้อธิบายก่อนหากต้องเปลี่ยนการตั้งค่า รีสตาร์ตบริการ หรือเข้าสู่ระบบใหม่
             - ทดสอบยืนยันว่าการเชื่อมต่อเสียงกลับมาใช้งานได้หลังแก้ไข
             """
+        case .it:
+            return """
+            [Attività] Diagnostica perché la voce in tempo reale (Gemini Live) non riesce a connettersi o si interrompe improvvisamente su questo computer.
+
+            [Sintomi]
+            - Le chiamate vocali non si connettono o si disconnettono subito (es. "Couldn't connect / Try again").
+
+            [Passaggi di verifica (in ordine)]
+            1. Accesso e permessi OAuth:
+               - Verifica se il token OAuth corrente include tutti gli scope vocali richiesti; le sessioni precedenti potrebbero non avere i permessi vocali.
+               - Se è necessaria una nuova autorizzazione, chiudi completamente Antigravity, rinomina o sposta il file `jetski-standalone-oauth-token`, quindi riapri ed effettua di nuovo l'accesso per aggiornare i permessi.
+            2. Rete, firewall, VPN e streaming gRPC:
+               - La voce in tempo reale richiede un flusso bidirezionale HTTP/2 / gRPC persistente verso `*.googleapis.com`.
+               - Verifica se la rete, la VPN, il firewall aziendale o il proxy stanno bloccando o interrompendo le connessioni HTTP/2 / gRPC.
+               - Controlla i log per errori di timeout o caduta dello stream come `context canceled while waiting for connections`.
+            3. Microfono di sistema:
+               - Verifica che l'app desktop abbia il permesso per il microfono e che il dispositivo di ingresso predefinito funzioni senza essere occupato in esclusiva da un'altra app.
+            4. Collegamento Gateway locale:
+               - Controlla il Relay WebSocket `/voice/ws` del Gateway locale e i log di `mgy` per eventuali errori upstream.
+               - Se `/voice/ws` restituisce HTTP 404, il Relay vocale in tempo reale è disattivato su questo backend (es. modalità `agy remote-control serve`).
+
+            [Formato risposta]
+            - Riporta prima la causa principale con prove concrete (log o output dei comandi), poi i passaggi di risoluzione.
+            - Applica subito le correzioni sicure; avvisa prima di modificare configurazioni, riavviare servizi o richiedere un nuovo accesso.
+            - Verifica che la connessione vocale funzioni correttamente dopo la correzione.
+            """
+        case .pl:
+            return """
+            [Zadanie] Zdiagnozuj, dlaczego głos w czasie rzeczywistym (Gemini Live) nie może się połączyć lub nieoczekiwanie przerywa połączenie na tym komputerze.
+
+            [Objawy]
+            - Połączenia głosowe nie mogą się połączyć lub natychmiast się rozłączają (np. „Couldn't connect / Try again”).
+
+            [Kroki sprawdzania (po kolei)]
+            1. Logowanie i uprawnienia OAuth:
+               - Sprawdź, czy bieżący token OAuth zawiera wszystkie wymagane zakresy (scope) dla głosu; starsze sesje mogą nie mieć uprawnień głosowych.
+               - Jeśli wymagana jest ponowna autoryzacja, zamknij całkowicie Antigravity, zmień nazwę lub przenieś plik `jetski-standalone-oauth-token`, a następnie uruchom ponownie i zaloguj się jeszcze raz, aby odświeżyć uprawnienia.
+            2. Sieć, zapora, VPN i strumieniowanie gRPC:
+               - Głos w czasie rzeczywistym wymaga trwałego dwukierunkowego połączenia HTTP/2 / gRPC z `*.googleapis.com`.
+               - Sprawdź, czy sieć, VPN, zapora firmowa lub proxy nie blokują ani nie przerywają połączeń HTTP/2 / gRPC.
+               - Przejrzyj logi pod kątem timeoutów lub zerwań strumienia, takich jak `context canceled while waiting for connections`.
+            3. Mikrofon systemowy:
+               - Sprawdź, czy aplikacja desktopowa ma dostęp do mikrofonu oraz czy domyślne urządzenie wejściowe działa i nie jest zablokowane przez inną aplikację.
+            4. Połączenie z lokalnym Gatewayem:
+               - Sprawdź WebSocket Relay `/voice/ws` lokalnego Gatewaya oraz logi `mgy` pod kątem błędów upstream.
+               - Jeśli `/voice/ws` zwraca HTTP 404, oznacza to, że głosowy Relay w czasie rzeczywistym jest wyłączony w tym backendzie (np. tryb `agy remote-control serve`).
+
+            [Wymagany format odpowiedzi]
+            - Najpierw podaj główną przyczynę wraz z konkretnymi dowodami (logi lub wyniki poleceń), a następnie kroki naprawy.
+            - Bezpieczne poprawki zastosuj od razu; wcześniej uprzedź, jeśli wymagana jest zmiana konfiguracji, restart usługi lub ponowne logowanie.
+            - Po naprawie potwierdź, że połączenie głosowe działa prawidłowo.
+            """
+        case .ar:
+            return """
+            [المهمة] شخّص سبب تعذّر اتصال الصوت الفوري (Gemini Live) أو انقطاعه المفاجئ على هذا الكمبيوتر.
+
+            [الأعراض]
+            - تفشل المكالمة الصوتية في الاتصال أو تنقطع فجأة (مثل "Couldn't connect / Try again").
+
+            [خطوات الفحص (بالترتيب)]
+            1. تسجيل الدخول وصلاحيات OAuth:
+               - تحقّق مما إذا كان رمز OAuth الحالي يتضمن جميع النطاقات (scopes) المطلوبة للصوت؛ فقد تفتقر الجلسات القديمة إلى أذونات الصوت.
+               - إذا لزم تجديد التفويض، أغلق Antigravity بالكامل، وأعد تسمية ملف `jetski-standalone-oauth-token` أو انقله، ثم أعد التشغيل وسجّل الدخول مجددًا لتحديث النطاقات.
+            2. الشبكة وجدار الحماية وVPN وبث gRPC:
+               - يتطلب الصوت الفوري اتصال بث ثنائي الاتجاه مستمرًا عبر HTTP/2 / gRPC إلى `*.googleapis.com`.
+               - تحقّق مما إذا كانت الشبكة أو VPN أو جدار الحماية أو الوكيل يقطع أو يعيق اتصالات HTTP/2 / gRPC.
+               - افحص السجلات بحثًا عن أخطاء انتهاء المهلة أو انقطاع البث مثل `context canceled while waiting for connections`.
+            3. ميكروفون النظام:
+               - تأكّد من منح تطبيق سطح المكتب إذن الميكروفون، وأن جهاز الإدخال الافتراضي يعمل وغير محجوز حصريًا لتطبيق آخر.
+            4. ارتباط البوابة المحلية:
+               - افحص مرحل WebSocket `/voice/ws` للبوابة المحلية وسجلات `mgy` بحثًا عن أخطاء المنبع.
+               - إذا أعاد `/voice/ws` الخطأ HTTP 404، فهذا يعني أن Relay الصوت الفوري معطّل في هذه الخلفية (مثل وضع `agy remote-control serve`).
+
+            [متطلبات المخرجات]
+            - اذكر السبب الجذري أولًا مع أدلة ملموسة (السجلات أو مخرجات الأوامر)، ثم خطوات الإصلاح.
+            - طبّق الإصلاحات الآمنة تلقائيًا؛ واشرح قبل تعديل الإعدادات أو إعادة تشغيل الخدمات أو طلب إعادة تسجيل الدخول.
+            - تحقّق من استعادة الاتصال الصوتي بعد الإصلاح.
+            """
         case .en:
             return """
             [Task] Diagnose why real-time voice (Gemini Live) cannot connect or was unexpectedly interrupted on this computer.
@@ -412,8 +490,14 @@ public final class VoiceCallManager {
     public private(set) var soundLevels: [CGFloat] = Array(repeating: 0.12, count: 18)
     public private(set) var liveTranscriptText: String = ""
     public private(set) var liveTranscriptRole: TranscriptRole = .user
+    public private(set) var liveSessionLines: [VoiceChatLineItem] = []
+    public private(set) var liveSessionStartedAt: Date? = nil
+    public private(set) var lastEndedCascadeId: String = ""
+    public private(set) var lastEndedVoiceChat: VoiceChatItem? = nil
 
     @ObservationIgnored public var onCascadeBound: ((String) -> Void)?
+    @ObservationIgnored private var lastTranscriptLineAt: Date? = nil
+    @ObservationIgnored private var lastEndedClearTask: Task<Void, Never>? = nil
 
     @ObservationIgnored private var webSocketTask: GatewayWebSocketTask?
     @ObservationIgnored private var isSocketReady: Bool = false
@@ -478,8 +562,16 @@ public final class VoiceCallManager {
         isSpeakerMuted = false
         isAgentSpeaking = false
         liveTranscriptText = ""
+        liveSessionLines = []
+        lastTranscriptLineAt = nil
+        lastEndedClearTask?.cancel()
+        lastEndedClearTask = nil
+        lastEndedCascadeId = ""
+        lastEndedVoiceChat = nil
         soundLevels = Array(repeating: 0.12, count: 18)
-        callStartedAt = Date()
+        let started = Date()
+        callStartedAt = started
+        liveSessionStartedAt = started
 
         jitterFlushTask?.cancel()
         jitterFlushTask = nil
@@ -533,10 +625,41 @@ public final class VoiceCallManager {
 
         teardownAudioEngine()
 
+        let endedCascadeId = activeCascadeId
+        let endedLines = liveSessionLines
+        let endedStart = callStartedAt
+        let endedDurationSec = max(1, Int(round(duration)))
+
         isInCall = false
         isAgentSpeaking = false
         liveTranscriptText = ""
+        liveSessionLines = []
+        lastTranscriptLineAt = nil
         soundLevels = Array(repeating: 0.12, count: 18)
+
+        if wasInCall && !endedCascadeId.isEmpty && !endedLines.isEmpty {
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime]
+            let startedISO = endedStart.map { iso.string(from: $0) }
+            let stoppedISO = iso.string(from: Date())
+            lastEndedCascadeId = endedCascadeId
+            lastEndedVoiceChat = VoiceChatItem(
+                startedAt: startedISO,
+                stoppedAt: stoppedISO,
+                durationSec: endedDurationSec,
+                summary: nil,
+                summaryPoints: nil,
+                summaryPending: true,
+                lines: endedLines
+            )
+            lastEndedClearTask?.cancel()
+            lastEndedClearTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 25_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.lastEndedCascadeId = ""
+                self.lastEndedVoiceChat = nil
+            }
+        }
         if !preserveFailure {
             callState = .idle
             lastFailureReasonCode = 0
@@ -1023,6 +1146,7 @@ public final class VoiceCallManager {
         let normalized = VoiceTranscriptCleaner.normalizeCJKSpacing(trimmed)
         liveTranscriptRole = role
         liveTranscriptText = normalized
+        appendLiveSessionLine(text: normalized, role: role)
 
         transcriptClearTask?.cancel()
         transcriptClearTask = Task { [weak self] in
@@ -1030,6 +1154,95 @@ public final class VoiceCallManager {
             guard let self, !Task.isCancelled else { return }
             self.liveTranscriptText = ""
         }
+    }
+
+    private func appendLiveSessionLine(text: String, role: TranscriptRole) {
+        let roleKey = (role == .user) ? "user" : "ai"
+        let now = Date()
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        let ts = iso.string(from: now)
+
+        if let last = liveSessionLines.last, last.role == roleKey {
+            if text == last.text {
+                lastTranscriptLineAt = now
+                return
+            }
+            if text.hasPrefix(last.text) || last.text.hasPrefix(text) {
+                let merged = text.count >= last.text.count ? text : last.text
+                liveSessionLines[liveSessionLines.count - 1] = VoiceChatLineItem(
+                    role: roleKey,
+                    text: merged,
+                    time: last.time ?? ts
+                )
+                lastTranscriptLineAt = now
+                return
+            }
+            if let prevAt = lastTranscriptLineAt, now.timeIntervalSince(prevAt) < 4.0, last.text.count + text.count < 420 {
+                let joined = VoiceTranscriptCleaner.normalizeCJKSpacing("\(last.text) \(text)")
+                liveSessionLines[liveSessionLines.count - 1] = VoiceChatLineItem(
+                    role: roleKey,
+                    text: joined,
+                    time: last.time ?? ts
+                )
+                lastTranscriptLineAt = now
+                return
+            }
+        }
+
+        liveSessionLines.append(VoiceChatLineItem(role: roleKey, text: text, time: ts))
+        if liveSessionLines.count > 120 {
+            liveSessionLines.removeFirst(liveSessionLines.count - 120)
+        }
+        lastTranscriptLineAt = now
+    }
+
+    /// Returns a live or recently-ended Plan A VoiceChatItem for the given cascade while the server
+    /// is still persisting /voice/chats, returning nil once server history already contains it.
+    public func pendingVoiceBubbleItem(for cascadeId: String, existingMessages: [ChatMessage]) -> (voiceChat: VoiceChatItem, isLive: Bool)? {
+        guard !cascadeId.isEmpty else { return nil }
+        if isInCall && activeCascadeId == cascadeId && !liveSessionLines.isEmpty {
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime]
+            let vc = VoiceChatItem(
+                startedAt: liveSessionStartedAt.map { iso.string(from: $0) },
+                stoppedAt: nil,
+                durationSec: max(0, Int(round(duration))),
+                summary: nil,
+                summaryPoints: nil,
+                summaryPending: false,
+                lines: liveSessionLines
+            )
+            return (vc, true)
+        }
+        if !isInCall && lastEndedCascadeId == cascadeId, let ended = lastEndedVoiceChat {
+            // Hide local bridge once persisted server voice-chat bubble covers this call window.
+            let endedStart = ended.startedAt.flatMap { Self.parseISODate($0) }
+            let alreadyPersisted = existingMessages.contains { msg in
+                guard let serverVC = msg.voiceChat else { return false }
+                guard let sStart = serverVC.startedAt.flatMap({ Self.parseISODate($0) }),
+                      let eStart = endedStart else {
+                    return true
+                }
+                return abs(sStart.timeIntervalSince(eStart)) <= 45
+            }
+            if alreadyPersisted {
+                return nil
+            }
+            return (ended, false)
+        }
+        return nil
+    }
+
+    private static func parseISODate(_ raw: String) -> Date? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let f1 = ISO8601DateFormatter()
+        f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f1.date(from: trimmed) { return d }
+        let f2 = ISO8601DateFormatter()
+        f2.formatOptions = [.withInternetDateTime]
+        return f2.date(from: trimmed)
     }
 
     // MARK: - Protobuf Wire Encoding / Decoding (exa.remote_agent_proxy_pb)

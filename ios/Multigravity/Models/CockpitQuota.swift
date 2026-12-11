@@ -479,6 +479,15 @@ public struct CockpitQuotaBucket: Codable, Sendable {
             case (.th, "d"): localizedUnit = "วัน"
             case (.th, "h"): localizedUnit = "ชม."
             case (.th, "m"): localizedUnit = "น."
+            case (.it, "d"): localizedUnit = "g"
+            case (.it, "h"): localizedUnit = "h"
+            case (.it, "m"): localizedUnit = "m"
+            case (.pl, "d"): localizedUnit = "d"
+            case (.pl, "h"): localizedUnit = "h"
+            case (.pl, "m"): localizedUnit = "m"
+            case (.ar, "d"): localizedUnit = "d"
+            case (.ar, "h"): localizedUnit = "h"
+            case (.ar, "m"): localizedUnit = "m"
             default: localizedUnit = unit
             }
             let replacement = "\(isLessThan ? "<" : "")\(num)\(localizedUnit)"
@@ -911,14 +920,14 @@ public enum DisplayCurrencyFormatter {
         case .zhHant: return "TWD"
         case .ja: return "JPY"
         case .ko: return "KRW"
-        case .de, .fr, .es: return "EUR"
+        case .de, .fr, .es, .it, .pl: return "EUR"
         case .th: return "THB"
         case .vi: return "VND"
         case .tr: return "TRY"
         case .ptBR: return "BRL"
         case .id: return "IDR"
         case .ru: return "RUB"
-        case .en: return "USD"
+        case .en, .ar: return "USD"
         }
     }
 

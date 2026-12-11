@@ -58,6 +58,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.automirrored.outlined.LiveHelp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Cloud
@@ -1351,6 +1353,7 @@ fun ConversationListScreen(
             val latestShowWorkspaceDrawer by rememberUpdatedState(showWorkspaceDrawer)
             val edgeTriggerPx = with(density) { 28.dp.toPx() }
             val maxExclusionHeightPx = with(density) { 200.dp.toPx() }
+            val edgeIsRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -1367,17 +1370,18 @@ fun ConversationListScreen(
                         Rect(0f, top, w, top + bandH)
                     }
                     .zIndex(500f)
-                    .pointerInput(edgeTriggerPx) {
+                    .pointerInput(edgeTriggerPx, edgeIsRtl) {
                         val horizontalSlopPx = computeSwipeHorizontalSlopPx(viewConfiguration.touchSlop, density.density)
                         val verticalSlopPx = viewConfiguration.touchSlop
+                        val edgeDirSign = if (edgeIsRtl) -1f else 1f
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val downPos = down.position
                             var locked = false
                             var triggered = false
 
-                            fun maybeOpenDrawer(totalDx: Float) {
-                                if (!triggered && totalDx >= edgeTriggerPx && !latestShowWorkspaceDrawer) {
+                            fun maybeOpenDrawer(signedDx: Float) {
+                                if (!triggered && signedDx >= edgeTriggerPx && !latestShowWorkspaceDrawer) {
                                     triggered = true
                                     dismissHomeDiscoveryTooltips()
                                     swipedConversationId = null
@@ -1392,11 +1396,11 @@ fun ConversationListScreen(
                                 if (!change.pressed || change.isConsumed) {
                                     return@awaitEachGesture
                                 }
-                                val totalDx = change.position.x - downPos.x
+                                val signedDx = (change.position.x - downPos.x) * edgeDirSign
                                 val totalDy = change.position.y - downPos.y
                                 when (
                                     classifySwipeDirectionLock(
-                                        totalDx = totalDx,
+                                        totalDx = signedDx,
                                         totalDy = totalDy,
                                         horizontalSlopPx = horizontalSlopPx,
                                         verticalSlopPx = verticalSlopPx,
@@ -1408,7 +1412,7 @@ fun ConversationListScreen(
                                     SwipeDirectionLock.LOCK_HORIZONTAL -> {
                                         locked = true
                                         change.consume()
-                                        maybeOpenDrawer(totalDx)
+                                        maybeOpenDrawer(signedDx)
                                         break
                                     }
                                     SwipeDirectionLock.YIELD_VERTICAL -> return@awaitEachGesture
@@ -2842,6 +2846,9 @@ private fun ConversationListContent(
                                 L10n.AppLang.FR -> if (hiddenPendingApprovalCount == 1) "1 approbation en attente ailleurs" else "$hiddenPendingApprovalCount approbations en attente ailleurs"
                                 L10n.AppLang.ID -> "$hiddenPendingApprovalCount persetujuan tertunda di Workspace lain"
                                 L10n.AppLang.TH -> "รออนุมัติ $hiddenPendingApprovalCount รายการในเวิร์กสเปซอื่น"
+                                L10n.AppLang.IT -> if (hiddenPendingApprovalCount == 1) "1 approvazione in attesa altrove" else "$hiddenPendingApprovalCount approvazioni in attesa altrove"
+                                L10n.AppLang.PL -> "${L10n.plPlural(hiddenPendingApprovalCount, "zatwierdzenie oczekuje", "zatwierdzenia oczekują", "zatwierdzeń oczekuje")} w innych obszarach"
+                                L10n.AppLang.AR -> "${L10n.arPlural(hiddenPendingApprovalCount, "0 موافقات معلقة", "موافقة واحدة معلقة", "موافقتان معلقتان", "$hiddenPendingApprovalCount موافقات معلقة", "$hiddenPendingApprovalCount موافقة معلقة", "$hiddenPendingApprovalCount موافقة معلقة")} في مساحات عمل أخرى"
                                 L10n.AppLang.ZH_HANT -> "其他工作區有 $hiddenPendingApprovalCount 個待審核"
                                 L10n.AppLang.ZH -> "其他工作区有 $hiddenPendingApprovalCount 个待审批"
                             },
@@ -2866,6 +2873,9 @@ private fun ConversationListContent(
                                 L10n.AppLang.FR -> "Voir ›"
                                 L10n.AppLang.ID -> "Lihat ›"
                                 L10n.AppLang.TH -> "ดู ›"
+                                L10n.AppLang.IT -> "Mostra ›"
+                                L10n.AppLang.PL -> "Pokaż ›"
+                                L10n.AppLang.AR -> "عرض ›"
                                 L10n.AppLang.ZH_HANT -> "檢視 ›"
                                 L10n.AppLang.ZH -> "查看 ›"
                             },
@@ -3394,7 +3404,7 @@ private fun ConversationListContent(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Icon(
-                        imageVector = Icons.Default.ChevronRight,
+                        imageVector = Icons.AutoMirrored.Filled.NavigateNext,
                         contentDescription = null,
                         tint = colors.textMuted,
                         modifier = Modifier.size(14.dp)
@@ -3858,7 +3868,11 @@ private fun BranchGroupDrawer(
                     .clickable(onClick = onToggle)
                     .drawBehind {
                         if (stemAlpha > 0.01f) {
-                            val spineX = 16.dp.toPx()
+                            val spineX = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) {
+                                size.width - 16.dp.toPx()
+                            } else {
+                                16.dp.toPx()
+                            }
                             val stemH = 7.dp.toPx()
                             drawLine(
                                 color = connectorColor.copy(alpha = stemAlpha),
@@ -4026,23 +4040,25 @@ private fun BranchGroupDrawer(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .drawBehind {
-                                    val spineX = 16.dp.toPx()
-                                    val endX = 27.dp.toPx()
+                                    val isRtlBranch = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+                                    val spineX = if (isRtlBranch) size.width - 16.dp.toPx() else 16.dp.toPx()
+                                    val endX = if (isRtlBranch) size.width - 27.dp.toPx() else 27.dp.toPx()
                                     val strokePx = 1.5.dp.toPx()
                                     val bottomPadPx = bottomPad.toPx()
                                     val cardHeight = (size.height - bottomPadPx).coerceAtLeast(1f)
                                     val midY = cardHeight / 2f
-                                    val r = 6.dp.toPx().coerceAtMost((midY - 1f).coerceAtLeast(0f)).coerceAtMost(endX - spineX)
+                                    val r = 6.dp.toPx().coerceAtMost((midY - 1f).coerceAtLeast(0f)).coerceAtMost(kotlin.math.abs(endX - spineX))
+                                    val elbowTargetX = if (isRtlBranch) spineX - r else spineX + r
 
                                     val elbowPath = Path().apply {
                                         if (!isLast) {
                                             moveTo(spineX, (midY - r).coerceAtLeast(0f))
-                                            quadraticTo(spineX, midY, spineX + r, midY)
+                                            quadraticTo(spineX, midY, elbowTargetX, midY)
                                             lineTo(endX, midY)
                                         } else {
                                             moveTo(spineX, -0.5f)
                                             lineTo(spineX, (midY - r).coerceAtLeast(0f))
-                                            quadraticTo(spineX, midY, spineX + r, midY)
+                                            quadraticTo(spineX, midY, elbowTargetX, midY)
                                             lineTo(endX, midY)
                                         }
                                     }
@@ -4146,13 +4162,17 @@ private fun GlobalBackgroundTasksCapsuleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = ">_",
-            fontSize = 11.sp,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            color = colors.accentIndigo
-        )
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+        ) {
+            Text(
+                text = ">_",
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                color = colors.accentIndigo
+            )
+        }
         Text(
             text = if (daemonCount > 0) "${count} 个后台任务运行中（${daemonCount} 个常驻）".loc else "${count} 个后台任务运行中".loc,
             fontSize = 12.sp,
@@ -4339,12 +4359,14 @@ private fun SwipeableConversationCard(
         }
 
         // Foreground Card
+        val swipeIsRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+        val swipeDirSign = if (swipeIsRtl) -1f else 1f
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .offset { IntOffset(offsetX.value.roundToInt(), 0) }
                 .onGloballyPositioned { cardCoordinates = it }
-                .pointerInput(canPin, maxLeftRevealPx, maxRightRevealPx) {
+                .pointerInput(canPin, maxLeftRevealPx, maxRightRevealPx, swipeIsRtl) {
                     fun PointerInputChange.rootPosition(): Offset {
                         val coords = cardCoordinates
                         return if (coords != null && coords.isAttached) {
@@ -4382,7 +4404,7 @@ private fun SwipeableConversationCard(
                             }
                             val curRoot = change.rootPosition()
                             velocityTracker.addPosition(change.uptimeMillis, curRoot)
-                            val totalDx = curRoot.x - downRoot.x
+                            val totalDx = (curRoot.x - downRoot.x) * swipeDirSign
                             val totalDy = curRoot.y - downRoot.y
                             when (
                                 classifySwipeDirectionLock(
@@ -4396,8 +4418,9 @@ private fun SwipeableConversationCard(
                             ) {
                                 SwipeDirectionLock.LOCK_HORIZONTAL -> {
                                     locked = true
-                                    lockOriginRootX = downRoot.x + sign(totalDx) * horizontalSlopPx
-                                    initialClamped = (startOffsetPx + (curRoot.x - lockOriginRootX))
+                                    val rawDx = curRoot.x - downRoot.x
+                                    lockOriginRootX = downRoot.x + sign(rawDx) * horizontalSlopPx
+                                    initialClamped = (startOffsetPx + (curRoot.x - lockOriginRootX) * swipeDirSign)
                                         .coerceIn(minOffsetPx, maxOffsetPx)
                                     change.consume()
                                     break
@@ -4430,7 +4453,7 @@ private fun SwipeableConversationCard(
                                 }
                                 val curRoot = change.rootPosition()
                                 velocityTracker.addPosition(change.uptimeMillis, curRoot)
-                                val clamped = (startOffsetPx + (curRoot.x - lockOriginRootX))
+                                val clamped = (startOffsetPx + (curRoot.x - lockOriginRootX) * swipeDirSign)
                                     .coerceIn(minOffsetPx, maxOffsetPx)
                                 latestTargetOffset = clamped
                                 change.consume()
@@ -4442,7 +4465,7 @@ private fun SwipeableConversationCard(
                             cancelled = true
                             throw e
                         } finally {
-                            val velocityX = if (cancelled) 0f else velocityTracker.calculateVelocity().x
+                            val velocityX = if (cancelled) 0f else velocityTracker.calculateVelocity().x * swipeDirSign
                             val targetOffset = resolveConversationSwipeTargetOffset(
                                 startOffsetPx = startOffsetPx,
                                 currentOffsetPx = latestTargetOffset,
@@ -4803,8 +4826,9 @@ fun ConversationCard(
                         )
                     }
                     if (conversation.nestingDepth > 0 || !conversation.parentConversationId.isNullOrBlank()) {
+                        val isRtlNested = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
                         Icon(
-                            imageVector = Icons.Default.SubdirectoryArrowRight,
+                            imageVector = if (isRtlNested) Icons.Default.SubdirectoryArrowLeft else Icons.Default.SubdirectoryArrowRight,
                             contentDescription = "子代理".loc,
                             tint = colors.accentIndigo,
                             modifier = Modifier.size(15.dp)
@@ -5501,7 +5525,7 @@ private fun ConversationListQuotaHeaderSlot(
                 },
                 leadingIcon = {
                     Icon(
-                        imageVector = if (showConversationBranchBadge) Icons.Default.Check else Icons.Default.CallSplit,
+                        imageVector = if (showConversationBranchBadge) Icons.Default.Check else Icons.AutoMirrored.Filled.CallSplit,
                         contentDescription = null,
                         tint = if (showConversationBranchBadge) colors.accentIndigo else colors.textSecondary,
                         modifier = Modifier.size(17.dp)

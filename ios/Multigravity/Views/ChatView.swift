@@ -65,6 +65,18 @@ public struct ChatView: View {
     @State var btwSheetPresentation: BtwSheetPresentation? = nil
     @State var pendingForkStepIndex: Int? = nil
     @State var showSharedBranchContext: Bool = false
+    @State var showPromoteSideQuestionDialog: Bool = false
+
+    private var canPromoteSideQuestionWithWorktree: Bool {
+        if let uri = viewModel.workspaceUri?.trimmingCharacters(in: .whitespacesAndNewlines), !uri.isEmpty {
+            return true
+        }
+        if let branch = viewModel.gitBranch?.trimmingCharacters(in: .whitespacesAndNewlines), !branch.isEmpty {
+            return true
+        }
+        let name = viewModel.workspaceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !name.isEmpty && name != "Chat"
+    }
     @State var selectedGitHubPRItem: IdentifiableURL? = nil
     @State var pendingExternalLink: PendingExternalLink? = nil
     @State var isSlashPickerDismissed: Bool = false
@@ -200,7 +212,7 @@ public struct ChatView: View {
                 return SideQuestionOrigin(
                     parentCascadeId: parentId,
                     parentTitle: conversation.branchParentTitle,
-                    forkStepIndex: conversation.forkStepIndex ?? 0,
+                    forkStepIndex: conversation.forkStepIndex ?? (conversation.isSideQuestion ? 0 : -1),
                     forkTurnNumber: nil,
                     isSideQuestion: conversation.isSideQuestion
                 )
@@ -653,7 +665,7 @@ public struct ChatView: View {
         if !isSplitDetail {
             ToolbarItem(placement: .topBarLeading) {
                 Button(action: handleBackButtonTap) {
-                    Image(systemName: "chevron.left")
+                    Image(systemName: "chevron.left").flipsForRightToLeftLayoutDirection(true)
                         .font(.system(size: 16, weight: .semibold))
                 }
             }
@@ -939,6 +951,7 @@ public struct ChatView: View {
             }
             .onChange(of: viewModel.cascadeId) { oldId, _ in
                 showSharedBranchContext = false
+                showPromoteSideQuestionDialog = false
                 pendingExternalLink = nil
                 if isInputExpanded {
                     isInputExpanded = false
@@ -995,12 +1008,14 @@ public struct ChatView: View {
             .onChange(of: voiceCall.callState) { _, newState in
                 handleVoiceCallStateChange(newState)
             }
-            .onChange(of: voiceCall.isInCall) { _, inCall in
+            .onChange(of: voiceCall.isInCall) { wasInCall, inCall in
                 if inCall {
                     showVoiceTroubleshootBubble = false
                     if isInputExpanded {
                         isInputExpanded = false
                     }
+                } else if wasInCall {
+                    Task { await viewModel.refreshAfterVoiceCall() }
                 }
             }
             .onChange(of: viewModel.activeModel) { _, _ in
@@ -1222,6 +1237,27 @@ public struct ChatView: View {
                 }
             } message: {
                 Text(String(localized: "选择在当前工作目录分叉，或为 Git 仓库创建独立 Worktree 分叉。"))
+            }
+            .confirmationDialog(
+                String(localized: "转为独立对话"),
+                isPresented: $showPromoteSideQuestionDialog,
+                titleVisibility: .visible
+            ) {
+                Button(String(localized: "在当前工作区继续")) {
+                    showPromoteSideQuestionDialog = false
+                    Task { await viewModel.promoteSideQuestionToStandalone(createWorktree: false) }
+                }
+                if canPromoteSideQuestionWithWorktree {
+                    Button(String(localized: "在新建 Git Worktree 中继续")) {
+                        showPromoteSideQuestionDialog = false
+                        Task { await viewModel.promoteSideQuestionToStandalone(createWorktree: true) }
+                    }
+                }
+                Button(String(localized: "取消"), role: .cancel) {
+                    showPromoteSideQuestionDialog = false
+                }
+            } message: {
+                Text(String(localized: "保留当前旁路上下文与全部回复并创建独立会话，原旁路记录将自动清理。"))
             }
             .alert("视频超过上传上限", isPresented: isOversizedVideoAlertPresented) {
                 Button("压缩并上传") {
@@ -1652,14 +1688,14 @@ public struct ChatView: View {
         guard let first = viewModel.pendingOversizedVideos.first else { return "" }
         let capMB = max(Int64(1), first.maxBytes / 1_048_576)
         let channelHint = first.isRelay
-            ? String(localized: "当前通过中继连接，单文件上限 \(capMB)MB（局域网直连最高支持 200MB）。")
-            : String(localized: "当前单文件上限 \(capMB)MB。")
+            ? String(localized: "当前通过中继连接，单文件上限 \(capMB)MB（局域网直连最高支持 200MB）。", locale: AppUILanguage.westernDigitLocale)
+            : String(localized: "当前单文件上限 \(capMB)MB。", locale: AppUILanguage.westernDigitLocale)
         if viewModel.pendingOversizedVideos.count == 1 {
             let sizeStr = formatFileSize(first.sizeBytes)
             return "\(channelHint)\n\n" + String(localized: "「\(first.name)」(\(sizeStr)) 超出上限，是否自动压缩为 MP4 后上传？")
         }
         let count = viewModel.pendingOversizedVideos.count
-        return "\(channelHint)\n\n" + String(localized: "已选的 \(count) 个视频超出上限，是否自动压缩为 MP4 后上传？")
+        return "\(channelHint)\n\n" + String(localized: "已选的 \(count) 个视频超出上限，是否自动压缩为 MP4 后上传？", locale: AppUILanguage.westernDigitLocale)
     }
 
     private var isQuickLookPresented: Binding<Bool> {
@@ -2365,7 +2401,7 @@ struct ContextRingCapsuleView: View {
             .pulsingOpacity(isActive: shouldPulse, minOpacity: 0.55, period: 1.4)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "上下文占用 \(Int(clampedPct))%，点击查看详情与压缩"))
+        .accessibilityLabel(String(localized: "上下文占用 \(Int(clampedPct))%，点击查看详情与压缩", locale: AppUILanguage.westernDigitLocale))
     }
 }
 
@@ -2500,7 +2536,7 @@ struct ContextAuditSheetView: View {
 
     private var sessionHeaderTitle: String {
         if let steps = meter.sessionSteps, steps > 0 {
-            return String(localized: "本会话累计 · \(steps) 步")
+            return String(localized: "本会话累计 · \(steps) 步", locale: AppUILanguage.westernDigitLocale)
         }
         return String(localized: "本会话累计")
     }
@@ -2522,14 +2558,14 @@ struct ContextAuditSheetView: View {
 
     private static func formatIdleDuration(_ minutes: Int) -> String {
         if minutes < 60 {
-            return String(localized: "\(minutes) 分钟")
+            return String(localized: "\(minutes) 分钟", locale: AppUILanguage.westernDigitLocale)
         }
         let hours = minutes / 60
         let rem = minutes % 60
         if rem == 0 {
-            return String(localized: "\(hours) 小时")
+            return String(localized: "\(hours) 小时", locale: AppUILanguage.westernDigitLocale)
         }
-        return String(localized: "\(hours) 小时 \(rem) 分钟")
+        return String(localized: "\(hours) 小时 \(rem) 分钟", locale: AppUILanguage.westernDigitLocale)
     }
 
     var body: some View {
@@ -2639,7 +2675,7 @@ struct ContextAuditSheetView: View {
                                 Divider()
                                     .padding(.vertical, 2)
                                 HStack {
-                                    Text(mainSteps > 0 ? String(localized: "主对话（\(mainSteps) 步）") : String(localized: "主对话"))
+                                    Text(mainSteps > 0 ? String(localized: "主对话（\(mainSteps) 步）", locale: AppUILanguage.westernDigitLocale) : String(localized: "主对话"))
                                         .font(.system(size: 11.5))
                                         .foregroundColor(.secondary)
                                     Spacer()
@@ -2648,7 +2684,7 @@ struct ContextAuditSheetView: View {
                                         .monospacedDigit()
                                 }
                                 HStack {
-                                    Text(subSteps > 0 ? String(localized: "子智能体 ×\(subCnt)（\(subSteps) 步）") : String(localized: "子智能体 ×\(subCnt)"))
+                                    Text(subSteps > 0 ? String(localized: "子智能体 ×\(subCnt)（\(subSteps) 步）", locale: AppUILanguage.westernDigitLocale) : String(localized: "子智能体 ×\(subCnt)", locale: AppUILanguage.westernDigitLocale))
                                         .font(.system(size: 11.5))
                                         .foregroundColor(.secondary)
                                     Spacer()
@@ -2669,7 +2705,7 @@ struct ContextAuditSheetView: View {
                     let uncached = AccountQuotaSheet.formatTokensCompact(meter.cacheMissTokens ?? (meter.inputTokens ?? 0))
                     cacheNoticeBanner(
                         icon: "exclamationmark.triangle.fill",
-                        text: String(localized: "近 \(streak) 步均未命中缓存（累计重算 \(uncached)），可能正在加速消耗周额度，建议压缩或开启新会话。")
+                        text: String(localized: "近 \(streak) 步均未命中缓存（累计重算 \(uncached)），可能正在加速消耗周额度，建议压缩或开启新会话。", locale: AppUILanguage.westernDigitLocale)
                     )
                 } else if let idleMins = staleIdleMinutes {
                     let idleText = Self.formatIdleDuration(idleMins)
@@ -2682,13 +2718,13 @@ struct ContextAuditSheetView: View {
                     let pctInt = Int(clampedPct.rounded())
                     cacheNoticeBanner(
                         icon: "exclamationmark.circle.fill",
-                        text: String(localized: "上下文窗口已接近上限（\(pctInt)%），随时可能触发自动压缩或截断，建议先一键压缩保留关键上下文，或开启新会话。")
+                        text: String(localized: "上下文窗口已接近上限（\(pctInt)%），随时可能触发自动压缩或截断，建议先一键压缩保留关键上下文，或开启新会话。", locale: AppUILanguage.westernDigitLocale)
                     )
                 } else if clampedPct >= 75 {
                     let pctInt = Int(clampedPct.rounded())
                     cacheNoticeBanner(
                         icon: "arrow.down.right.and.arrow.up.left",
-                        text: String(localized: "上下文已用 \(pctInt)%，临近自动压缩阈值；继续长任务前建议先一键压缩，减少后续重复输入消耗。")
+                        text: String(localized: "上下文已用 \(pctInt)%，临近自动压缩阈值；继续长任务前建议先一键压缩，减少后续重复输入消耗。", locale: AppUILanguage.westernDigitLocale)
                     )
                 }
 
@@ -2793,7 +2829,7 @@ struct ContextAuditSheetView: View {
                                                 .monospacedDigit()
                                                 .foregroundColor(.orange)
                                             if item.messageId != nil {
-                                                Image(systemName: "chevron.right")
+                                                Image(systemName: "chevron.right").flipsForRightToLeftLayoutDirection(true)
                                                     .font(.system(size: 10, weight: .semibold))
                                                     .foregroundColor(.secondary.opacity(0.6))
                                             }

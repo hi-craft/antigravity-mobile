@@ -153,7 +153,7 @@ func (p *StreamUpdatePayload) FingerprintWithStepLightHashes(stepLightHashes []u
 		tasksKey = sb.String()
 	}
 	if p.BranchOrigin != nil {
-		tasksKey += fmt.Sprintf("|bo:%s:%d:%t", p.BranchOrigin.ParentCascadeID, p.BranchOrigin.ForkStepIndex, p.BranchOrigin.IsSideQuestion)
+		tasksKey += fmt.Sprintf("|bo:%s:%s:%d:%t", p.BranchOrigin.ParentCascadeID, p.BranchOrigin.ParentTitle, p.BranchOrigin.ForkStepIndex, p.BranchOrigin.IsSideQuestion)
 	}
 	msgsKey := fmt.Sprintf("%d:%d:%t", p.TotalMessages, len(p.TurnOutline), p.IsScheduledTask)
 	if len(p.Messages) > 0 {
@@ -580,7 +580,7 @@ func (p *Proxy) HandleCascadeStream(w http.ResponseWriter, r *http.Request) {
 	}
 	streamTitle := p.lookupCascadeTitle(cascadeID, curPort, curToken)
 	if streamTitle == "" {
-		streamTitle = i18n.T14For(streamUILang, "当前会话", "目前對話", "Current Session", "現在のセッション", "Mevcut Oturum", "Phiên hiện tại", "현재 세션", "Sessão atual", "Текущая сессия", "Sesión actual", "Aktuelle Sitzung", "Session actuelle", "Sesi saat ini", "เซสชันปัจจุบัน")
+		streamTitle = i18n.T17For(streamUILang, "当前会话", "目前對話", "Current Session", "現在のセッション", "Mevcut Oturum", "Phiên hiện tại", "현재 세션", "Sessão atual", "Текущая сессия", "Sesión actual", "Aktuelle Sitzung", "Session actuelle", "Sesi saat ini", "เซสชันปัจจุบัน", "Sessione corrente", "Bieżąca sesja", "الجلسة الحالية")
 	}
 
 	closeCh := make(chan struct{})

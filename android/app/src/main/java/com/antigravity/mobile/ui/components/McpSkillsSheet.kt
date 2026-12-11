@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.NavigateNext
+import androidx.compose.material.icons.automirrored.filled.Subject
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -445,7 +447,7 @@ fun McpSkillsSheet(
                     }
                     Column(
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(tabText.length.coerceIn(4, 12).toFloat())
                             .clickable {
                                 haptic.light()
                                 selectedTab = tab
@@ -465,6 +467,7 @@ fun McpSkillsSheet(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                 fontSize = 11.5.sp,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -2334,7 +2337,9 @@ private fun McpServerCard(
             L10n.AppLang.KO -> "플러그인"
             L10n.AppLang.RU -> "Плагин"
             L10n.AppLang.TH -> "ปลั๊กอิน"
-            L10n.AppLang.PT_BR, L10n.AppLang.ES, L10n.AppLang.DE, L10n.AppLang.FR, L10n.AppLang.ID, L10n.AppLang.EN -> "Plugin"
+            L10n.AppLang.PL -> "Wtyczka"
+            L10n.AppLang.AR -> "إضافة"
+            L10n.AppLang.PT_BR, L10n.AppLang.ES, L10n.AppLang.DE, L10n.AppLang.FR, L10n.AppLang.ID, L10n.AppLang.IT, L10n.AppLang.EN -> "Plugin"
         }
         val subtitleLine = when {
             pluginLabel.isNotEmpty() && endpointLabel.isNotEmpty() -> "$pluginSingular · $pluginLabel · $endpointLabel"
@@ -2617,7 +2622,7 @@ private fun SkillCard(
             )
             Spacer(modifier = Modifier.weight(1f))
             Icon(
-                imageVector = Icons.Default.ChevronRight,
+                imageVector = Icons.AutoMirrored.Filled.NavigateNext,
                 contentDescription = null,
                 tint = colors.textMuted,
                 modifier = Modifier.size(16.dp)
@@ -2855,7 +2860,7 @@ private fun GlobalBackgroundTaskCard(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Subject,
+                                imageVector = Icons.AutoMirrored.Filled.Subject,
                                 contentDescription = null,
                                 tint = colors.accentIndigo,
                                 modifier = Modifier.size(13.dp)

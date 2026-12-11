@@ -343,6 +343,23 @@ class ExternalPushChannelTest {
                 DemoPushChannelsStore.list().map { it.channelType }
             )
 
+            for (lang in listOf("it", "pl", "ar")) {
+                L10n.setLanguagePreference(lang)
+                assertEquals("Feishu", ExternalPushChannelType.FEISHU.localizedSegmentLabel())
+                val demoList = DemoPushChannelsStore.list()
+                assertEquals(
+                    listOf(
+                        ExternalPushChannelType.TELEGRAM,
+                        ExternalPushChannelType.DISCORD,
+                        ExternalPushChannelType.SLACK
+                    ),
+                    demoList.map { it.channelType }
+                )
+                demoList.forEach { ch ->
+                    assertFalse("$lang demo channel name leaked CJK: ${ch.name}", cjkRegex.containsMatchIn(ch.name))
+                }
+            }
+
             L10n.setLanguagePreference("zh")
             assertEquals("飞书", ExternalPushChannelType.FEISHU.localizedSegmentLabel())
             val zhDemo = DemoPushChannelsStore.list()
@@ -467,7 +484,10 @@ class ExternalPushChannelTest {
         assertEquals(ExternalPushChannelType.BARK, ExternalPushChannelType.defaultTypeFor(L10n.AppLang.ZH))
         assertEquals(domesticExpected, ExternalPushChannelType.selectableTypes(L10n.AppLang.ZH))
 
-        // All 13 non-zh-Hans locales (including zh-Hant) use the 4 international providers with Telegram default
+        // All 16 non-zh-Hans locales (including zh-Hant & ar) use the 4 international providers with Telegram default
+        assertTrue(ExternalPushValidator.supportedLanguages.any { it.code == "ar" })
+        assertEquals("ar", ExternalPushValidator.normalizeChannelLang("ar-SA"))
+        assertEquals("ar", ExternalPushValidator.normalizeChannelLang("ar_EG"))
         for (lang in L10n.AppLang.entries) {
             if (lang == L10n.AppLang.ZH) continue
             assertEquals("Default type mismatch for $lang", ExternalPushChannelType.TELEGRAM, ExternalPushChannelType.defaultTypeFor(lang))

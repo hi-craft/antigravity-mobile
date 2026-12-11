@@ -1,5 +1,5 @@
 // Antigravity Mobile PWA - Native Internationalization (i18n) Engine
-// Follows Browser Language automatically: zh-Hant/TW/HK/MO -> zh-Hant, other zh* -> zh-CN, ja* -> ja, tr* -> tr, vi* -> vi, ko* -> ko, pt* -> pt-BR, ru* -> ru, es* -> es, de* -> de, fr* -> fr, id*/in* -> id, th* -> th, all others -> en.
+// Follows Browser Language automatically: zh-Hant/TW/HK/MO -> zh-Hant, other zh* -> zh-CN, ja* -> ja, tr* -> tr, vi* -> vi, ko* -> ko, pt* -> pt-BR, ru* -> ru, es* -> es, de* -> de, fr* -> fr, id*/in* -> id, th* -> th, it* -> it, pl* -> pl, ar* -> ar, all others -> en.
 // Locale dictionaries & dynamic regex rules are split into lazy-loaded JSON packs under /i18n/<lang>.json
 // (embedded pre-compressed as .json.gz in Go) so browsers only download the active language pack.
 (function (root, factory) {
@@ -23,11 +23,14 @@
     root.isFr = root.I18n.isFr;
     root.isId = root.I18n.isId;
     root.isTh = root.I18n.isTh;
+    root.isIt = root.I18n.isIt;
+    root.isPl = root.I18n.isPl;
+    root.isAr = root.I18n.isAr;
     root.isChinese = root.I18n.isZh;
   }
 })(typeof window !== "undefined" ? window : this, function () {
   const STORAGE_KEY = "antigravity_language";
-  const PACK_VERSION = "16";
+  const PACK_VERSION = "19";
 
   const LOCALE_CONFIG = {
     "zh-CN": { manifest: "/manifest.json", cookie: "zh", hasPack: false },
@@ -43,7 +46,10 @@
     de: { manifest: "/manifest-de.json", cookie: "de", hasPack: true },
     fr: { manifest: "/manifest-fr.json", cookie: "fr", hasPack: true },
     id: { manifest: "/manifest-id.json", cookie: "id", hasPack: true },
-    th: { manifest: "/manifest-th.json", cookie: "th", hasPack: true }
+    th: { manifest: "/manifest-th.json", cookie: "th", hasPack: true },
+    it: { manifest: "/manifest-it.json", cookie: "it", hasPack: true },
+    pl: { manifest: "/manifest-pl.json", cookie: "pl", hasPack: true },
+    ar: { manifest: "/manifest-ar.json", cookie: "ar", hasPack: true }
   };
 
   const DICTS = {
@@ -59,7 +65,10 @@
     de: Object.create(null),
     fr: Object.create(null),
     id: Object.create(null),
-    th: Object.create(null)
+    th: Object.create(null),
+    it: Object.create(null),
+    pl: Object.create(null),
+    ar: Object.create(null)
   };
 
   const DYNAMIC_RULES_BY_LANG = {
@@ -75,7 +84,10 @@
     de: [],
     fr: [],
     id: [],
-    th: []
+    th: [],
+    it: [],
+    pl: [],
+    ar: []
   };
 
   // Partitioned rule subset that can match strings without CJK characters (e.g. MB/GB or alternations).
@@ -93,7 +105,10 @@
     de: [],
     fr: [],
     id: [],
-    th: []
+    th: [],
+    it: [],
+    pl: [],
+    ar: []
   };
 
   const DYNAMIC_CJK_RULES_BY_LANG = {
@@ -109,7 +124,10 @@
     de: [],
     fr: [],
     id: [],
-    th: []
+    th: [],
+    it: [],
+    pl: [],
+    ar: []
   };
 
   const TRANSLATE_CACHE_MAX = 2048;
@@ -307,6 +325,15 @@
     if (lower === "th" || lower.startsWith("th-")) {
       return "th";
     }
+    if (lower === "it" || lower.startsWith("it-")) {
+      return "it";
+    }
+    if (lower === "pl" || lower.startsWith("pl-")) {
+      return "pl";
+    }
+    if (lower === "ar" || lower.startsWith("ar-") || lower === "ara" || lower === "arabic") {
+      return "ar";
+    }
     if (lower === "en" || lower.startsWith("en-")) {
       return "en";
     }
@@ -314,7 +341,7 @@
   }
 
   // Browser language detection:
-  // zh-Hant/TW/HK/MO -> zh-Hant, other zh* -> zh-CN, ja* -> ja, tr* -> tr, vi* -> vi, ko* -> ko, pt* -> pt-BR, ru* -> ru, es* -> es, de* -> de, fr* -> fr, id*/in* -> id, th* -> th, en* or any other language -> en.
+  // zh-Hant/TW/HK/MO -> zh-Hant, other zh* -> zh-CN, ja* -> ja, tr* -> tr, vi* -> vi, ko* -> ko, pt* -> pt-BR, ru* -> ru, es* -> es, de* -> de, fr* -> fr, id*/in* -> id, th* -> th, it* -> it, pl* -> pl, ar* -> ar, en* or any other language -> en.
   function detectSystemLanguage() {
     try {
       const navLangs = (typeof navigator !== "undefined" && navigator.languages && navigator.languages.length)
@@ -334,6 +361,26 @@
     return (LOCALE_CONFIG[lang] && LOCALE_CONFIG[lang].manifest) || "/manifest-en.json";
   }
 
+  function polishPlural(n, one, few, many) {
+    const abs = Math.abs(Math.floor(Number(n) || 0));
+    if (abs === 1) return one;
+    const mod10 = abs % 10;
+    const mod100 = abs % 100;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+    return many;
+  }
+
+  function arabicPlural(n, zero, one, two, few, many, other) {
+    const abs = Math.abs(Math.floor(Number(n) || 0));
+    if (abs === 0) return zero;
+    if (abs === 1) return one;
+    if (abs === 2) return two;
+    const mod100 = abs % 100;
+    if (mod100 >= 3 && mod100 <= 10) return few;
+    if (mod100 >= 11 && mod100 <= 99) return many;
+    return other;
+  }
+
   function formatRelativeTime(dateStr) {
     if (!dateStr) return "";
     const diff = (Date.now() - new Date(dateStr).getTime()) / 1000;
@@ -351,6 +398,9 @@
       if (activeLang === "fr") return "À l'instant";
       if (activeLang === "id") return "Baru saja";
       if (activeLang === "th") return "เมื่อสักครู่";
+      if (activeLang === "it") return "Poco fa";
+      if (activeLang === "pl") return "Przed chwilą";
+      if (activeLang === "ar") return "الآن";
       return "Just now";
     }
     if (diff < 3600) {
@@ -368,6 +418,11 @@
       if (activeLang === "fr") return `il y a ${m} min`;
       if (activeLang === "id") return `${m} mnt lalu`;
       if (activeLang === "th") return `${m} นาทีที่แล้ว`;
+      if (activeLang === "it") return `${m} min fa`;
+      if (activeLang === "pl") return `${m} ${polishPlural(m, "minutę", "minuty", "minut")} temu`;
+      if (activeLang === "ar") {
+        return arabicPlural(m, "الآن", "منذ دقيقة", "منذ دقيقتين", `منذ ${m} دقائق`, `منذ ${m} دقيقة`, `منذ ${m} دقيقة`);
+      }
       return `${m}m ago`;
     }
     if (diff < 86400) {
@@ -385,6 +440,11 @@
       if (activeLang === "fr") return `il y a ${h} h`;
       if (activeLang === "id") return `${h} jam lalu`;
       if (activeLang === "th") return `${h} ชม.ที่แล้ว`;
+      if (activeLang === "it") return h === 1 ? "1 ora fa" : `${h} ore fa`;
+      if (activeLang === "pl") return `${h} ${polishPlural(h, "godzinę", "godziny", "godzin")} temu`;
+      if (activeLang === "ar") {
+        return arabicPlural(h, "منذ 0 ساعة", "منذ ساعة", "منذ ساعتين", `منذ ${h} ساعات`, `منذ ${h} ساعة`, `منذ ${h} ساعة`);
+      }
       return `${h}h ago`;
     }
     if (diff < 604800) {
@@ -401,6 +461,11 @@
       if (activeLang === "fr") return `il y a ${d} j`;
       if (activeLang === "id") return `${d} hari lalu`;
       if (activeLang === "th") return `${d} วันที่แล้ว`;
+      if (activeLang === "it") return d === 1 ? "1 giorno fa" : `${d} giorni fa`;
+      if (activeLang === "pl") return `${d} ${polishPlural(d, "dzień", "dni", "dni")} temu`;
+      if (activeLang === "ar") {
+        return arabicPlural(d, "منذ 0 يوم", "منذ يوم", "منذ يومين", `منذ ${d} أيام`, `منذ ${d} يومًا`, `منذ ${d} يوم`);
+      }
       return `${d}d ago`;
     }
     const dt = new Date(dateStr);
@@ -440,6 +505,18 @@
     if (activeLang === "th") {
       const monthsTh = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
       return `${dt.getDate()} ${monthsTh[dt.getMonth()]}`;
+    }
+    if (activeLang === "it") {
+      const monthsIt = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
+      return `${dt.getDate()} ${monthsIt[dt.getMonth()]}`;
+    }
+    if (activeLang === "pl") {
+      const monthsPl = ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"];
+      return `${dt.getDate()} ${monthsPl[dt.getMonth()]}`;
+    }
+    if (activeLang === "ar") {
+      const monthsAr = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+      return `${dt.getDate()} ${monthsAr[dt.getMonth()]}`;
     }
     if (activeLang === "tr") {
       const monthsTr = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
@@ -509,7 +586,23 @@
     return activeLang === "th";
   }
 
-  function pick(zhHans, zhHant, en, ja, tr, vi, ko, ptBR, ru, es, de, fr, id, th) {
+  function isIt() {
+    return activeLang === "it";
+  }
+
+  function isPl() {
+    return activeLang === "pl";
+  }
+
+  function isAr() {
+    return activeLang === "ar";
+  }
+
+  function isRTL() {
+    return activeLang === "ar";
+  }
+
+  function pick(zhHans, zhHant, en, ja, tr, vi, ko, ptBR, ru, es, de, fr, id, th, it, pl, ar) {
     if (activeLang === "zh-Hant") return zhHant;
     if (activeLang === "zh-CN") return zhHans;
     if (activeLang === "ja") return ja;
@@ -523,6 +616,9 @@
     if (activeLang === "fr") return fr !== undefined ? fr : en;
     if (activeLang === "id") return id !== undefined ? id : en;
     if (activeLang === "th") return th !== undefined ? th : en;
+    if (activeLang === "it") return it !== undefined ? it : en;
+    if (activeLang === "pl") return pl !== undefined ? pl : en;
+    if (activeLang === "ar") return ar !== undefined ? ar : en;
     return en;
   }
 
@@ -988,8 +1084,11 @@
     const seq = ++switchSeq;
 
     if (typeof document !== "undefined") {
+      const docDir = activeLang === "ar" ? "rtl" : "ltr";
       document.documentElement.lang = activeLang;
+      document.documentElement.dir = docDir;
       document.documentElement.setAttribute("data-lang", activeLang);
+      document.documentElement.setAttribute("dir", docDir);
 
       const manifestLink = typeof document.querySelector === "function" ? document.querySelector('link[rel="manifest"]') : null;
       if (manifestLink) {
@@ -1010,7 +1109,7 @@
     });
   }
 
-  // Persists explicit language selection ("system" | "zh-CN" | "zh-Hant" | "en" | "ja" | "tr" | "vi" | "ko" | "pt-BR" | "ru" | "es" | "de" | "fr" | "id" | "th") and re-renders the UI live.
+  // Persists explicit language selection ("system" | "zh-CN" | "zh-Hant" | "en" | "ja" | "tr" | "vi" | "ko" | "pt-BR" | "ru" | "es" | "de" | "fr" | "id" | "th" | "it" | "pl" | "ar") and re-renders the UI live.
   function setLanguage(pref, opts) {
     return applyLanguageState(pref, true, opts);
   }
@@ -1034,8 +1133,11 @@
     clearTranslateCache();
 
     if (typeof document !== "undefined") {
+      const docDir = activeLang === "ar" ? "rtl" : "ltr";
       document.documentElement.lang = activeLang;
+      document.documentElement.dir = docDir;
       document.documentElement.setAttribute("data-lang", activeLang);
+      document.documentElement.setAttribute("dir", docDir);
 
       const manifestLink = typeof document.querySelector === "function" ? document.querySelector('link[rel="manifest"]') : null;
       if (manifestLink) {
@@ -1095,6 +1197,9 @@
     get dictFr() { return DICTS.fr; },
     get dictId() { return DICTS.id; },
     get dictTh() { return DICTS.th; },
+    get dictIt() { return DICTS.it; },
+    get dictPl() { return DICTS.pl; },
+    get dictAr() { return DICTS.ar; },
     get dynamicRulesEn() { return DYNAMIC_RULES_BY_LANG.en; },
     get dynamicRulesJa() { return DYNAMIC_RULES_BY_LANG.ja; },
     get dynamicRulesZhHant() { return DYNAMIC_RULES_BY_LANG["zh-Hant"]; },
@@ -1108,6 +1213,9 @@
     get dynamicRulesFr() { return DYNAMIC_RULES_BY_LANG.fr; },
     get dynamicRulesId() { return DYNAMIC_RULES_BY_LANG.id; },
     get dynamicRulesTh() { return DYNAMIC_RULES_BY_LANG.th; },
+    get dynamicRulesIt() { return DYNAMIC_RULES_BY_LANG.it; },
+    get dynamicRulesPl() { return DYNAMIC_RULES_BY_LANG.pl; },
+    get dynamicRulesAr() { return DYNAMIC_RULES_BY_LANG.ar; },
     init,
     ready,
     loadLanguage: ensureLocaleLoaded,
@@ -1116,6 +1224,7 @@
     packUrlForLang,
     t,
     pick,
+    arabicPlural,
     setLanguage,
     getLanguage: () => activeLang,
     getLang: () => activeLang,
@@ -1135,6 +1244,10 @@
     isFr,
     isId,
     isTh,
+    isIt,
+    isPl,
+    isAr,
+    isRTL,
     translateDOM,
     refreshUI: refreshUIForActiveLang,
     formatRelativeTime,

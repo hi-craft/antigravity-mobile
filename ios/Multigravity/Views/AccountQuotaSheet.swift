@@ -310,7 +310,7 @@ public struct AccountQuotaSheet: View {
                             
                             if let updated = quotaResponse?.updatedAt, updated > 0 {
                                 let date = Date(timeIntervalSince1970: Double(updated) / 1000.0)
-                                let timeStr = date.formatted(date: .omitted, time: .standard)
+                                let timeStr = date.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: AppUILanguage.westernDigitLocale))
                                 Text("配额数据更新于 \(timeStr)")
                                     .font(.system(size: 11))
                                     .foregroundColor(.secondary.opacity(0.7))
@@ -1115,6 +1115,7 @@ public struct AccountQuotaSheet: View {
                 }
             }
             .frame(height: 5)
+            .environment(\.layoutDirection, .leftToRight)
             
             let displayText = resetCountdownDisplay(for: bucket)
             Text(displayText)
@@ -1122,6 +1123,7 @@ public struct AccountQuotaSheet: View {
                 .foregroundColor(displayText == String(localized: "配额充足") ? .secondary.opacity(0.6) : .secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
+                .environment(\.layoutDirection, .leftToRight)
         }
         .padding(.horizontal, isSpecial ? 11 : 9)
         .padding(.vertical, 9)
@@ -1356,10 +1358,8 @@ public struct AccountQuotaSheet: View {
                         .padding(.vertical, 2)
                         .background((isEnabled ? Color.blue : Color.secondary).opacity(0.12))
                         .clipShape(Capsule())
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                    AccordionChevronImage(isExpanded: isAutoSwitchExpanded, size: 11, weight: .semibold)
                         .foregroundColor(.secondary)
-                        .rotationEffect(.degrees(isAutoSwitchExpanded ? 90 : 0))
                 }
                 .contentShape(Rectangle())
             }
@@ -1433,7 +1433,7 @@ public struct AccountQuotaSheet: View {
 
                         if let toEmail = st?.lastToEmail, !toEmail.isEmpty, let ts = st?.lastSwitchAt, ts > 0 {
                             let d = Date(timeIntervalSince1970: Double(ts) / 1000.0)
-                            Text("最近切号：\(d.formatted(date: .omitted, time: .shortened)) → \(isMasked ? Self.maskEmailForDisplay(toEmail) : toEmail)")
+                            Text("最近切号：\(d.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: AppUILanguage.westernDigitLocale))) → \(isMasked ? Self.maskEmailForDisplay(toEmail) : toEmail)")
                                 .font(.system(size: 11))
                                 .foregroundColor(.secondary)
                         }
@@ -1608,13 +1608,13 @@ extension AccountQuotaSheet {
                         title: String(localized: "今日消耗"),
                         value: Self.formatTokensCompact(s.todayTokens),
                         numericValue: Double(s.todayTokens),
-                        sub: String(localized: "\(s.activeDays) 活跃日")
+                        sub: String(localized: "\(s.activeDays) 活跃日", locale: AppUILanguage.westernDigitLocale)
                     )
                     tokenKpiCard(
                         title: String(localized: "近 7 日"),
                         value: Self.formatTokensCompact(s.last7dTokens),
                         numericValue: Double(s.last7dTokens),
-                        sub: String(localized: "\(s.totalSteps) 轮采样")
+                        sub: String(localized: "\(s.totalSteps) 轮采样", locale: AppUILanguage.westernDigitLocale)
                     )
                     tokenKpiCard(
                         title: String(localized: "累计总 Token"),
@@ -1765,7 +1765,7 @@ extension AccountQuotaSheet {
                 }
 
                 if history.updatedAt > 0 {
-                    Text("本地历史扫描于 \(history.updatedAtDate.formatted(date: .omitted, time: .standard))")
+                    Text("本地历史扫描于 \(history.updatedAtDate.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: AppUILanguage.westernDigitLocale)))")
                         .font(.system(size: 11))
                         .foregroundColor(.secondary.opacity(0.7))
                         .contentTransition(.numericText())

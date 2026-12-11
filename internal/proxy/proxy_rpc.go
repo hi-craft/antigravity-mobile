@@ -841,6 +841,7 @@ func (p *Proxy) handleGetAllCascadeTrajectories(w http.ResponseWriter, r *http.R
 	isApiClient := strings.HasPrefix(r.URL.Path, "/api/")
 	isWidgetLite := r.Header.Get("X-Widget-Lite") == "1"
 	excludeArchived := isApiClient && !isWidgetLite && (r.Header.Get("X-Exclude-Archived") == "1" || r.URL.Query().Get("excludeArchived") == "1" || r.URL.Query().Get("includeArchived") == "0")
+	stripIsUnread := isApiClient && !isWidgetLite && ShouldStripSummaryIsUnreadForClient(r)
 	reqLangHint := extractRequestLangHint(r)
 	reqTitleLang, _, _ := p.resolveLiveSummaryTitleTargetLang(reqLangHint)
 	defaultDeltaTitleLang, _, _ := p.resolveLiveSummaryTitleTargetLang("")
@@ -855,6 +856,9 @@ func (p *Proxy) handleGetAllCascadeTrajectories(w http.ResponseWriter, r *http.R
 	cacheVariant := variant
 	if reqTitleLang != "" {
 		cacheVariant = variant + "|tl:" + reqTitleLang
+	}
+	if stripIsUnread {
+		cacheVariant += "|ios-ucompat"
 	}
 	ifNoneMatch := r.Header.Get("If-None-Match")
 
@@ -993,6 +997,9 @@ func (p *Proxy) handleGetAllCascadeTrajectories(w http.ResponseWriter, r *http.R
 		slog.Warn("[Proxy] GetAllCascadeTrajectories: failed to encode response", "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if stripIsUnread {
+		respBytes = StripIsUnreadFromTrajectorySummariesJSON(respBytes)
 	}
 
 	etag := computeWeakETag(respBytes)
@@ -1553,6 +1560,7 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 	}
 
 	var keptSideQuestionIDs []string
+	var forkedStandaloneIDs []string
 	untitledIDs := make(map[string]bool)
 	rawTitlesForTranslate := make(map[string]rawSummaryTitles, len(summaries))
 	dirtyFilteredOut := make(map[string]bool)
@@ -1596,6 +1604,13 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 				}
 			}
 			keptSideQuestionIDs = append(keptSideQuestionIDs, id)
+		} else if forkParentID, _ := s["forkParentConversationId"].(string); strings.TrimSpace(forkParentID) != "" && strings.TrimSpace(forkParentID) != id {
+			fp := strings.TrimSpace(forkParentID)
+			if cur, _ := s["branchParentId"].(string); cur == "" {
+				s["branchParentId"] = fp
+			}
+			s["forkStepIndex"] = -1
+			forkedStandaloneIDs = append(forkedStandaloneIDs, id)
 		}
 
 		// Backfill archived state from top-level archived flag or disk .pbtxt when upstream omits annotations.archived.
@@ -1880,6 +1895,46 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 					s["trajectoryMetadata"] = sMeta
 				}
 			}
+		}
+	}
+
+	// Resolve parent display title onto standalone forked / promoted-from-side-question summaries
+	// using Antigravity 2.39+ native forkParentConversationId.
+	for _, fid := range forkedStandaloneIDs {
+		s := summaries[fid]
+		if s == nil {
+			continue
+		}
+		if cur, _ := s["branchParentTitle"].(string); strings.TrimSpace(cur) != "" {
+			continue
+		}
+		pid, _ := s["branchParentId"].(string)
+		if pid == "" {
+			continue
+		}
+		parent := summaries[pid]
+		if parent == nil {
+			if rp, ok := reusedPerID[pid]; ok && rp != nil && len(rp.marshaled) > 0 {
+				var dec map[string]interface{}
+				if json.Unmarshal(rp.marshaled, &dec) == nil {
+					parent = dec
+				}
+			}
+		}
+		if parent != nil {
+			if ann, ok := parent["annotations"].(map[string]interface{}); ok {
+				if pt, ok := ann["title"].(string); ok && strings.TrimSpace(pt) != "" {
+					s["branchParentTitle"] = pt
+					continue
+				}
+			}
+			if pt, ok := parent["summary"].(string); ok && strings.TrimSpace(pt) != "" {
+				s["branchParentTitle"] = pt
+				continue
+			}
+		}
+		if pt := getCachedCascadeTitleAny(pid); pt != "" {
+			s["branchParentTitle"] = pt
 		}
 	}
 
@@ -2437,19 +2492,27 @@ func applyTrajectoryDetailsToSummary(s map[string]interface{}, cid string, detai
 	if details.BranchOrigin != nil {
 		if details.BranchOrigin.IsSideQuestion {
 			s["isSideQuestion"] = true
-		}
-		if details.BranchOrigin.ParentCascadeID != "" {
-			if cur, _ := s["branchParentId"].(string); cur == "" {
+			if details.BranchOrigin.ParentCascadeID != "" {
+				if cur, _ := s["branchParentId"].(string); cur == "" {
+					s["branchParentId"] = details.BranchOrigin.ParentCascadeID
+				}
+			}
+			if details.BranchOrigin.ParentTitle != "" {
+				if cur, _ := s["branchParentTitle"].(string); cur == "" {
+					s["branchParentTitle"] = details.BranchOrigin.ParentTitle
+				}
+			}
+			if details.BranchOrigin.ForkStepIndex >= 0 {
+				s["forkStepIndex"] = details.BranchOrigin.ForkStepIndex
+			}
+		} else {
+			if details.BranchOrigin.ParentCascadeID != "" {
 				s["branchParentId"] = details.BranchOrigin.ParentCascadeID
 			}
-		}
-		if details.BranchOrigin.ParentTitle != "" {
-			if cur, _ := s["branchParentTitle"].(string); cur == "" {
+			if details.BranchOrigin.ParentTitle != "" {
 				s["branchParentTitle"] = details.BranchOrigin.ParentTitle
 			}
-		}
-		if details.BranchOrigin.ForkStepIndex >= 0 {
-			s["forkStepIndex"] = details.BranchOrigin.ForkStepIndex
+			s["forkStepIndex"] = -1
 		}
 	}
 }

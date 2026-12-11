@@ -38,6 +38,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -128,8 +130,6 @@ import androidx.compose.ui.unit.sp
 import com.antigravity.mobile.ui.components.*
 import com.antigravity.mobile.ui.theme.AntigravityTheme
 import com.antigravity.mobile.ui.viewmodel.ChatViewModel
-import com.antigravity.mobile.ui.viewmodel.handleAppBackgrounded
-import com.antigravity.mobile.ui.viewmodel.handleAppForegrounded
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -190,6 +190,7 @@ import com.antigravity.mobile.ui.components.VoiceTroubleshootBubble
 import com.antigravity.mobile.ui.util.AudioRecorderManager
 import com.antigravity.mobile.ui.util.VoiceCallManager
 import com.antigravity.mobile.ui.viewmodel.bindVoiceCascadeId
+import com.antigravity.mobile.ui.viewmodel.refreshAfterVoiceCall
 import com.antigravity.mobile.ui.viewmodel.ensureCascadeForVoiceCall
 import com.antigravity.mobile.ui.viewmodel.requestUndo
 import com.antigravity.mobile.ui.viewmodel.retryLoadMessages
@@ -217,6 +218,7 @@ import com.antigravity.mobile.ui.viewmodel.consumeDraftForBtw
 import com.antigravity.mobile.ui.viewmodel.restoreDraftForBtw
 import com.antigravity.mobile.ui.viewmodel.startBtwAndOpen
 import com.antigravity.mobile.ui.viewmodel.insertConclusionIntoParent
+import com.antigravity.mobile.ui.viewmodel.promoteSideQuestionToStandalone
 import com.antigravity.mobile.ui.viewmodel.setConversationPermissionMode
 import com.antigravity.mobile.ui.viewmodel.setPermissionPreset
 import com.antigravity.mobile.ui.components.BranchOriginBanner
@@ -1211,14 +1213,45 @@ fun ChatScreen(
         }
     }
 
+    val voiceLiveLines by voiceCall.liveSessionLines.collectAsState()
+    val voiceDurationSec by voiceCall.durationSeconds.collectAsState()
+    val voiceActiveCid by voiceCall.activeCallCascadeId.collectAsState()
+    val voiceLastEndedCid by voiceCall.lastEndedCascadeId.collectAsState()
+    val voiceLastEndedChat by voiceCall.lastEndedVoiceChat.collectAsState()
+    val pendingVoiceBubble = remember(
+        isInVoiceCall,
+        voiceLiveLines,
+        voiceDurationSec,
+        voiceActiveCid,
+        voiceLastEndedCid,
+        voiceLastEndedChat,
+        uiState.cascadeId,
+        uiState.messages
+    ) {
+        voiceCall.pendingVoiceBubbleItem(uiState.cascadeId, uiState.messages)
+    }
+    var wasInVoiceCall by remember(cascadeId) { mutableStateOf(false) }
+    LaunchedEffect(isInVoiceCall) {
+        if (wasInVoiceCall && !isInVoiceCall) {
+            viewModel.refreshAfterVoiceCall()
+        }
+        wasInVoiceCall = isInVoiceCall
+    }
+
     val startVoiceCallInternal: () -> Unit = {
         if (isRecordingAudio) {
             audioRecorder.cancelRecording()
         }
         voiceCall.onCascadeBound = { newCascadeId ->
+            if (newCascadeId.isNotBlank() && newCascadeId != effectiveCascadeId) {
+                promotedCascadeId = newCascadeId
+            }
             viewModel.bindVoiceCascadeId(newCascadeId)
         }
         viewModel.ensureCascadeForVoiceCall { readyCascadeId, baseUrl, token ->
+            if (readyCascadeId.isNotBlank() && readyCascadeId != effectiveCascadeId) {
+                promotedCascadeId = readyCascadeId
+            }
             val ok = voiceCall.startCall(
                 cascadeId = readyCascadeId,
                 modelIdOrEnum = uiState.activeModel,
@@ -1320,6 +1353,7 @@ fun ChatScreen(
     var btwAnchorPreview by remember { mutableStateOf<String?>(null) }
     var pendingForkStepIndex by remember { mutableStateOf<Int?>(null) }
     var showSharedBranchContext by remember(cascadeId) { mutableStateOf(false) }
+    var showPromoteSideQuestionDialog by remember(cascadeId) { mutableStateOf(false) }
     var selectedGitHubPRUrl by remember { mutableStateOf<String?>(null) }
     var pendingExternalLink by remember(cascadeId, effectiveCascadeId) { mutableStateOf<PendingExternalLinkAction?>(null) }
     var pendingExternalLinkFromModal by remember(cascadeId, effectiveCascadeId) { mutableStateOf(false) }
@@ -1349,6 +1383,7 @@ fun ChatScreen(
             showBtwSheet = false
             btwAnchorStepIndex = null
             pendingForkStepIndex = null
+            showPromoteSideQuestionDialog = false
             btwAnchorPreview = null
             selectedWorkflowSubagent = null
             selectedGitHubPRUrl = null
@@ -1562,7 +1597,6 @@ fun ChatScreen(
     saveScrollBookmarkRef[0] = ::saveCurrentScrollBookmarkAndReadState
 
     DisposableEffect(lifecycleOwner, cascadeId) {
-        var hasLeftForeground = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
@@ -1573,21 +1607,9 @@ fun ChatScreen(
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
-                    hasLeftForeground = true
                     textToolbar.hide()
                     if (viewModel.uiState.value.cascadeId == latestEffectiveCascadeId) {
                         viewModel.saveDraft(flushRemote = true)
-                        if (!latestIsLeavingToChild) {
-                            viewModel.handleAppBackgrounded()
-                        }
-                    }
-                }
-                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
-                    if (hasLeftForeground) {
-                        hasLeftForeground = false
-                        if (viewModel.uiState.value.cascadeId == latestEffectiveCascadeId) {
-                            viewModel.handleAppForegrounded()
-                        }
                     }
                 }
                 else -> {}
@@ -2437,7 +2459,7 @@ fun ChatScreen(
                         contentAlignment = Alignment.CenterStart
                     ) {
                         val branchOrigin = uiState.branchOrigin
-                        if (branchOrigin != null && (branchOrigin.isSideQuestion || branchOrigin.parentCascadeId.isNotBlank())) {
+                        if (branchOrigin != null && branchOrigin.isSideQuestion) {
                             val isSide = branchOrigin.isSideQuestion
                             Column {
                                 Text(
@@ -2469,7 +2491,7 @@ fun ChatScreen(
                                                 .padding(horizontal = 7.dp, vertical = 1.5.dp)
                                         ) {
                                             Icon(
-                                                imageVector = if (isSide) Icons.AutoMirrored.Outlined.LiveHelp else Icons.Default.CallSplit,
+                                                imageVector = if (isSide) Icons.AutoMirrored.Outlined.LiveHelp else Icons.AutoMirrored.Filled.CallSplit,
                                                 contentDescription = null,
                                                 tint = colors.accentIndigo,
                                                 modifier = Modifier.size(11.dp)
@@ -2676,7 +2698,7 @@ fun ChatScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = if (isSessionTurbo && !isOverviewHubExpanded) Icons.Default.Bolt else Icons.Default.ViewSidebar,
+                                        imageVector = if (isSessionTurbo && !isOverviewHubExpanded) Icons.Default.Bolt else Icons.AutoMirrored.Filled.ViewSidebar,
                                         contentDescription = "打开会话概览".loc,
                                         tint = when {
                                             isOverviewHubExpanded -> colors.accentIndigo
@@ -2706,17 +2728,21 @@ fun ChatScreen(
                                             .border(1.5.dp, colors.accentBlue, RoundedCornerShape(6.dp)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = ">_",
-                                            fontSize = 11.sp,
-                                            lineHeight = 12.sp,
-                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.accentBlue,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            style = TextStyle(platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false))
-                                        )
+                                        androidx.compose.runtime.CompositionLocalProvider(
+                                            androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+                                        ) {
+                                            Text(
+                                                text = ">_",
+                                                fontSize = 11.sp,
+                                                lineHeight = 12.sp,
+                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.accentBlue,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = TextStyle(platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false))
+                                            )
+                                        }
                                     }
                                 }
                             } else {
@@ -2973,7 +2999,7 @@ fun ChatScreen(
                             }
                         )
                     }
-                    uiState.messages.isEmpty() && !shouldShowThinkingBubble -> {
+                    uiState.messages.isEmpty() && !shouldShowThinkingBubble && pendingVoiceBubble == null -> {
                         if (newChatLaunchpadEnabled && uiState.branchOrigin == null) {
                             val isDraft = uiState.cascadeId.isBlank() || uiState.cascadeId.startsWith("local_draft_")
                             val isPure = uiState.workspaceName.isBlank() || uiState.workspaceName == "Chat"
@@ -3292,7 +3318,7 @@ fun ChatScreen(
                             }
                             LaunchedEffect(cascadeId, uiState.hasMore, uiState.isLoadingOlder, hasInitiallyAligned, branchOrigin, showSharedBranchContext, isSessionMismatched, preserveScrollOnReturn) {
                                 if (isSessionMismatched || preserveScrollOnReturn || !hasInitiallyAligned || !uiState.hasMore || uiState.isLoadingOlder) return@LaunchedEffect
-                                if (branchOrigin != null && !showSharedBranchContext) return@LaunchedEffect
+                                if (branchOrigin != null && branchOrigin.isSideQuestion && !showSharedBranchContext) return@LaunchedEffect
                                 snapshotFlow {
                                     listState.firstVisibleItemIndex to listState.canScrollBackward
                                 }.collect { (firstIdx, canBack) ->
@@ -3305,9 +3331,10 @@ fun ChatScreen(
                                 val anchorKey = pendingPrependAnchorKey
                                 if (anchorKey != null && !uiState.isLoadingOlder) {
                                     // Locate anchor message in the updated LazyColumn items
+                                    val collapsesPrefix = branchOrigin != null && branchOrigin.isSideQuestion && branchOrigin.forkStepIndex >= 0
                                     val prefixCount = (if (branchOrigin != null) 1 else 0) +
-                                        (if (uiState.hasMore && (branchOrigin == null || showSharedBranchContext)) 1 else 0) +
-                                        (if (branchOrigin != null && showSharedBranchContext && sharedPrefixMessages.isNotEmpty()) sharedPrefixMessages.size + 1 else 0)
+                                        (if (renderedLayout.showOlderButton) 1 else 0) +
+                                        (if (collapsesPrefix && showSharedBranchContext && sharedPrefixMessages.isNotEmpty()) sharedPrefixMessages.size + 1 else 0)
                                     val msgIdx = branchOnlyMessages.indexOfFirst {
                                         it.stableRenderKey == anchorKey || it.id == anchorKey
                                     }
@@ -3341,11 +3368,13 @@ fun ChatScreen(
                             }
                             val sharedTSMap = rememberTimestampDecorations(sharedPrefixMessages)
                             val branchTSMap = rememberTimestampDecorations(branchOnlyMessages)
+                            val tsIsRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+                            val tsDirSign = if (tsIsRtl) -1f else 1f
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .pointerInput(cascadeId, tsMaxRevealPx, tsLeftEdgeGuardPx, tsRightEdgeGuardPx) {
+                                    .pointerInput(cascadeId, tsMaxRevealPx, tsLeftEdgeGuardPx, tsRightEdgeGuardPx, tsIsRtl) {
                                         awaitEachGesture {
                                             val down = awaitFirstDown(requireUnconsumed = false)
                                             // Protect both left and right system Predictive Back edges and active vertical flings.
@@ -3357,7 +3386,7 @@ fun ChatScreen(
                                             }
                                             var totalDx = 0f
                                             var totalDy = 0f
-                                            var axisDecided = 0 // 0=none, 1=horizontal-left, -1=other
+                                            var axisDecided = 0 // 0=none, 1=horizontal-reveal, -1=other
                                             try {
                                                 while (true) {
                                                     // Before locking horizontal drag, inspect Main pass so child horizontal
@@ -3380,7 +3409,7 @@ fun ChatScreen(
                                                         break
                                                     }
                                                     val delta = change.positionChange()
-                                                    totalDx += delta.x
+                                                    totalDx += delta.x * tsDirSign
                                                     totalDy += delta.y
                                                     if (axisDecided == 0) {
                                                         val absX = kotlin.math.abs(totalDx)
@@ -3434,17 +3463,22 @@ fun ChatScreen(
                                         BranchOriginBanner(
                                             origin = branchOrigin,
                                             isExpanded = showSharedBranchContext,
+                                            isRunning = uiState.isRunning || uiState.isAwaitingResponse,
+                                            isPromoting = uiState.isPromotingSideQuestion,
                                             onToggleExpand = { showSharedBranchContext = !showSharedBranchContext },
                                             onReturnToParent = {
                                                 if (branchOrigin.parentCascadeId.isNotBlank()) {
                                                     onOpenConversation(branchOrigin.parentCascadeId, branchOrigin.parentTitle.orEmpty())
                                                 }
-                                            }
+                                            },
+                                            onPromoteToStandalone = if (branchOrigin.isSideQuestion) {
+                                                { showPromoteSideQuestionDialog = true }
+                                            } else null
                                         )
                                     }
                                 }
 
-                                val showOlderBtn = uiState.hasMore && (branchOrigin == null || showSharedBranchContext)
+                                val showOlderBtn = renderedLayout.showOlderButton
                                 if (showOlderBtn) {
                                     item(key = "load_older_messages", contentType = "load_older_messages") {
                                         Box(
@@ -3500,7 +3534,7 @@ fun ChatScreen(
                                     }
                                 }
 
-                                if (branchOrigin != null && showSharedBranchContext && sharedPrefixMessages.isNotEmpty()) {
+                                if (branchOrigin != null && branchOrigin.isSideQuestion && showSharedBranchContext && sharedPrefixMessages.isNotEmpty()) {
                                     items(
                                         sharedPrefixMessages,
                                         key = { "shared_${if (it.id.isNotBlank()) it.id else "${it.timestamp}_${it.role}_${it.stepIndex ?: 0}"}" },
@@ -3618,7 +3652,7 @@ fun ChatScreen(
                                         Color.Transparent
                                     }
                                     val attachedSides = sideQuestionsByMessageId[rawMsg.id].orEmpty()
-                                    val allowInsertParent = branchOrigin != null && branchOrigin.parentCascadeId.isNotBlank() && rawMsg.isAgent
+                                    val allowInsertParent = branchOrigin != null && branchOrigin.isSideQuestion && branchOrigin.parentCascadeId.isNotBlank() && rawMsg.isAgent
                                     val tsInfo = branchTSMap[rawMsg.id]
                                     val railTime = tsInfo?.railTime
                                     val railDuration = if (!isLastAgentStreaming) tsInfo?.railDuration else null
@@ -3688,6 +3722,25 @@ fun ChatScreen(
                                                     onOpen = stableOnOpenBranch
                                                 )
                                             }
+                                        }
+                                    }
+                                }
+
+                                // Live / recently-ended voice call Plan A bubble (seamless bridge before /voice/chats lands)
+                                if (pendingVoiceBubble != null) {
+                                    item(key = "live_voice_call_bubble", contentType = "live_voice_call_bubble") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            VoicePlanABubble(
+                                                bodyText = "",
+                                                voiceChat = pendingVoiceBubble.first,
+                                                isLive = pendingVoiceBubble.second,
+                                                bodyScale = com.antigravity.mobile.data.service.PreferencesManager.bodyScaleFactor(fontSizeScaleSetting)
+                                            )
                                         }
                                     }
                                 }
@@ -5683,6 +5736,7 @@ fun ChatScreen(
     pendingForkStepIndex?.let { forkStep ->
         val runFork: (Boolean) -> Unit = { createWorktree ->
             pendingForkStepIndex = null
+            showPromoteSideQuestionDialog = false
             val snapshot = uiState
             viewModel.forkConversationAt(forkStep, createWorktree) { newId ->
                 viewModel.prepareSession(
@@ -5728,6 +5782,63 @@ fun ChatScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { pendingForkStepIndex = null }) {
+                    Text("取消".loc, color = colors.textSecondary)
+                }
+            }
+        )
+    }
+
+    if (showPromoteSideQuestionDialog) {
+        val canPromoteWithWorktree = !uiState.workspaceFolder.isNullOrBlank() ||
+            !uiState.gitBranch.isNullOrBlank() ||
+            (uiState.workspaceName.isNotBlank() && uiState.workspaceName != "Chat")
+        val runPromote: (Boolean) -> Unit = { createWorktree ->
+            showPromoteSideQuestionDialog = false
+            viewModel.promoteSideQuestionToStandalone(createWorktree) { newId, resolvedTitle ->
+                onOpenConversation(newId, resolvedTitle)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showPromoteSideQuestionDialog = false },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    text = "转为独立对话".loc,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "保留当前旁路上下文与全部回复并创建独立会话，原旁路记录将自动清理。".loc,
+                        fontSize = 13.sp,
+                        color = colors.textSecondary
+                    )
+                    Button(
+                        onClick = { runPromote(false) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentIndigo,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("在当前工作区继续".loc)
+                    }
+                    if (canPromoteWithWorktree) {
+                        OutlinedButton(
+                            onClick = { runPromote(true) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("在新建 Git Worktree 中继续".loc)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showPromoteSideQuestionDialog = false }) {
                     Text("取消".loc, color = colors.textSecondary)
                 }
             }
@@ -6759,12 +6870,13 @@ private fun MessageTimestampSwipeRow(
 ) {
     // Keep a single stable outer+inner Box topology whether timeText is present or not,
     // so late-arriving timestamps on optimistic/streaming messages never dispose MessageBubble state.
+    val tsDirSign = if (androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f
     Box(modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    translationX = -revealPxProvider() * offsetFactor
+                    translationX = -tsDirSign * revealPxProvider() * offsetFactor
                 }
         ) {
             content()
@@ -6786,7 +6898,7 @@ private fun MessageTimestampSwipeRow(
                         val drag = revealPxProvider()
                         val progress = ((drag - fadeStartPx) / fadeSpanPx).coerceIn(0f, 1f)
                         alpha = progress
-                        translationX = railEdgeShiftPx + (1f - progress) * slideInPx
+                        translationX = tsDirSign * (railEdgeShiftPx + (1f - progress) * slideInPx)
                     },
                 horizontalAlignment = Alignment.End
             ) {

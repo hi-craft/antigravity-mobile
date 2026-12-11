@@ -948,9 +948,10 @@ extension ChatView {
         let branchOrigin = viewModel.branchOrigin
         let sideQuestionsMap = viewModel.cachedSideQuestionsByAnchorMessageId()
 
-        // 按时间顺序连续切分共享前文与旁路分支，避免无 stepIndex 的工具摘要/旧缓存项泄漏到折叠区之外或打乱顺序。
+        // 仅活跃的 /btw 旁路分支按时间顺序折叠共享前文；普通分叉或从旁路提升为独立会话后直接展示完整对话（对齐桌面客户端）。
+        let collapsesSharedPrefix = branchOrigin?.isSideQuestion == true && (branchOrigin?.forkStepIndex ?? -1) >= 0
         let (sharedPrefixMessages, branchOnlyMessages): ([ChatMessage], [ChatMessage]) = {
-            guard let origin = branchOrigin, origin.forkStepIndex >= 0 else {
+            guard collapsesSharedPrefix, let origin = branchOrigin else {
                 return ([], viewModel.messages)
             }
             let branchStepOf: (ChatMessage) -> Int? = { msg in
@@ -979,6 +980,7 @@ extension ChatView {
             return ([], viewModel.messages)
         }()
 
+        let liveVoicePending = voiceCall.pendingVoiceBubbleItem(for: viewModel.cascadeId, existingMessages: viewModel.messages)
         let shouldReserveFloatingHubTopClearance = showsCollapsedFloatingActivityPill
         messagesStack {
             Color.clear
@@ -991,6 +993,8 @@ extension ChatView {
                     origin: origin,
                     hiddenCount: sharedPrefixMessages.count,
                     isExpanded: showSharedBranchContext,
+                    isRunning: viewModel.isRunning || viewModel.isAwaitingResponse,
+                    isPromoting: viewModel.isPromotingSideQuestion,
                     onToggleExpand: {
                         withAnimation(.easeInOut(duration: 0.22)) {
                             showSharedBranchContext.toggle()
@@ -1001,10 +1005,15 @@ extension ChatView {
                             name: .openConversationById,
                             object: origin.parentCascadeId
                         )
-                    }
+                    },
+                    onPromoteToStandalone: origin.isSideQuestion ? {
+                        showPromoteSideQuestionDialog = true
+                    } : nil
                 )
                 .id("BRANCH_ORIGIN_BANNER")
+            }
 
+            if let origin = branchOrigin, origin.isSideQuestion {
                 if showSharedBranchContext {
                     if viewModel.hasMore && !viewModel.messages.contains(where: { $0.id == "step-0" || $0.effectiveStepIndex == 0 }) {
                         loadOlderMessagesButton(proxy: proxy)
@@ -1063,7 +1072,7 @@ extension ChatView {
                     loadOlderMessagesButton(proxy: proxy)
                 }
                 
-                if viewModel.messages.isEmpty {
+                if viewModel.messages.isEmpty && liveVoicePending == nil {
                     let showingLaunchpad = AppSettings.shared.shouldShowNewChatLaunchpad && viewModel.branchOrigin == nil
                     emptyStateView
                         .frame(
@@ -1133,6 +1142,20 @@ extension ChatView {
                         )
                     }
                 }
+            }
+
+            if let liveVoice = liveVoicePending {
+                HStack(alignment: .bottom, spacing: 8) {
+                    Spacer(minLength: 40)
+                    VoiceInteractionUserBubble(
+                        bodyText: "",
+                        voiceChat: liveVoice.voiceChat,
+                        isLive: liveVoice.isLive,
+                        onCopy: {}
+                    )
+                }
+                .padding(.horizontal, 12)
+                .id("LIVE_VOICE_CALL_BUBBLE")
             }
             
             if shouldShowThinkingBubble {

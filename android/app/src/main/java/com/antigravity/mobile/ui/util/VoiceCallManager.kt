@@ -465,6 +465,84 @@ class VoiceCallManager(private val context: Context) {
                 |- ยืนยันว่าการเชื่อมต่อเสียงกลับมาใช้งานได้ปกติหลังแก้ไขแล้ว
             """.trimMargin()
 
+            L10n.AppLang.IT -> """
+                |[Attività] Diagnostica perché la voce in tempo reale (Gemini Live) non riesce a connettersi o si è interrotta inaspettatamente su questo computer.
+                |
+                |[Sintomi]
+                |- Le chiamate vocali non riescono a connettersi o cadono improvvisamente (es. "Couldn't connect / Try again").
+                |
+                |[Passaggi diagnostici (in ordine)]
+                |1. Accesso e autorizzazioni OAuth (Scope):
+                |   - Verifica se il token OAuth corrente include tutti gli scope vocali richiesti; le sessioni precedenti potrebbero esserne prive.
+                |   - Se serve riautorizzare, chiudi completamente Antigravity, rinomina o sposta il file `jetski-standalone-oauth-token`, poi riavvia e accedi nuovamente per aggiornare gli scope.
+                |2. Rete, firewall, VPN e streaming gRPC:
+                |   - La voce in tempo reale richiede uno stream bidirezionale persistente HTTP/2 / gRPC verso `*.googleapis.com`.
+                |   - Verifica se rete, VPN, firewall aziendale o proxy stanno bloccando o interrompendo le connessioni HTTP/2 / gRPC.
+                |   - Controlla i log alla ricerca di timeout o errori di stream come `context canceled while waiting for connections`.
+                |3. Microfono di sistema:
+                |   - Verifica che l'autorizzazione al microfono sia concessa al client desktop e che il dispositivo di input predefinito sia attivo e non occupato da altre app.
+                |4. Collegamento gateway locale:
+                |   - Controlla il Relay WebSocket `/voice/ws` del gateway locale e i log di `mgy` per eventuali errori upstream.
+                |   - Se `/voice/ws` upstream restituisce HTTP 404, il relay vocale in tempo reale è disabilitato su questo backend (es. `agy remote-control serve`).
+                |
+                |[Requisiti di output]
+                |- Indica prima la causa principale con prove concrete (log o output dei comandi), poi i passaggi di risoluzione.
+                |- Applica automaticamente le correzioni sicure; spiega prima di modificare configurazioni, riavviare servizi o richiedere un nuovo accesso.
+                |- Verifica che la connessione vocale funzioni di nuovo dopo l'intervento.
+            """.trimMargin()
+
+            L10n.AppLang.PL -> """
+                |[Zadanie] Zdiagnozuj, dlaczego głos w czasie rzeczywistym (Gemini Live) nie może się połączyć lub niespodziewanie rozłączył się na tym komputerze.
+                |
+                |[Objawy]
+                |- Połączenia głosowe nie mogą się nawiązać lub nagle się zrywają (np. "Couldn't connect / Try again").
+                |
+                |[Kroki diagnostyczne (po kolei)]
+                |1. Logowanie i uprawnienia OAuth (Scope):
+                |   - Sprawdź, czy bieżący token OAuth zawiera wszystkie wymagane uprawnienia głosowe; starsze sesje mogą ich nie mieć.
+                |   - Jeśli wymagana jest ponowna autoryzacja, całkowicie zamknij Antigravity, zmień nazwę lub przenieś plik `jetski-standalone-oauth-token`, a następnie uruchom ponownie i zaloguj się, aby odświeżyć uprawnienia.
+                |2. Sieć, zapora, VPN i strumieniowanie gRPC:
+                |   - Głos w czasie rzeczywistym wymaga stałego dwukierunkowego strumienia HTTP/2 / gRPC do `*.googleapis.com`.
+                |   - Sprawdź, czy sieć, VPN, zapora firmowa lub proxy nie blokują ani nie zrywają połączeń HTTP/2 / gRPC.
+                |   - Sprawdź logi pod kątem przekroczenia limitu czasu lub błędów strumienia, takich jak `context canceled while waiting for connections`.
+                |3. Mikrofon systemowy:
+                |   - Upewnij się, że aplikacja desktopowa ma uprawnienia do mikrofonu, a domyślne urządzenie wejściowe działa i nie jest zajęte przez inną aplikację.
+                |4. Połączenie lokalnej bramy:
+                |   - Sprawdź Relay WebSocket `/voice/ws` lokalnej bramy oraz logi `mgy` pod kątem błędów upstream.
+                |   - Jeśli upstream `/voice/ws` zwraca HTTP 404, przekaźnik głosowy w czasie rzeczywistym jest wyłączony na tym backendzie (np. `agy remote-control serve`).
+                |
+                |[Wymagania dotyczące wyniku]
+                |- Najpierw podaj przyczynę źródłową wraz z konkretnymi dowodami (logi lub wynik poleceń), a potem kroki naprawcze.
+                |- Bezpieczne poprawki stosuj automatycznie; przed zmianą konfiguracji, restartem usług lub wymuszeniem ponownego logowania najpierw to wyjaśnij.
+                |- Po naprawie potwierdź, że połączenie głosowe znów działa prawidłowo.
+            """.trimMargin()
+
+            L10n.AppLang.AR -> """
+                |[المهمة] شخّص سبب تعذّر اتصال الصوت الفوري (Gemini Live) أو انقطاعه بشكل غير متوقع على هذا الحاسوب.
+                |
+                |[الأعراض]
+                |- فشل اتصال المكالمات الصوتية أو انقطاعها فجأة (مثل "Couldn't connect / Try again").
+                |
+                |[خطوات التشخيص (بالترتيب)]
+                |1. تسجيل الدخول وأذونات OAuth (Scope):
+                |   - تحقق مما إذا كان رمز OAuth الحالي يتضمن جميع أذونات الصوت المطلوبة؛ قد تفتقر الجلسات القديمة إليها.
+                |   - إذا لزمت إعادة التفويض، أغلق Antigravity تماماً وأعد تسمية أو نقل ملف `jetski-standalone-oauth-token`، ثم أعد التشغيل وسجّل الدخول مجدداً لتحديث الأذونات.
+                |2. الشبكة وجدار الحماية وVPN وبث gRPC:
+                |   - يتطلب الصوت الفوري بثاً ثنائي الاتجاه مستمراً عبر HTTP/2 / gRPC إلى `*.googleapis.com`.
+                |   - تحقق مما إذا كانت الشبكة أو VPN أو جدار الحماية أو الوكيل تمنع أو تقطع اتصالات HTTP/2 / gRPC.
+                |   - افحص السجلات بحثاً عن انتهاء المهلة أو أخطاء البث مثل `context canceled while waiting for connections`.
+                |3. ميكروفون النظام:
+                |   - تأكد من منح إذن الميكروفون لتطبيق سطح المكتب، وأن جهاز الإدخال الافتراضي نشط وغير مستخدم حصرياً بواسطة تطبيق آخر.
+                |4. رابط البوابة المحلية:
+                |   - افحص Relay WebSocket `/voice/ws` في البوابة المحلية وسجلات `mgy` بحثاً عن أخطاء المنبع.
+                |   - إذا أعاد `/voice/ws` في المنبع HTTP 404، فهذا يعني أن Relay الصوت الفوري معطّل في هذه الخلفية (مثل `agy remote-control serve`).
+                |
+                |[متطلبات النتيجة]
+                |- اذكر السبب الجذري أولاً بأدلة ملموسة (السجلات أو مخرجات الأوامر)، ثم خطوات الإصلاح.
+                |- طبّق الإصلاحات الآمنة تلقائياً؛ واشرح قبل تعديل الإعدادات أو إعادة تشغيل الخدمات أو طلب إعادة تسجيل الدخول.
+                |- تحقق بعد الإصلاح من عودة اتصال الصوت للعمل بشكل طبيعي.
+            """.trimMargin()
+
             L10n.AppLang.EN -> """
                 |[Task] Diagnose why real-time voice (Gemini Live) cannot connect or was unexpectedly interrupted on this computer.
                 |
@@ -632,6 +710,22 @@ class VoiceCallManager(private val context: Context) {
     private val _liveTranscriptRole = MutableStateFlow(VoiceTranscriptRole.USER)
     val liveTranscriptRole: StateFlow<VoiceTranscriptRole> = _liveTranscriptRole.asStateFlow()
 
+    private val _liveSessionLines = MutableStateFlow<List<com.antigravity.mobile.data.model.VoiceChatLineItem>>(emptyList())
+    val liveSessionLines: StateFlow<List<com.antigravity.mobile.data.model.VoiceChatLineItem>> = _liveSessionLines.asStateFlow()
+
+    private val _activeCallCascadeId = MutableStateFlow("")
+    val activeCallCascadeId: StateFlow<String> = _activeCallCascadeId.asStateFlow()
+
+    private val _lastEndedCascadeId = MutableStateFlow("")
+    val lastEndedCascadeId: StateFlow<String> = _lastEndedCascadeId.asStateFlow()
+
+    private val _lastEndedVoiceChat = MutableStateFlow<com.antigravity.mobile.data.model.VoiceChatItem?>(null)
+    val lastEndedVoiceChat: StateFlow<com.antigravity.mobile.data.model.VoiceChatItem?> = _lastEndedVoiceChat.asStateFlow()
+
+    private var callStartedAtMs: Long = 0L
+    private var lastTranscriptLineAtMs: Long = 0L
+    private var lastEndedClearJob: Job? = null
+
     var onCascadeBound: ((String) -> Unit)? = null
 
     private var webSocket: WebSocket? = null
@@ -728,6 +822,14 @@ class VoiceCallManager(private val context: Context) {
         isIntentionallyClosed = false
         isSocketReady = false
         activeCascadeId = cascadeId
+        _activeCallCascadeId.value = cascadeId
+        callStartedAtMs = System.currentTimeMillis()
+        lastTranscriptLineAtMs = 0L
+        lastEndedClearJob?.cancel()
+        lastEndedClearJob = null
+        _lastEndedCascadeId.value = ""
+        _lastEndedVoiceChat.value = null
+        _liveSessionLines.value = emptyList()
         _isInCall.value = true
         _callState.value = VoiceCallState.CONNECTING
         _durationSeconds.value = 0
@@ -792,12 +894,39 @@ class VoiceCallManager(private val context: Context) {
         } catch (_: Exception) {}
         webSocket = null
 
+        val wasInCall = _isInCall.value
+        val endedCascadeId = activeCascadeId
+        val endedLines = _liveSessionLines.value
+        val endedStartMs = callStartedAtMs
+        val endedDurSec = _durationSeconds.value.coerceAtLeast(1)
+
         teardownAudioPipeline()
 
         _isInCall.value = false
         _isAgentSpeaking.value = false
         _liveTranscriptText.value = ""
+        _liveSessionLines.value = emptyList()
+        lastTranscriptLineAtMs = 0L
         _soundLevels.value = List(18) { 0.12f }
+
+        if (wasInCall && endedCascadeId.isNotBlank() && endedLines.isNotEmpty()) {
+            val startedIso = if (endedStartMs > 0L) formatIsoUtc(endedStartMs) else null
+            val stoppedIso = formatIsoUtc(System.currentTimeMillis())
+            _lastEndedCascadeId.value = endedCascadeId
+            _lastEndedVoiceChat.value = com.antigravity.mobile.data.model.VoiceChatItem(
+                startedAt = startedIso,
+                stoppedAt = stoppedIso,
+                durationSec = endedDurSec,
+                summaryPending = true,
+                lines = endedLines
+            )
+            lastEndedClearJob?.cancel()
+            lastEndedClearJob = scope.launch {
+                delay(25_000L)
+                _lastEndedCascadeId.value = ""
+                _lastEndedVoiceChat.value = null
+            }
+        }
 
         synchronized(jitterLock) {
             jitterFlushJob?.cancel()
@@ -808,6 +937,7 @@ class VoiceCallManager(private val context: Context) {
         }
         _callState.value = VoiceCallState.IDLE
         activeCascadeId = ""
+        _activeCallCascadeId.value = ""
     }
 
     /** Releases owned coroutines and OkHttp resources for non-singleton instances. */
@@ -1529,11 +1659,100 @@ class VoiceCallManager(private val context: Context) {
         val normalized = VoiceTranscriptCleaner.normalizeCJKSpacing(trimmed)
         _liveTranscriptRole.value = role
         _liveTranscriptText.value = normalized
+        appendLiveSessionLine(normalized, role)
         transcriptClearJob?.cancel()
         transcriptClearJob = scope.launch {
             delay(3200)
             _liveTranscriptText.value = ""
         }
+    }
+
+    private fun formatIsoUtc(epochMs: Long): String {
+        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+        sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+        return sdf.format(java.util.Date(epochMs))
+    }
+
+    private fun appendLiveSessionLine(text: String, role: VoiceTranscriptRole) {
+        val roleKey = if (role == VoiceTranscriptRole.USER) "user" else "ai"
+        val now = System.currentTimeMillis()
+        val ts = formatIsoUtc(now)
+        val cur = _liveSessionLines.value.toMutableList()
+        val last = cur.lastOrNull()
+        if (last != null && last.role == roleKey) {
+            if (text == last.text) {
+                lastTranscriptLineAtMs = now
+                return
+            }
+            if (text.startsWith(last.text) || last.text.startsWith(text)) {
+                val merged = if (text.length >= last.text.length) text else last.text
+                cur[cur.lastIndex] = last.copy(text = merged)
+                _liveSessionLines.value = cur
+                lastTranscriptLineAtMs = now
+                return
+            }
+            if (lastTranscriptLineAtMs > 0L && (now - lastTranscriptLineAtMs) < 4000L && (last.text.length + text.length) < 420) {
+                val joined = VoiceTranscriptCleaner.normalizeCJKSpacing("${last.text} $text")
+                cur[cur.lastIndex] = last.copy(text = joined)
+                _liveSessionLines.value = cur
+                lastTranscriptLineAtMs = now
+                return
+            }
+        }
+        cur.add(com.antigravity.mobile.data.model.VoiceChatLineItem(role = roleKey, text = text, time = ts))
+        if (cur.size > 120) {
+            _liveSessionLines.value = cur.takeLast(120)
+        } else {
+            _liveSessionLines.value = cur
+        }
+        lastTranscriptLineAtMs = now
+    }
+
+    fun pendingVoiceBubbleItem(
+        cascadeId: String,
+        existingMessages: List<com.antigravity.mobile.data.model.GatewayMessageItem>
+    ): Pair<com.antigravity.mobile.data.model.VoiceChatItem, Boolean>? {
+        if (cascadeId.isBlank()) return null
+        if (_isInCall.value && _activeCallCascadeId.value == cascadeId && _liveSessionLines.value.isNotEmpty()) {
+            val vc = com.antigravity.mobile.data.model.VoiceChatItem(
+                startedAt = if (callStartedAtMs > 0L) formatIsoUtc(callStartedAtMs) else null,
+                stoppedAt = null,
+                durationSec = _durationSeconds.value.coerceAtLeast(0),
+                summaryPending = false,
+                lines = _liveSessionLines.value
+            )
+            return vc to true
+        }
+        val ended = _lastEndedVoiceChat.value
+        if (!_isInCall.value && _lastEndedCascadeId.value == cascadeId && ended != null) {
+            val endedStartMs = ended.startedAt?.let { parseIsoEpochMs(it) }
+            val alreadyPersisted = existingMessages.any { msg ->
+                val serverVc = msg.voiceChat ?: return@any false
+                val sStartMs = serverVc.startedAt?.let { parseIsoEpochMs(it) }
+                if (sStartMs != null && endedStartMs != null) {
+                    kotlin.math.abs(sStartMs - endedStartMs) <= 45_000L
+                } else {
+                    true
+                }
+            }
+            if (alreadyPersisted) return null
+            return ended to false
+        }
+        return null
+    }
+
+    private fun parseIsoEpochMs(raw: String): Long? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val patterns = listOf("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'")
+        for (pat in patterns) {
+            runCatching {
+                val sdf = java.text.SimpleDateFormat(pat, java.util.Locale.US)
+                sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                return sdf.parse(trimmed)?.time
+            }
+        }
+        return null
     }
 
     // Protobuf wire helpers
@@ -1655,6 +1874,7 @@ class VoiceCallManager(private val context: Context) {
 
         if (returnedCascadeId.isNotEmpty() && returnedCascadeId != activeCascadeId) {
             activeCascadeId = returnedCascadeId
+            _activeCallCascadeId.value = returnedCascadeId
             scope.launch {
                 if (callGen != callGeneration) return@launch
                 onCascadeBound?.invoke(returnedCascadeId)

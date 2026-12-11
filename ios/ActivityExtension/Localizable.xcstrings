@@ -86,6 +86,24 @@
             "state": "translated",
             "value": "%@ %lld%%"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld%%"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld%%"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld%%"
+          }
         }
       }
     },
@@ -174,6 +192,24 @@
             "state": "translated",
             "value": "%@ %lld%% · "
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld%% · "
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld%% · "
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld%% · "
+          }
         }
       }
     },
@@ -258,6 +294,24 @@
           }
         },
         "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld%% · %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld%% · %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ %lld%% · %@"
+          }
+        },
+        "ar": {
           "stringUnit": {
             "state": "translated",
             "value": "%@ %lld%% · %@"
@@ -434,6 +488,96 @@
             "state": "translated",
             "value": "%lld งาน"
           }
+        },
+        "it": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld attività"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld attività"
+                }
+              }
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadanie"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadania"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadań"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadania"
+                }
+              }
+            }
+          }
+        },
+        "ar": {
+          "variations": {
+            "plural": {
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهام"
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمتان"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهام"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -605,6 +749,96 @@
           "stringUnit": {
             "state": "translated",
             "value": "กำลังทำงานเบื้องหลัง %lld งาน · แตะเพื่อดู"
+          }
+        },
+        "it": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld attività in background · Tocca"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld attività in background · Tocca"
+                }
+              }
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadanie w tle · Stuknij"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadania w tle · Stuknij"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadań w tle · Stuknij"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadania w tle · Stuknij"
+                }
+              }
+            }
+          }
+        },
+        "ar": {
+          "variations": {
+            "plural": {
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهام خلفية قيد التشغيل · اضغط للعرض"
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة خلفية قيد التشغيل · اضغط للعرض"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمتان خلفيتان قيد التشغيل · اضغط للعرض"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهام خلفية قيد التشغيل · اضغط للعرض"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة خلفية قيد التشغيل · اضغط للعرض"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة خلفية قيد التشغيل · اضغط للعرض"
+                }
+              }
+            }
           }
         }
       }
@@ -778,6 +1012,96 @@
             "state": "translated",
             "value": "%lld งาน"
           }
+        },
+        "it": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld attività"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld attività"
+                }
+              }
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadanie"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadania"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadań"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld zadania"
+                }
+              }
+            }
+          }
+        },
+        "ar": {
+          "variations": {
+            "plural": {
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهام"
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمتان"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهام"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -865,6 +1189,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "กำลังทำงาน %lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld in corso"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld w toku"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld قيد التشغيل"
           }
         }
       }
@@ -978,6 +1320,96 @@
             "state": "translated",
             "value": "รออนุมัติ %lld"
           }
+        },
+        "it": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld azione"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld azioni"
+                }
+              }
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld akcja"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld akcje"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld akcji"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld akcji"
+                }
+              }
+            }
+          }
+        },
+        "ar": {
+          "variations": {
+            "plural": {
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld بانتظار الإجراء"
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld إجراء منتظر"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld إجراءان منتظران"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld إجراءات منتظرة"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld إجراءً منتظرًا"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld إجراء منتظر"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -1065,6 +1497,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "กำลังทำงาน %lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld in corso"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld w toku"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld قيد التشغيل"
           }
         }
       }
@@ -1160,6 +1610,24 @@
             "state": "translated",
             "value": "+%lld ในคิว"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+%lld in coda"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+%lld w kolejce"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+%lld في الانتظار"
+          }
         }
       }
     },
@@ -1247,6 +1715,24 @@
           }
         },
         "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "00:00"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "00:00"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "00:00"
+          }
+        },
+        "ar": {
           "stringUnit": {
             "state": "translated",
             "value": "00:00"
@@ -1339,6 +1825,24 @@
             "state": "translated",
             "value": "0:00:00"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0:00:00"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0:00:00"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0:00:00"
+          }
         }
       }
     },
@@ -1426,6 +1930,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "กำลังทำงาน"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In corso"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "W toku"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قيد التشغيل"
           }
         }
       }
@@ -1518,6 +2040,24 @@
             "state": "translated",
             "value": "Claude"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude"
+          }
         }
       }
     },
@@ -1606,6 +2146,24 @@
             "state": "translated",
             "value": "เดโม"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "عرض تجريبي"
+          }
         }
       }
     },
@@ -1693,6 +2251,24 @@
           }
         },
         "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini"
+          }
+        },
+        "ar": {
           "stringUnit": {
             "state": "translated",
             "value": "Gemini"
@@ -1788,6 +2364,24 @@
             "state": "translated",
             "value": "ยังไม่ได้จับคู่ Multigravity"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multigravity non abbinato"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multigravity niesparowane"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multigravity غير مقترن"
+          }
         }
       }
     },
@@ -1882,6 +2476,24 @@
             "state": "translated",
             "value": "·"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "·"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "·"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "·"
+          }
         }
       }
     },
@@ -1970,6 +2582,24 @@
             "state": "translated",
             "value": "ดึงข้อมูลโควตา 5 ชม. และ 7 วันล่าสุดจาก Gateway ในเครื่อง"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recupera gli ultimi dati di quota 5h e 7g dal gateway locale Multigravity."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pobierz aktualny limit 5h i 7d z lokalnego gatewaya Multigravity."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جلب أحدث حصص 5 ساعات و7 أيام من بوابة Multigravity المحلية."
+          }
         }
       }
     },
@@ -2057,6 +2687,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ดึงข้อมูลแชทที่กำลังใช้งานและสถานะ Agent ล่าสุดจาก Gateway ในเครื่อง"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recupera le conversazioni attive e lo stato dell'Agent dal gateway locale Multigravity."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pobierz aktywne rozmowy i status Agenta z lokalnego gatewaya Multigravity."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جلب أحدث المحادثات النشطة وحالة Agent من بوابة Multigravity المحلية."
           }
         }
       }
@@ -2230,6 +2878,96 @@
             "state": "translated",
             "value": "เสร็จสิ้น · %lld ขั้นตอน"
           }
+        },
+        "it": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Completato · %lld passo"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Completato · %lld passi"
+                }
+              }
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gotowe · %lld krok"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gotowe · %lld kroki"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gotowe · %lld kroków"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gotowe · %lld kroku"
+                }
+              }
+            }
+          }
+        },
+        "ar": {
+          "variations": {
+            "plural": {
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "مكتمل · %lld خطوات"
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "مكتمل · %lld خطوة"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "مكتمل · %lld خطوتان"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "مكتمل · %lld خطوات"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "مكتمل · %lld خطوة"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "مكتمل · %lld خطوة"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -2317,6 +3055,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "เสร็จสิ้น · แตะเพื่อดูผลลัพธ์"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attività completata · Tocca per i risultati"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zadanie ukończone · Stuknij po wynik"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اكتملت المهمة · اضغط لعرض النتيجة"
           }
         }
       }
@@ -2406,6 +3162,24 @@
             "state": "translated",
             "value": "กำลังทำงาน · แตะเพื่อดูความคืบหน้า"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attività in corso · Tocca per i progressi"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zadanie w toku · Stuknij po postęp"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "المهمة قيد التنفيذ · اضغط لعرض التقدم"
+          }
         }
       }
     },
@@ -2493,6 +3267,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ปรับปรุงความเร็วดัชนีฐานข้อมูล"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ottimizza latenza query indici DB"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optymalizacja opóźnień indeksów DB"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحسين زمن استعلام فهارس قاعدة البيانات"
           }
         }
       }
@@ -2582,6 +3374,24 @@
             "state": "translated",
             "value": "แก้ปัญหา Webhook ชำระเงินหมดเวลา"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Risolvi timeout webhook pagamenti"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naprawa timeoutu webhooka płatności"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إصلاح مهلة Webhook الدفع"
+          }
         }
       }
     },
@@ -2669,6 +3479,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "เร็ว %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rapido %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Szybko %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سريع %@"
           }
         }
       }
@@ -2758,6 +3586,24 @@
             "state": "translated",
             "value": "หยุด"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ferma"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatrzymaj"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إيقاف"
+          }
         }
       }
     },
@@ -2845,6 +3691,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "หยุดงาน"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ferma attività"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatrzymaj zadanie"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إيقاف المهمة"
           }
         }
       }
@@ -2934,6 +3798,24 @@
             "state": "translated",
             "value": "อนุญาต"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consenti"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zezwól"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سماح"
+          }
         }
       }
     },
@@ -3022,6 +3904,24 @@
             "state": "translated",
             "value": "อนุญาตดำเนินการ"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consenti azione"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zezwól na akcję"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "السماح بالتنفيذ"
+          }
         }
       }
     },
@@ -3109,6 +4009,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "เหลือเฟือ %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ampio %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zapas %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "وفير %@"
           }
         }
       }
@@ -3282,6 +4200,96 @@
             "state": "translated",
             "value": "%lld การสนทนา"
           }
+        },
+        "it": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld conversazione"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld conversazioni"
+                }
+              }
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld rozmowa"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld rozmowy"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld rozmów"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld rozmowy"
+                }
+              }
+            }
+          }
+        },
+        "ar": {
+          "variations": {
+            "plural": {
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld محادثات"
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld محادثة"
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld محادثتان"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld محادثات"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld محادثة"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld محادثة"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -3371,6 +4379,24 @@
             "state": "translated",
             "value": "เมื่อสักครู่"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adesso"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przed chwilą"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الآن"
+          }
         }
       }
     },
@@ -3458,6 +4484,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "รีเฟรชแชทที่ใช้งานอยู่"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiorna chat attive"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odśwież aktywne czaty"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحديث المحادثات النشطة"
           }
         }
       }
@@ -3547,6 +4591,24 @@
             "state": "translated",
             "value": "รีเฟรชโควตา"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiorna quota"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odśwież limit"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحديث الحصة"
+          }
         }
       }
     },
@@ -3634,6 +4696,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ปกติ %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regolare %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stabilnie %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "متوازن %@"
           }
         }
       }
@@ -3807,6 +4887,96 @@
             "state": "translated",
             "value": "มีอีก %lld งานในคิว..."
           }
+        },
+        "it": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld altra attività in coda..."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld altre attività in coda..."
+                }
+              }
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Jeszcze %lld zadanie w kolejce..."
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Jeszcze %lld zadania w kolejce..."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Jeszcze %lld zadań w kolejce..."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Jeszcze %lld zadania w kolejce..."
+                }
+              }
+            }
+          }
+        },
+        "ar": {
+          "variations": {
+            "plural": {
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهام أخرى في قائمة الانتظار..."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة أخرى في قائمة الانتظار..."
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمتان أخريان في قائمة الانتظار..."
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهام أخرى في قائمة الانتظار..."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة أخرى في قائمة الانتظار..."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld مهمة أخرى في قائمة الانتظار..."
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -3894,6 +5064,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "งานเบื้องหลัง"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attività in background"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zadanie w tle"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مهمة خلفية"
           }
         }
       }
@@ -3983,6 +5171,24 @@
             "state": "translated",
             "value": "กำลังทำงานเบื้องหลัง · แตะเพื่อดู"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attività in background · Tocca per vedere"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zadanie w tle · Stuknij, aby zobaczyć"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مهمة خلفية قيد التشغيل · اضغط للعرض"
+          }
         }
       }
     },
@@ -4070,6 +5276,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "จนรีเซ็ต"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "al reset"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "do resetu"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لإعادة الضبط"
           }
         }
       }
@@ -4159,6 +5383,24 @@
             "state": "translated",
             "value": "ติดตามรายการรออนุมัติและงาน Agent ที่กำลังทำงานบนหน้าจอโฮมและ CarPlay แตะเพื่อเปิดแชทได้ทันที"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monitora approvazioni in attesa e attività dell'Agent su Schermata Home e CarPlay, aprendo la chat con un tocco."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monitoruj oczekujące zgody i aktywne zadania Agenta na ekranie głównym i w CarPlay, przechodząc od razu do czatu."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تابع الموافقات المعلقة ومهام Agent الجارية على الشاشة الرئيسية وCarPlay، واضغط للانتقال مباشرة إلى أي محادثة."
+          }
         }
       }
     },
@@ -4246,6 +5488,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ดูโควตาคงเหลือ 5 ชม. และ 7 วัน เวลานับถอยหลังรีเซ็ต และแชทที่ใช้งานอยู่บนหน้าจอล็อก หน้าจอโฮม iPad และ CarPlay"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controlla quota residua 5h e 7g, conto alla rovescia del reset e chat attive su Schermata di blocco, Home, iPad e CarPlay."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Śledź pozostały limit 5h i 7d, odliczanie do resetu oraz aktywne czaty na ekranie blokady, ekranie głównym, iPadzie i w CarPlay."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تابع رصيد حصص 5 ساعات و7 أيام والعد التنازلي لإعادة الضبط والمحادثات النشطة على شاشة القفل والشاشة الرئيسية وiPad وCarPlay."
           }
         }
       }
@@ -4335,6 +5595,24 @@
             "state": "translated",
             "value": "ดูโควตาคงเหลือ 5 ชม. และ 7 วัน พร้อมเวลานับถอยหลังรีเซ็ตบนหน้าจอล็อก หน้าจอโฮม และ CarPlay"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controlla quota residua 5h e 7g e conto alla rovescia del reset su Schermata di blocco, Home e CarPlay."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Śledź pozostały limit 5h i 7d oraz odliczanie do resetu na ekranie blokady, ekranie głównym i w CarPlay."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تابع رصيد حصص 5 ساعات و7 أيام والعد التنازلي لإعادة الضبط على شاشة القفل والشاشة الرئيسية وCarPlay."
+          }
         }
       }
     },
@@ -4422,6 +5700,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ล้มเหลว"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non riuscito"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Błąd"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فشل"
           }
         }
       }
@@ -4511,6 +5807,24 @@
             "state": "translated",
             "value": "รายละเอียดการอนุมัติเปลี่ยนไป กรุณาตรวจสอบอีกครั้ง"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approvazione aggiornata · Rivedi di nuovo"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Treść zgody zmieniła się · Sprawdź ponownie"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم تحديث الموافقة — يرجى المراجعة مجددًا"
+          }
         }
       }
     },
@@ -4598,6 +5912,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ยังไม่จับคู่"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non abbinato"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niesparowane"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "غير مقترن"
           }
         }
       }
@@ -4687,6 +6019,24 @@
             "state": "translated",
             "value": "หยุดแล้ว"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fermato"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatrzymano"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "متوقف"
+          }
         }
       }
     },
@@ -4774,6 +6124,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "อนุญาตแล้ว กำลังดำเนินการต่อ..."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consentito, ripresa in corso..."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zezwolono, wznawianie..."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم السماح، جارٍ المتابعة..."
           }
         }
       }
@@ -4863,6 +6231,24 @@
             "state": "translated",
             "value": "จัดการบนอุปกรณ์อื่นแล้ว กำลังดำเนินการต่อ..."
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gestito su un altro dispositivo, ripresa..."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rozwiązano na innym urządzeniu, wznawianie..."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تمت المعالجة على جهاز آخر، جارٍ المتابعة..."
+          }
         }
       }
     },
@@ -4950,6 +6336,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "เสร็จสิ้น"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Completato"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gotowe"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مكتمل"
           }
         }
       }
@@ -5039,6 +6443,24 @@
             "state": "translated",
             "value": "พร้อมใช้งาน"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pronto"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gotowy"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جاهز"
+          }
         }
       }
     },
@@ -5126,6 +6548,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ปฏิเสธคำสั่งแล้ว"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Azione rifiutata"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Akcja odrzucona"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم رفض الإجراء"
           }
         }
       }
@@ -5215,6 +6655,24 @@
             "state": "translated",
             "value": "ข้อผิดพลาด"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Errore"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Błąd"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "خطأ"
+          }
         }
       }
     },
@@ -5302,6 +6760,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ขั้นตอน %lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passo %lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Krok %lld"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الخطوة %lld"
           }
         }
       }
@@ -5391,6 +6867,24 @@
             "state": "translated",
             "value": "กำลังอัดเสียง"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Registrazione"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagrywanie"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ التسجيل"
+          }
         }
       }
     },
@@ -5478,6 +6972,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "กำลังอัดเสียง · %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Registrazione · %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagrywanie · %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ التسجيل · %@"
           }
         }
       }
@@ -5567,6 +7079,24 @@
             "state": "translated",
             "value": "รออนุมัติ"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approva"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zgoda"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "موافقة"
+          }
         }
       }
     },
@@ -5654,6 +7184,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "รอยืนยัน"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Azione"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Akcja"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إجراء"
           }
         }
       }
@@ -5743,6 +7291,24 @@
             "state": "translated",
             "value": "เปิดแอปเพื่อซิงค์"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri l'app per sincronizzare"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz aplikację, aby zsynchronizować"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "افتح التطبيق للمزامنة"
+          }
         }
       }
     },
@@ -5830,6 +7396,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ดำเนินการจบแล้ว · แตะเพื่อดูรายละเอียด"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esecuzione terminata · Tocca per i dettagli"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zakończono · Stuknij po szczegóły"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "انتهى التنفيذ · اضغط لعرض التفاصيل"
           }
         }
       }
@@ -5919,6 +7503,24 @@
             "state": "translated",
             "value": "ปฏิเสธ"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rifiuta"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odrzuć"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رفض"
+          }
         }
       }
     },
@@ -6006,6 +7608,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ปฏิเสธคำสั่ง"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rifiuta azione"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odrzuć akcję"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رفض الإجراء"
           }
         }
       }
@@ -6095,6 +7715,24 @@
             "state": "translated",
             "value": "ดำเนินการไม่สำเร็จ กรุณาลองใหม่"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Azione non riuscita, riprova"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Akcja nie powiodła się, spróbuj ponownie"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فشل الإجراء، يرجى المحاولة مجددًا"
+          }
         }
       }
     },
@@ -6182,6 +7820,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "สรุปบันทึกสถาปัตยกรรมประจำสัปดาห์"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sintetizza note architettura settimanali"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podsumuj tygodniowe notatki architektury"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تلخيص ملاحظات اجتماع البنية الأسبوعي"
           }
         }
       }
@@ -6271,6 +7927,24 @@
             "state": "translated",
             "value": "ไม่มีแชทที่ใช้งานอยู่ · แตะเพื่อเปิด Multigravity"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nessuna chat attiva · Tocca per aprire Multigravity"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brak aktywnych czatów · Stuknij, aby otworzyć Multigravity"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا توجد محادثات نشطة — اضغط لفتح Multigravity"
+          }
         }
       }
     },
@@ -6358,6 +8032,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ไม่มีงานที่กำลังทำงาน"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nessuna attività attiva"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brak aktywnych zadań"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا توجد مهام نشطة"
           }
         }
       }
@@ -6447,6 +8139,24 @@
             "state": "translated",
             "value": "ต้องดำเนินการ · เปิดแอปเพื่อตรวจสอบ"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Azione richiesta · Apri l'app per rivedere"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wymagana akcja · Otwórz aplikację"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إجراء مطلوب · افتح التطبيق للمراجعة"
+          }
         }
       }
     },
@@ -6534,6 +8244,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ไม่มีชื่อ"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Senza titolo"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bez tytułu"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بلا عنوان"
           }
         }
       }
@@ -6623,6 +8351,24 @@
             "state": "translated",
             "value": "ไม่ทราบ"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sconosciuto"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nieznane"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "غير معروف"
+          }
         }
       }
     },
@@ -6710,6 +8456,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ยังไม่อ่าน"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non letti"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nieprzeczytane"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "غير مقروء"
           }
         }
       }
@@ -6799,6 +8563,24 @@
             "state": "translated",
             "value": "ตรวจบันทึกการอัปเดตและคำแปลประจำสัปดาห์"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifica note di rilascio e traduzioni"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprawdź opis wydania i tłumaczenia"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مراجعة سجل الإصدار الأسبوعي والترجمة"
+          }
         }
       }
     },
@@ -6886,6 +8668,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "กำลังทำขั้นตอน %lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passo %lld in corso"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wykonywanie kroku %lld"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ تنفيذ الخطوة %lld"
           }
         }
       }
@@ -6975,6 +8775,24 @@
             "state": "translated",
             "value": "แชทที่ใช้งานอยู่"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat attive"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktywne czaty"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "المحادثات النشطة"
+          }
         }
       }
     },
@@ -7062,6 +8880,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "แตะเพื่อเปิดแอปและซิงค์แชทกับสถานะงาน"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tocca per aprire l'app e sincronizzare chat attive e stato attività"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stuknij, aby otworzyć aplikację i zsynchronizować czaty oraz zadania"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اضغط لفتح التطبيق ومزامنة المحادثات النشطة والمهام"
           }
         }
       }
@@ -7151,6 +8987,24 @@
             "state": "translated",
             "value": "แตะเพื่อเปิดแอปและจับคู่กับ Gateway ในเครื่อง"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tocca per aprire l'app e abbinare il gateway locale"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stuknij, aby otworzyć aplikację i sparować lokalny gateway"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اضغط لفتح التطبيق والاقتران بالبوابة المحلية"
+          }
         }
       }
     },
@@ -7238,6 +9092,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "แตะเพื่อเปิดแอปและซิงค์โควตา 5 ชม./7 วัน"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tocca per aprire l'app e sincronizzare la quota 5h/7g"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stuknij, aby otworzyć aplikację i zsynchronizować limit 5h/7d"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اضغط لفتح التطبيق ومزامنة حصة 5h/7d"
           }
         }
       }
@@ -7327,6 +9199,24 @@
             "state": "translated",
             "value": "ปรับใช้แบบ Canary และล้างแคช Redis TTL"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rollout canary e pulizia TTL Redis"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wdrożenie canary i czyszczenie Redis TTL"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إطلاق تدريجي وتنظيف ذاكرة Redis TTL"
+          }
         }
       }
     },
@@ -7414,6 +9304,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "โมเดล"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modello"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "النموذج"
           }
         }
       }
@@ -7503,6 +9411,24 @@
             "state": "translated",
             "value": "รวมฉบับร่างออฟไลน์ที่ขัดแย้งแบบ 3 ทาง"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge a 3 vie bozze offline"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trójstronne scalanie szkiców offline"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "دمج ثلاثي لتعارضات المسودة دون اتصال"
+          }
         }
       }
     },
@@ -7590,6 +9516,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ขั้นตอน %lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passo %lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Krok %lld"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الخطوة %lld"
           }
         }
       }
@@ -7679,6 +9623,24 @@
             "state": "translated",
             "value": "กำลังรอ"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In attesa"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oczekuje"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "انتظار"
+          }
         }
       }
     },
@@ -7766,6 +9728,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "กำลังรอ"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In attesa"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oczekuje"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "في الانتظار"
           }
         }
       }
@@ -7855,6 +9835,24 @@
             "state": "translated",
             "value": "กำลังรอซิงค์แชท"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In attesa delle chat"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oczekiwanie na czaty"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بانتظار المحادثات"
+          }
         }
       }
     },
@@ -7942,6 +9940,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "กำลังรอซิงค์โควตา"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In attesa di sincronizzazione"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oczekiwanie na synchronizację"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بانتظار المزامنة"
           }
         }
       }
@@ -8031,6 +10047,24 @@
             "state": "translated",
             "value": "หยุดและส่ง"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ferma e invia"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatrzymaj i wyślij"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إيقاف وإرسال"
+          }
         }
       }
     },
@@ -8118,6 +10152,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "หยุด"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ferma"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatrzymaj"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إيقاف"
           }
         }
       }
@@ -8207,6 +10259,24 @@
             "state": "translated",
             "value": "เพิ่มวิดเจ็ต iOS ให้ครบทุกขนาด"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiungi widget iOS di tutte le dimensioni"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dodaj widżety iOS we wszystkich rozmiarach"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إضافة أدوات iOS بجميع الأحجام"
+          }
         }
       }
     },
@@ -8294,6 +10364,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ย้ายดัชนีตารางคำสั่งซื้อแบบไม่หยุดระบบ"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Migrazione indice ordini senza blocco"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bezzastojowa migracja indeksu zamówień"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مراجعة ترحيل فهرس الطلبات دون توقف"
           }
         }
       }
@@ -8383,6 +10471,24 @@
             "state": "translated",
             "value": "เปิดแอปเพื่อจับคู่"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri l'app per abbinare"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz aplikację, aby sparować"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "افتح التطبيق للاقتران"
+          }
         }
       }
     },
@@ -8470,6 +10576,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "อนุมัติบน iPhone"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approva su iPhone"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zatwierdź na iPhonie"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "وافق على iPhone"
           }
         }
       }
@@ -8559,6 +10683,24 @@
             "state": "translated",
             "value": "เปิดแอปเพื่อดูรายละเอียดทั้งหมด"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri l'app per i dettagli completi"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz aplikację, aby zobaczyć szczegóły"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "افتح التطبيق لمراجعة التفاصيل الكاملة"
+          }
         }
       }
     },
@@ -8646,6 +10788,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ตามแอป"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Segui app"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jak w aplikacji"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اتّباع التطبيق"
           }
         }
       }
@@ -8735,6 +10895,24 @@
             "state": "translated",
             "value": "แตะเพื่อเปิด Multigravity และเริ่มแชท"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tocca per aprire Multigravity e iniziare una chat"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stuknij, aby otworzyć Multigravity i rozpocząć czat"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اضغط لفتح Multigravity وبدء محادثة"
+          }
         }
       }
     },
@@ -8822,6 +11000,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "แตะเพื่อเปิด Multigravity เพื่อดูหรือเริ่มแชท"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tocca per aprire Multigravity, sfogliare o avviare una chat"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stuknij, aby otworzyć Multigravity i przeglądać lub utworzyć czat"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اضغط لفتح Multigravity للتصفح أو بدء محادثة"
           }
         }
       }
@@ -8911,6 +11107,24 @@
             "state": "translated",
             "value": "แตะเพื่อตรวจสอบและยืนยันในแอป"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tocca per rivedere e confermare nell'app"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stuknij, aby sprawdzić i potwierdzić w aplikacji"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اضغط للمراجعة والتأكيد في التطبيق"
+          }
         }
       }
     },
@@ -8998,6 +11212,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "แผนแคช Edge SSR และการปรับใช้ Canary"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Piano cache edge SSR e canary"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan cache edge SSR i wdrożenia canary"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "خطة تخزين SSR المؤقت على الحافة"
           }
         }
       }
@@ -9087,6 +11319,24 @@
             "state": "translated",
             "value": "กำลังทำงาน"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In corso"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "W toku"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قيد التشغيل"
+          }
         }
       }
     },
@@ -9174,6 +11424,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ตรวจในแอป"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifica nell'app"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprawdź w app"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مراجعة في التطبيق"
           }
         }
       }
@@ -9263,6 +11531,24 @@
             "state": "translated",
             "value": "เลือกโควตาโมเดลที่วิดเจ็ตนี้จะแสดงเป็นหลัก"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scegli la quota del modello da mostrare in primo piano in questo widget."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz limit modelu, na którym ma się skupiać ten widżet."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختر حصة النموذج التي تركز عليها هذه الأداة."
+          }
         }
       }
     },
@@ -9350,6 +11636,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "โควตาปกติ"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota ampia"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limit w normie"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الحصة كافية"
           }
         }
       }
@@ -9439,6 +11743,24 @@
             "state": "translated",
             "value": "อัปโหลดไฟล์แนบแบบสตรีมและตรวจ SHA-256"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload streaming allegati e verifica SHA-256"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strumieniowe wysyłanie załączników i SHA-256"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "رفع المرفقات المتدفق والتحقق بـ SHA-256"
+          }
         }
       }
     },
@@ -9526,6 +11848,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "ติดตามโควตา"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monitor quota"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monitor limitu"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مراقب الحصة"
           }
         }
       }
@@ -9615,6 +11955,24 @@
             "state": "translated",
             "value": "ตั้งค่าวิดเจ็ตโควตา"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impostazioni widget quota"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ustawienia widżetu limitu"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعدادات أداة الحصة"
+          }
         }
       }
     },
@@ -9702,6 +12060,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "Claude · 5 ชม."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude · 5h"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude · 5h"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude · 5h"
           }
         }
       }
@@ -9791,6 +12167,24 @@
             "state": "translated",
             "value": "Claude · รายสัปดาห์"
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude · Sett."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude · Tydz."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude · أسبوعي"
+          }
         }
       }
     },
@@ -9879,6 +12273,24 @@
             "state": "translated",
             "value": "Gemini · 5 ชม."
           }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini · 5h"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini · 5h"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini · 5h"
+          }
         }
       }
     },
@@ -9966,6 +12378,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gemini · รายสัปดาห์"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini · Sett."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini · Tydz."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gemini · أسبوعي"
           }
         }
       }

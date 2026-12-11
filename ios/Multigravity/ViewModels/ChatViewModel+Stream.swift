@@ -318,8 +318,14 @@ extension ChatViewModel {
         if self.activePlan != payload.activePlan {
             self.activePlan = payload.activePlan
         }
-        if let origin = payload.branchOrigin, self.branchOrigin != origin {
-            self.branchOrigin = origin
+        if let origin = payload.branchOrigin {
+            if self.branchOrigin != origin {
+                self.branchOrigin = origin
+            }
+        } else if (payload.totalSteps ?? 0) > 0 || (payload.messages?.isEmpty == false) {
+            if self.branchOrigin != nil {
+                self.branchOrigin = nil
+            }
         }
         let incomingSides = payload.sideQuestions ?? []
         if self.sideQuestions != incomingSides {
@@ -395,6 +401,7 @@ extension ChatViewModel {
                         || cur.errorKind != inc.errorKind
                         || cur.isOverflow != inc.isOverflow
                         || cur.isScheduledTask != inc.isScheduledTask
+                        || cur.voiceChat != inc.voiceChat
                         || cur.attemptCount != inc.attemptCount
                         || cur.maxAttempts != inc.maxAttempts
                         || cur.thinkingDuration != inc.thinkingDuration
@@ -467,7 +474,8 @@ extension ChatViewModel {
                     thinkingDuration: lastRaw.thinkingDuration,
                     thinkingBlocks: lastRaw.thinkingBlocks,
                     toolDetails: lastRaw.toolDetails,
-                    isScheduledTask: lastRaw.isScheduledTask
+                    isScheduledTask: lastRaw.isScheduledTask,
+                    voiceChat: lastRaw.voiceChat
                 )
                 if updatedLast != lastMsg {
                     self.isApplyingTailOnlyMutation = true
@@ -538,7 +546,8 @@ extension ChatViewModel {
                     thinkingDuration: item.thinkingDuration,
                     thinkingBlocks: item.thinkingBlocks,
                     toolDetails: item.toolDetails,
-                    isScheduledTask: item.isScheduledTask
+                    isScheduledTask: item.isScheduledTask,
+                    voiceChat: item.voiceChat
                 )
             }
             var mergedParsedMessages: [ChatMessage] = []
@@ -549,7 +558,7 @@ extension ChatViewModel {
                     if parsed.isAttempt && prevParsed.isAttempt && APIClient.normalizeErrKey(prevParsed.baseError) == APIClient.normalizeErrKey(parsed.baseError) {
                         let newAttempt = max(parsed.attempt, (last.attemptCount ?? prevParsed.attempt) + 1)
                         let maxAttempts = parsed.maxAttempts > 0 ? parsed.maxAttempts : (last.maxAttempts ?? 9)
-                        let retried = String(localized: "已重试 \(newAttempt) 次")
+                        let retried = String(localized: "已重试 \(newAttempt) 次", locale: AppUILanguage.westernDigitLocale)
                         let formatted = "\(parsed.prefix) (attempt \(newAttempt)/\(maxAttempts) · \(retried)): \(parsed.baseError)"
                         mergedParsedMessages[mergedParsedMessages.count - 1] = ChatMessage(
                             id: last.id,
@@ -588,12 +597,14 @@ extension ChatViewModel {
                     self.saveEmptySessionToCache(force: true)
                 }
             } else if (payload.isFullSnapshot == true || isTruncatedOrReverted) && !hasExpandedHistory {
+                if self.isNewConversation { self.isNewConversation = false }
                 self.applySnapshotMessages(
                     mergedParsedMessages,
                     hasMore: payload.hasMore ?? false,
                     nextOffset: payload.nextOffset ?? 0
                 )
             } else {
+                if self.isNewConversation { self.isNewConversation = false }
                 self.mergeIncomingMessages(mergedParsedMessages)
                 if self.messages.contains(where: { self.extractStepIndex(from: $0) == 0 }) {
                     if self.hasMore { self.hasMore = false }

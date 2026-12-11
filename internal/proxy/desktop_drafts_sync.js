@@ -16,7 +16,26 @@
   const IS_FR = UI_LANG === "fr" || UI_LANG.startsWith("fr-");
   const IS_ID = UI_LANG === "id" || UI_LANG.startsWith("id-") || UI_LANG === "in" || UI_LANG.startsWith("in-");
   const IS_TH = UI_LANG === "th" || UI_LANG.startsWith("th-");
-  const IS_EN = !IS_ZH && !IS_ZH_HANT && !IS_JA && !IS_TR && !IS_VI && !IS_KO && !IS_PT_BR && !IS_RU && !IS_ES && !IS_DE && !IS_FR && !IS_ID && !IS_TH;
+  const IS_IT = UI_LANG === "it" || UI_LANG.startsWith("it-");
+  const IS_PL = UI_LANG === "pl" || UI_LANG.startsWith("pl-");
+  const IS_AR = UI_LANG === "ar" || UI_LANG.startsWith("ar-");
+  const IS_EN = !IS_ZH && !IS_ZH_HANT && !IS_JA && !IS_TR && !IS_VI && !IS_KO && !IS_PT_BR && !IS_RU && !IS_ES && !IS_DE && !IS_FR && !IS_ID && !IS_TH && !IS_IT && !IS_PL && !IS_AR;
+  const plPlural = (n, one, few, many) => {
+    const a = Math.abs(Math.trunc(Number(n) || 0));
+    if (a === 1) return one;
+    const m10 = a % 10, m100 = a % 100;
+    return (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) ? few : many;
+  };
+  const arPlural = (n, zero, one, two, few, many, other) => {
+    const a = Math.abs(Math.trunc(Number(n) || 0));
+    if (a === 0) return zero;
+    if (a === 1) return one;
+    if (a === 2) return two;
+    const m100 = a % 100;
+    if (m100 >= 3 && m100 <= 10) return few;
+    if (m100 >= 11 && m100 <= 99) return many;
+    return other;
+  };
 
   const STORAGE_KEY = "conversation-input-drafts";
   const DEVICE_ID_KEY = "mgy_draft_device_id";
@@ -428,6 +447,114 @@
     uploadErrTooLarge: "ไฟล์มีขนาดเกินขีดจำกัดของ Gateway",
     uploadErrStorageFull: "พื้นที่เก็บไฟล์แนบของ Gateway เต็มแล้ว",
     uploadErrGeneric: (code) => `อัปโหลดไม่สำเร็จ (${code})`,
+  } : IS_IT ? {
+    inboxBtn: "Bozze tra dispositivi",
+    inboxTitle: "Bozze tra dispositivi",
+    inboxEmpty: "Nessuna bozza sincronizzata",
+    inboxCount: (n) => `${n}`,
+    refresh: "Aggiorna",
+    close: "Chiudi",
+    resumeBtn: "Carica nel campo",
+    openConvBtn: "Apri chat",
+    deleteBtn: "Elimina",
+    unlinkSession: "Scollega bozza remota",
+    resumedPrefix: "Bozza collegata",
+    scopeSession: "Multi-bozza",
+    scopeNew: "Nuova chat",
+    scopeConv: "Conversazione",
+    attachmentsOnly: "(Solo allegati)",
+    attachmentsCount: (n) => `${n} allegat${n === 1 ? "o" : "i"}`,
+    syncedHint: "Sincronizzato tra dispositivi · Allegato automaticamente all'invio",
+    removeAttTip: "Rimuovi allegato",
+    previewAttTip: "Anteprima immagine intera",
+    conflictTitle: (dev) => `Bozza aggiornata da ${dev || "un altro dispositivo"}`,
+    conflictCleared: (dev) => `Bozza svuotata su ${dev || "un altro dispositivo"}`,
+    useRemoteBtn: "Usa versione remota",
+    keepLocalBtn: "Mantieni locale e sovrascrivi",
+    mergeBothBtn: "Unisci entrambe",
+    justNow: "proprio ora",
+    minsAgo: (m) => `${m} min fa`,
+    hoursAgo: (h) => `${h} h fa`,
+    daysAgo: (d) => `${d} g fa`,
+    otherDevice: "un altro dispositivo",
+    sentCleared: "Bozza inviata da un altro dispositivo",
+    uploadingAtt: "Sincronizzazione allegato...",
+    uploadErrPrefix: "Caricamento allegato non riuscito",
+    uploadErrTooLarge: "Il file supera il limite di dimensione del gateway",
+    uploadErrStorageFull: "Spazio allegati del gateway esaurito",
+    uploadErrGeneric: (code) => `Caricamento non riuscito (${code})`,
+  } : IS_PL ? {
+    inboxBtn: "Szkice między urządzeniami",
+    inboxTitle: "Szkice między urządzeniami",
+    inboxEmpty: "Brak zsynchronizowanych szkiców",
+    inboxCount: (n) => `${n}`,
+    refresh: "Odśwież",
+    close: "Zamknij",
+    resumeBtn: "Wczytaj do pola",
+    openConvBtn: "Otwórz czat",
+    deleteBtn: "Usuń",
+    unlinkSession: "Odłącz zdalny szkic",
+    resumedPrefix: "Połączony szkic",
+    scopeSession: "Wieloszkic",
+    scopeNew: "Nowy czat",
+    scopeConv: "Rozmowa",
+    attachmentsOnly: "(Tylko załączniki)",
+    attachmentsCount: (n) => `${n} ${plPlural(n, "załącznik", "załączniki", "załączników")}`,
+    syncedHint: "Zsynchronizowano między urządzeniami · Dołączane automatycznie przy wysłaniu",
+    removeAttTip: "Usuń załącznik",
+    previewAttTip: "Podgląd pełnego obrazu",
+    conflictTitle: (dev) => `Zaktualizowano szkic z: ${dev || "innego urządzenia"}`,
+    conflictCleared: (dev) => `Wyczyszczono szkic na: ${dev || "innym urządzeniu"}`,
+    useRemoteBtn: "Użyj zdalnej wersji",
+    keepLocalBtn: "Zachowaj lokalną i nadpisz",
+    mergeBothBtn: "Połącz obie",
+    justNow: "przed chwilą",
+    minsAgo: (m) => `${m} min temu`,
+    hoursAgo: (h) => `${h} godz. temu`,
+    daysAgo: (d) => `${d} ${plPlural(d, "dzień", "dni", "dni")} temu`,
+    otherDevice: "innym urządzeniu",
+    sentCleared: "Szkic został wysłany z innego urządzenia",
+    uploadingAtt: "Synchronizowanie załącznika...",
+    uploadErrPrefix: "Nie udało się przesłać załącznika",
+    uploadErrTooLarge: "Plik przekracza limit rozmiaru gatewaya",
+    uploadErrStorageFull: "Pamięć załączników gatewaya jest pełna",
+    uploadErrGeneric: (code) => `Przesyłanie nie powiodło się (${code})`,
+  } : IS_AR ? {
+    inboxBtn: "المسودات عبر الأجهزة",
+    inboxTitle: "المسودات عبر الأجهزة",
+    inboxEmpty: "لا توجد مسودات متزامنة",
+    inboxCount: (n) => `${n}`,
+    refresh: "تحديث",
+    close: "إغلاق",
+    resumeBtn: "تحميل إلى الحقل",
+    openConvBtn: "فتح الدردشة",
+    deleteBtn: "حذف",
+    unlinkSession: "فصل المسودة البعيدة",
+    resumedPrefix: "مسودة مرتبطة",
+    scopeSession: "مسودات متعددة",
+    scopeNew: "محادثة جديدة",
+    scopeConv: "محادثة",
+    attachmentsOnly: "(مرفقات فقط)",
+    attachmentsCount: (n) => arPlural(n, "0 مرفق", "مرفق واحد", "مرفقان", `${n} مرفقات`, `${n} مرفقاً`, `${n} مرفق`),
+    syncedHint: "متزامن عبر الأجهزة · يُرفق تلقائياً عند الإرسال",
+    removeAttTip: "إزالة المرفق",
+    previewAttTip: "معاينة الصورة كاملة",
+    conflictTitle: (dev) => `تم تحديث المسودة من ${dev || "جهاز آخر"}`,
+    conflictCleared: (dev) => `تم مسح المسودة على ${dev || "جهاز آخر"}`,
+    useRemoteBtn: "استخدام النسخة البعيدة",
+    keepLocalBtn: "الإبقاء على المحلية والكتابة فوقها",
+    mergeBothBtn: "دمج الاثنتين",
+    justNow: "الآن",
+    minsAgo: (m) => `منذ ${arPlural(m, "0 دقيقة", "دقيقة", "دقيقتين", `${m} دقائق`, `${m} دقيقة`, `${m} دقيقة`)}`,
+    hoursAgo: (h) => `منذ ${arPlural(h, "0 ساعة", "ساعة", "ساعتين", `${h} ساعات`, `${h} ساعة`, `${h} ساعة`)}`,
+    daysAgo: (d) => `منذ ${arPlural(d, "0 يوم", "يوم", "يومين", `${d} أيام`, `${d} يوماً`, `${d} يوم`)}`,
+    otherDevice: "جهاز آخر",
+    sentCleared: "تم إرسال المسودة من جهاز آخر",
+    uploadingAtt: "جارٍ مزامنة المرفق...",
+    uploadErrPrefix: "فشل رفع المرفق",
+    uploadErrTooLarge: "يتجاوز الملف حد حجم البوابة",
+    uploadErrStorageFull: "مساحة مرفقات البوابة ممتلئة",
+    uploadErrGeneric: (code) => `فشل الرفع (${code})`,
   } : IS_JA ? {
     inboxBtn: "クロスデバイス下書き",
     inboxTitle: "クロスデバイス下書き",
@@ -1524,6 +1651,7 @@
       el.setAttribute("role", "alert");
       el.setAttribute("data-mgy-ai-ui", "1");
       el.setAttribute("data-mgy-drafts-ui", "1");
+      if (IS_AR) el.setAttribute("dir", "rtl");
     }
     if (anchor) {
       el.classList.remove("floating");
@@ -3859,6 +3987,7 @@
       pop.id = "mgy-drafts-popover";
       pop.setAttribute("data-mgy-ai-ui", "1");
       pop.setAttribute("data-mgy-drafts-ui", "1");
+      if (IS_AR) pop.setAttribute("dir", "rtl");
       document.body.appendChild(pop);
     }
 
@@ -4155,7 +4284,7 @@
     if (!attEl || typeof attEl.querySelector !== "function") return false;
     const btn =
       attEl.querySelector('button[aria-label*="remove" i], button[aria-label*="delete" i], button[aria-label*="close" i]') ||
-      attEl.querySelector('button[title*="remove" i], button[title*="delete" i], button[title*="移除"], button[title*="删除"], button[title*="刪除"], button[title*="削除"]') ||
+      attEl.querySelector('button[title*="remove" i], button[title*="delete" i], button[title*="rimuovi" i], button[title*="elimina" i], button[title*="usuń" i], button[title*="إزالة"], button[title*="حذف"], button[title*="移除"], button[title*="删除"], button[title*="刪除"], button[title*="削除"]') ||
       attEl.querySelector("button");
     if (!btn) return false;
     suppressNativeRemovalSync = true;
@@ -4281,6 +4410,7 @@
       bar.id = "mgy-draft-attachments-bar";
       bar.setAttribute("data-mgy-ai-ui", "1");
       bar.setAttribute("data-mgy-drafts-ui", "1");
+      if (IS_AR) bar.setAttribute("dir", "rtl");
       bar.style.flexShrink = "0";
       bar.style.position = "relative";
       bar.style.zIndex = "2";
@@ -4387,6 +4517,7 @@
       bar.id = "mgy-draft-conflict-bar";
       bar.setAttribute("data-mgy-ai-ui", "1");
       bar.setAttribute("data-mgy-drafts-ui", "1");
+      if (IS_AR) bar.setAttribute("dir", "rtl");
       // Prevent clicking banner buttons from stealing focus away from composer
       bar.addEventListener("mousedown", (ev) => { ev.preventDefault(); });
     }

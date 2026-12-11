@@ -2031,6 +2031,7 @@ function updateChatControls(isRunning, wsUri, hasAction = false) {
 
     window.Phase3?.syncExpandInputButton?.();
     window.Phase3?.syncExpandComposerControls?.(isRunning, hasContent, stopGuarded);
+    window.V233?.syncPromoteButtonState?.(activeCascadeId, isRunning);
   }
 }
 
@@ -2730,9 +2731,13 @@ async function connectStreamWs(cascadeId, opts = {}) {
         if (typeof SwarmManager !== "undefined") SwarmManager.sync(data);
         if (window.Phase3?.syncStreamData) window.Phase3.syncStreamData(data);
         const stepsToRender = data.steps || ws.__steps;
+        const serverMsgs = Array.isArray(ws.__messages) ? ws.__messages : (Array.isArray(data.messages) ? data.messages : null);
+        if (serverMsgs) {
+          syncVoiceChatMessagesFromServer(cascadeId, serverMsgs);
+        }
         window.V233?.syncBranchState?.(cascadeId, data, { deferApply: Boolean(stepsToRender) });
-        if (stepsToRender) {
-          scheduleRenderMessages(stepsToRender, isRunning);
+        if (stepsToRender || (serverMsgs && serverMsgs.some(m => m && m.voiceChat))) {
+          scheduleRenderMessages(stepsToRender || [], isRunning);
         }
       } catch (err) {
         console.warn("[WS] Error parsing stream message:", err);
@@ -3261,7 +3266,33 @@ function getDesktopUiLangWeb() {
   if (window.I18n?.isFr?.()) return "fr";
   if (window.I18n?.isId?.()) return "id";
   if (window.I18n?.isTh?.()) return "th";
+  if (window.I18n?.isIt?.()) return "it";
+  if (window.I18n?.isPl?.()) return "pl";
+  if (window.I18n?.isAr?.()) return "ar";
   return "en";
+}
+
+function plPluralWeb(n, one, few, many) {
+  const abs = Math.abs(Math.floor(Number(n) || 0));
+  if (abs === 1) return one;
+  const mod10 = abs % 10;
+  const mod100 = abs % 100;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
+}
+
+function arPluralWeb(n, zero, one, two, few, many, other) {
+  if (window.I18n && typeof window.I18n.arabicPlural === "function") {
+    return window.I18n.arabicPlural(n, zero, one, two, few, many, other);
+  }
+  const abs = Math.abs(Math.floor(Number(n) || 0));
+  if (abs === 0) return zero;
+  if (abs === 1) return one;
+  if (abs === 2) return two;
+  const mod100 = abs % 100;
+  if (mod100 >= 3 && mod100 <= 10) return few;
+  if (mod100 >= 11 && mod100 <= 99) return many;
+  return other;
 }
 
 function shortThinkingDurationWeb(raw, lang) {
@@ -3297,6 +3328,9 @@ function formatThinkingTitleWeb(duration, isRunning) {
     if (lang === "fr") return "Réflexion...";
     if (lang === "id") return "Berpikir...";
     if (lang === "th") return "กำลังคิด...";
+    if (lang === "it") return "Riflessione...";
+    if (lang === "pl") return "Myślenie...";
+    if (lang === "ar") return "جارٍ التفكير...";
     return lang === "en" ? "Thinking..." : "思考中...";
   }
   const dur = shortThinkingDurationWeb(duration, lang);
@@ -3313,6 +3347,9 @@ function formatThinkingTitleWeb(duration, isRunning) {
     if (lang === "fr") return `A réfléchi ${dur}`;
     if (lang === "id") return `Berpikir ${dur}`;
     if (lang === "th") return `คิดนาน ${dur}`;
+    if (lang === "it") return `Ha riflettuto per ${dur}`;
+    if (lang === "pl") return `Myślenie: ${dur}`;
+    if (lang === "ar") return `فكّر لمدة ${dur}`;
     return `Thought for ${dur}`;
   }
   if (lang === "zh-Hant") return "思考過程";
@@ -3328,6 +3365,9 @@ function formatThinkingTitleWeb(duration, isRunning) {
   if (lang === "fr") return "Réflexion";
   if (lang === "id") return "Proses berpikir";
   if (lang === "th") return "กระบวนการคิด";
+  if (lang === "it") return "Processo di pensiero";
+  if (lang === "pl") return "Proces myślenia";
+  if (lang === "ar") return "مسار التفكير";
   return "Thought Process";
 }
 
@@ -3335,7 +3375,7 @@ function localizeDesktopPrefixWeb(raw) {
   const p = String(raw || "").trim();
   const lang = getDesktopUiLangWeb();
   if (!p || lang === "en") return p;
-  const sel = (zhHans, zhHant, ja, tr, vi, ko, ptBR, ru, es, de, fr, id, th) => {
+  const sel = (zhHans, zhHant, ja, tr, vi, ko, ptBR, ru, es, de, fr, id, th, it, pl, ar) => {
     if (lang === "zh-Hant") return zhHant;
     if (lang === "zh") return zhHans;
     if (lang === "ja") return ja;
@@ -3349,33 +3389,36 @@ function localizeDesktopPrefixWeb(raw) {
     if (lang === "fr") return fr;
     if (lang === "id") return id;
     if (lang === "th") return th;
+    if (lang === "it") return it;
+    if (lang === "pl") return pl;
+    if (lang === "ar") return ar;
     return p;
   };
   switch (p.toLowerCase()) {
-    case "analyzed": return sel("已分析", "已分析", "分析済み", "İncelendi", "Đã phân tích", "분석 완료", "Analisado", "Проанализировано", "Analizado", "Analysiert", "Analysé", "Dianalisis", "วิเคราะห์แล้ว");
-    case "analyzing": return sel("正在分析", "正在分析", "分析中", "İnceleniyor", "Đang phân tích", "분석 중", "Analisando", "Анализ", "Analizando", "Analysiert", "Analyse de", "Menganalisis", "กำลังวิเคราะห์");
-    case "read": return sel("已读取", "已讀取", "読み取り済み", "Okundu", "Đã đọc", "읽기 완료", "Lido", "Прочитано", "Leído", "Gelesen", "Lu", "Dibaca", "อ่านแล้ว");
-    case "reading": return sel("正在读取", "正在讀取", "読み取り中", "Okunuyor", "Đang đọc", "읽는 중", "Lendo", "Чтение", "Leyendo", "Liest", "Lecture de", "Membaca", "กำลังอ่าน");
-    case "edited": return sel("已编辑", "已編輯", "編集済み", "Düzenlendi", "Đã chỉnh sửa", "편집 완료", "Editado", "Изменено", "Editado", "Bearbeitet", "Modifié", "Diedit", "แก้ไขแล้ว");
-    case "editing": return sel("正在编辑", "正在編輯", "編集中", "Düzenleniyor", "Đang chỉnh sửa", "편집 중", "Editando", "Редактирование", "Editando", "Bearbeitet", "Modification de", "Mengedit", "กำลังแก้ไข");
-    case "created": return sel("已创建", "已建立", "作成済み", "Oluşturuldu", "Đã tạo", "생성 완료", "Criado", "Создано", "Creado", "Erstellt", "Créé", "Dibuat", "สร้างแล้ว");
-    case "creating": return sel("正在创建", "正在建立", "作成中", "Oluşturuluyor", "Đang tạo", "생성 중", "Criando", "Создание", "Creando", "Erstellt", "Création de", "Membuat", "กำลังสร้าง");
-    case "deleted": return sel("已删除", "已刪除", "削除済み", "Silindi", "Đã xóa", "삭제 완료", "Excluído", "Удалено", "Eliminado", "Gelöscht", "Supprimé", "Dihapus", "ลบแล้ว");
-    case "deleting": return sel("正在删除", "正在刪除", "削除中", "Siliniyor", "Đang xóa", "삭제 중", "Excluindo", "Удаление", "Eliminando", "Löscht", "Suppression de", "Menghapus", "กำลังลบ");
-    case "ran": return sel("已运行", "已執行", "実行済み", "Çalıştırıldı", "Đã chạy", "실행 완료", "Executado", "Выполнено", "Ejecutado", "Ausgeführt", "Exécuté", "Dijalankan", "รันแล้ว");
-    case "running": return sel("正在运行", "正在執行", "実行中", "Çalıştırılıyor", "Đang chạy", "실행 중", "Executando", "Выполнение", "Ejecutando", "Wird ausgeführt", "Exécution de", "Menjalankan", "กำลังรัน");
-    case "run": return sel("运行", "執行", "実行", "Çalıştır", "Chạy", "실행", "Executar", "Запуск", "Ejecutar", "Ausführen", "Exécuter", "Jalankan", "รัน");
-    case "searched": return sel("已搜索", "已搜尋", "検索済み", "Arandı", "Đã tìm kiếm", "검색 완료", "Pesquisado", "Найдено", "Buscado", "Gesucht", "Recherché", "Dicari", "ค้นหาแล้ว");
-    case "searching": return sel("正在搜索", "正在搜尋", "検索中", "Aranıyor", "Đang tìm kiếm", "검색 중", "Pesquisando", "Поиск", "Buscando", "Sucht", "Recherche de", "Mencari", "กำลังค้นหา");
-    case "listed": return sel("已浏览", "已瀏覽", "一覧取得済み", "Listelendi", "Đã liệt kê", "목록 조회 완료", "Listado", "Просмотрено", "Listado", "Aufgelistet", "Listé", "Ditampilkan", "แสดงรายการแล้ว");
-    case "listing": return sel("正在浏览", "正在瀏覽", "一覧取得中", "Listeleniyor", "Đang liệt kê", "목록 조회 중", "Listando", "Просмотр", "Listando", "Listet auf", "Listage de", "Menampilkan", "กำลังแสดงรายการ");
-    case "rejected": return sel("已拒绝", "已拒絕", "拒否済み", "Reddedildi", "Đã từ chối", "거부됨", "Rejeitado", "Отклонено", "Rechazado", "Abgelehnt", "Refusé", "Ditolak", "ปฏิเสธแล้ว");
-    case "canceled": return sel("已取消", "已取消", "キャンセル済み", "İptal edildi", "Đã hủy", "취소됨", "Cancelado", "Отменено", "Cancelado", "Abgebrochen", "Annulé", "Dibatalkan", "ยกเลิกแล้ว");
-    case "interrupted": return sel("已中断", "已中斷", "中断", "Kesildi", "Đã gián đoạn", "중단됨", "Interrompido", "Прервано", "Interrumpido", "Unterbrochen", "Interrompu", "Terputus", "หยุดชะงัก");
-    case "errored": return sel("执行出错", "執行出錯", "エラー", "Hata", "Lỗi", "오류", "Erro", "Ошибка", "Error", "Fehler", "Erreur", "Error", "ผิดพลาด");
-    case "canceled edit to": return sel("已取消编辑", "已取消編輯", "編集キャンセル", "Düzenleme iptal", "Đã hủy chỉnh sửa", "편집 취소됨", "Edição cancelada de", "Отменена правка", "Edición cancelada de", "Bearbeitung abgebrochen:", "Modification annulée :", "Edit dibatalkan:", "ยกเลิกการแก้ไข");
-    case "canceled creation of": return sel("已取消创建", "已取消建立", "作成キャンセル", "Oluşturma iptal", "Đã hủy tạo", "생성 취소됨", "Criação cancelada de", "Отменено создание", "Creación cancelada de", "Erstellung abgebrochen:", "Création annulée :", "Pembuatan dibatalkan:", "ยกเลิกการสร้าง");
-    case "canceled deletion of": return sel("已取消删除", "已取消刪除", "削除キャンセル", "Silme iptal", "Đã hủy xóa", "삭제 취소됨", "Exclusão cancelada de", "Отменено удаление", "Eliminación cancelada de", "Löschung abgebrochen:", "Suppression annulée :", "Penghapusan dibatalkan:", "ยกเลิกการลบ");
+    case "analyzed": return sel("已分析", "已分析", "分析済み", "İncelendi", "Đã phân tích", "분석 완료", "Analisado", "Проанализировано", "Analizado", "Analysiert", "Analysé", "Dianalisis", "วิเคราะห์แล้ว", "Analizzato", "Przeanalizowano", "تم التحليل");
+    case "analyzing": return sel("正在分析", "正在分析", "分析中", "İnceleniyor", "Đang phân tích", "분석 중", "Analisando", "Анализ", "Analizando", "Analysiert", "Analyse de", "Menganalisis", "กำลังวิเคราะห์", "Analisi di", "Analizowanie", "جارٍ التحليل");
+    case "read": return sel("已读取", "已讀取", "読み取り済み", "Okundu", "Đã đọc", "읽기 완료", "Lido", "Прочитано", "Leído", "Gelesen", "Lu", "Dibaca", "อ่านแล้ว", "Letto", "Odczytano", "تمت القراءة");
+    case "reading": return sel("正在读取", "正在讀取", "読み取り中", "Okunuyor", "Đang đọc", "읽는 중", "Lendo", "Чтение", "Leyendo", "Liest", "Lecture de", "Membaca", "กำลังอ่าน", "Lettura di", "Odczytywanie", "جارٍ القراءة");
+    case "edited": return sel("已编辑", "已編輯", "編集済み", "Düzenlendi", "Đã chỉnh sửa", "편집 완료", "Editado", "Изменено", "Editado", "Bearbeitet", "Modifié", "Diedit", "แก้ไขแล้ว", "Modificato", "Edytowano", "تم التعديل");
+    case "editing": return sel("正在编辑", "正在編輯", "編集中", "Düzenleniyor", "Đang chỉnh sửa", "편집 중", "Editando", "Редактирование", "Editando", "Bearbeitet", "Modification de", "Mengedit", "กำลังแก้ไข", "Modifica di", "Edytowanie", "جارٍ التعديل");
+    case "created": return sel("已创建", "已建立", "作成済み", "Oluşturuldu", "Đã tạo", "생성 완료", "Criado", "Создано", "Creado", "Erstellt", "Créé", "Dibuat", "สร้างแล้ว", "Creato", "Utworzono", "تم الإنشاء");
+    case "creating": return sel("正在创建", "正在建立", "作成中", "Oluşturuluyor", "Đang tạo", "생성 중", "Criando", "Создание", "Creando", "Erstellt", "Création de", "Membuat", "กำลังสร้าง", "Creazione di", "Tworzenie", "جارٍ الإنشاء");
+    case "deleted": return sel("已删除", "已刪除", "削除済み", "Silindi", "Đã xóa", "삭제 완료", "Excluído", "Удалено", "Eliminado", "Gelöscht", "Supprimé", "Dihapus", "ลบแล้ว", "Eliminato", "Usunięto", "تم الحذف");
+    case "deleting": return sel("正在删除", "正在刪除", "削除中", "Siliniyor", "Đang xóa", "삭제 중", "Excluindo", "Удаление", "Eliminando", "Löscht", "Suppression de", "Menghapus", "กำลังลบ", "Eliminazione di", "Usuwanie", "جارٍ الحذف");
+    case "ran": return sel("已运行", "已執行", "実行済み", "Çalıştırıldı", "Đã chạy", "실행 완료", "Executado", "Выполнено", "Ejecutado", "Ausgeführt", "Exécuté", "Dijalankan", "รันแล้ว", "Eseguito", "Uruchomiono", "تم التشغيل");
+    case "running": return sel("正在运行", "正在執行", "実行中", "Çalıştırılıyor", "Đang chạy", "실행 중", "Executando", "Выполнение", "Ejecutando", "Wird ausgeführt", "Exécution de", "Menjalankan", "กำลังรัน", "Esecuzione di", "Uruchamianie", "جارٍ التشغيل");
+    case "run": return sel("运行", "執行", "実行", "Çalıştır", "Chạy", "실행", "Executar", "Запуск", "Ejecutar", "Ausführen", "Exécuter", "Jalankan", "รัน", "Esegui", "Uruchom", "تشغيل");
+    case "searched": return sel("已搜索", "已搜尋", "検索済み", "Arandı", "Đã tìm kiếm", "검색 완료", "Pesquisado", "Найдено", "Buscado", "Gesucht", "Recherché", "Dicari", "ค้นหาแล้ว", "Cercato", "Wyszukano", "تم البحث");
+    case "searching": return sel("正在搜索", "正在搜尋", "検索中", "Aranıyor", "Đang tìm kiếm", "검색 중", "Pesquisando", "Поиск", "Buscando", "Sucht", "Recherche de", "Mencari", "กำลังค้นหา", "Ricerca di", "Wyszukiwanie", "جارٍ البحث");
+    case "listed": return sel("已浏览", "已瀏覽", "一覧取得済み", "Listelendi", "Đã liệt kê", "목록 조회 완료", "Listado", "Просмотрено", "Listado", "Aufgelistet", "Listé", "Ditampilkan", "แสดงรายการแล้ว", "Elencato", "Wylistowano", "تم العرض");
+    case "listing": return sel("正在浏览", "正在瀏覽", "一覧取得中", "Listeleniyor", "Đang liệt kê", "목록 조회 중", "Listando", "Просмотр", "Listando", "Listet auf", "Listage de", "Menampilkan", "กำลังแสดงรายการ", "Elenco di", "Listowanie", "جارٍ العرض");
+    case "rejected": return sel("已拒绝", "已拒絕", "拒否済み", "Reddedildi", "Đã từ chối", "거부됨", "Rejeitado", "Отклонено", "Rechazado", "Abgelehnt", "Refusé", "Ditolak", "ปฏิเสธแล้ว", "Rifiutato", "Odrzucono", "مرفوض");
+    case "canceled": return sel("已取消", "已取消", "キャンセル済み", "İptal edildi", "Đã hủy", "취소됨", "Cancelado", "Отменено", "Cancelado", "Abgebrochen", "Annulé", "Dibatalkan", "ยกเลิกแล้ว", "Annullato", "Anulowano", "ملغى");
+    case "interrupted": return sel("已中断", "已中斷", "中断", "Kesildi", "Đã gián đoạn", "중단됨", "Interrompido", "Прервано", "Interrumpido", "Unterbrochen", "Interrompu", "Terputus", "หยุดชะงัก", "Interrotto", "Przerwano", "تمت المقاطعة");
+    case "errored": return sel("执行出错", "執行出錯", "エラー", "Hata", "Lỗi", "오류", "Erro", "Ошибка", "Error", "Fehler", "Erreur", "Error", "ผิดพลาด", "Errore", "Błąd", "خطأ");
+    case "canceled edit to": return sel("已取消编辑", "已取消編輯", "編集キャンセル", "Düzenleme iptal", "Đã hủy chỉnh sửa", "편집 취소됨", "Edição cancelada de", "Отменена правка", "Edición cancelada de", "Bearbeitung abgebrochen:", "Modification annulée :", "Edit dibatalkan:", "ยกเลิกการแก้ไข", "Modifica annullata:", "Anulowano edycję:", "تم إلغاء تعديل:");
+    case "canceled creation of": return sel("已取消创建", "已取消建立", "作成キャンセル", "Oluşturma iptal", "Đã hủy tạo", "생성 취소됨", "Criação cancelada de", "Отменено создание", "Creación cancelada de", "Erstellung abgebrochen:", "Création annulée :", "Pembuatan dibatalkan:", "ยกเลิกการสร้าง", "Creazione annullata:", "Anulowano tworzenie:", "تم إلغاء إنشاء:");
+    case "canceled deletion of": return sel("已取消删除", "已取消刪除", "削除キャンセル", "Silme iptal", "Đã hủy xóa", "삭제 취소됨", "Exclusão cancelada de", "Отменено удаление", "Eliminación cancelada de", "Löschung abgebrochen:", "Suppression annulée :", "Penghapusan dibatalkan:", "ยกเลิกการลบ", "Eliminazione annullata:", "Anulowano usuwanie:", "تم إلغاء حذف:");
     default: return p;
   }
 }
@@ -3778,7 +3821,10 @@ function formatDesktopCompletedSummaryWeb(item) {
                     : (lang === "de" ? "Fertig"
                       : (lang === "fr" ? "Terminé"
                         : (lang === "id" ? "Selesai"
-                          : (lang === "th" ? "เสร็จสิ้น" : "Done")))))))))));
+                          : (lang === "th" ? "เสร็จสิ้น"
+                            : (lang === "it" ? "Fatto"
+                              : (lang === "pl" ? "Gotowe"
+                                : (lang === "ar" ? "تم" : "Done"))))))))))))));
   }
 
   let exploredCount = 0;
@@ -3860,6 +3906,21 @@ function formatDesktopCompletedSummaryWeb(item) {
       if (arts > 0) return "อาร์ติแฟกต์";
       return "";
     }
+    if (lang === "it") {
+      if (files > 0) return (files + arts) === 1 ? "un file" : "file";
+      if (arts > 0) return arts === 1 ? "un artefatto" : "artefatti";
+      return "";
+    }
+    if (lang === "pl") {
+      if (files > 0) return (files + arts) === 1 ? "plik" : "pliki";
+      if (arts > 0) return arts === 1 ? "artefakt" : "artefakty";
+      return "";
+    }
+    if (lang === "ar") {
+      if (files > 0) return (files + arts) === 1 ? "ملفًا" : "ملفات";
+      if (arts > 0) return arts === 1 ? "مستندًا" : "مستندات";
+      return "";
+    }
     if (files > 0) return (files + arts) === 1 ? "file" : "files";
     if (arts > 0) return arts === 1 ? "artifact" : "artifacts";
     return "";
@@ -3881,6 +3942,9 @@ function formatDesktopCompletedSummaryWeb(item) {
     else if (lang === "fr") parts.push(n ? `A exploré ${n}` : "Exploré");
     else if (lang === "id") parts.push(n ? `Menjelajahi ${n}` : "Dijelajahi");
     else if (lang === "th") parts.push(n ? `สำรวจ${n}แล้ว` : "สำรวจแล้ว");
+    else if (lang === "it") parts.push(n ? `Esplorato ${n}` : "Esplorato");
+    else if (lang === "pl") parts.push(n ? `Przejrzano ${n}` : "Przejrzano");
+    else if (lang === "ar") parts.push(n ? `استكشف ${n}` : "تم الاستكشاف");
     else parts.push(n ? `Explored ${n}` : "Explored");
   }
   if (terminalCount > 0) {
@@ -3897,6 +3961,9 @@ function formatDesktopCompletedSummaryWeb(item) {
     else if (lang === "fr") parts.push(`${parts.length === 0 ? "A exécuté" : "a exécuté"} ${terminalCount === 1 ? "une commande" : "des commandes"}`);
     else if (lang === "id") parts.push(`${parts.length === 0 ? "Menjalankan" : "menjalankan"} perintah`);
     else if (lang === "th") parts.push("รันคำสั่งแล้ว");
+    else if (lang === "it") parts.push(`${parts.length === 0 ? "Eseguito" : "eseguito"} ${terminalCount === 1 ? "un comando" : "comandi"}`);
+    else if (lang === "pl") parts.push(`${parts.length === 0 ? "Uruchomiono" : "uruchomiono"} ${terminalCount === 1 ? "polecenie" : "polecenia"}`);
+    else if (lang === "ar") parts.push(terminalCount === 1 ? "نفّذ أمرًا" : "نفّذ أوامر");
     else parts.push(`${parts.length === 0 ? "Ran" : "ran"} ${terminalCount === 1 ? "command" : "commands"}`);
   }
   if (editCount > 0) {
@@ -3936,6 +4003,14 @@ function formatDesktopCompletedSummaryWeb(item) {
       parts.push(n ? `${v} ${n}` : `${v} file`);
     } else if (lang === "th") {
       parts.push(n ? `แก้ไข${n}แล้ว` : "แก้ไขไฟล์แล้ว");
+    } else if (lang === "it") {
+      const v = parts.length === 0 ? "Modificato" : "modificato";
+      parts.push(n ? `${v} ${n}` : `${v} file`);
+    } else if (lang === "pl") {
+      const v = parts.length === 0 ? "Edytowano" : "edytowano";
+      parts.push(n ? `${v} ${n}` : `${v} pliki`);
+    } else if (lang === "ar") {
+      parts.push(n ? `عدّل ${n}` : "عدّل ملفات");
     } else {
       const v = parts.length === 0 ? "Edited" : "edited";
       parts.push(n ? `${v} ${n}` : `${v} files`);
@@ -3943,7 +4018,7 @@ function formatDesktopCompletedSummaryWeb(item) {
   }
 
   if (parts.length > 0) {
-    return parts.join((lang === "zh" || lang === "zh-Hant") ? "、" : (lang === "ja" ? "・" : ", "));
+    return parts.join((lang === "zh" || lang === "zh-Hant") ? "、" : (lang === "ja" ? "・" : (lang === "ar" ? "، " : ", ")));
   }
   if (lang === "zh-Hant") return `已完成 ${toolSteps.length} 項操作`;
   if (lang === "zh") return `已完成 ${toolSteps.length} 项操作`;
@@ -3958,6 +4033,9 @@ function formatDesktopCompletedSummaryWeb(item) {
   if (lang === "fr") return toolSteps.length === 1 ? "1 action effectuée" : `${toolSteps.length} actions effectuées`;
   if (lang === "id") return `${toolSteps.length} tindakan selesai`;
   if (lang === "th") return `ดำเนินการครบ ${toolSteps.length} รายการ`;
+  if (lang === "it") return toolSteps.length === 1 ? "1 azione completata" : `${toolSteps.length} azioni completate`;
+  if (lang === "pl") return `Ukończono ${toolSteps.length} ${plPluralWeb(toolSteps.length, "akcję", "akcje", "akcji")}`;
+  if (lang === "ar") return arPluralWeb(toolSteps.length, "اكتمل 0 إجراء", "اكتمل إجراء واحد", "اكتمل إجراءان", `اكتملت ${toolSteps.length} إجراءات`, `اكتمل ${toolSteps.length} إجراءً`, `اكتمل ${toolSteps.length} إجراء`);
   return toolSteps.length === 1 ? "Completed 1 action" : `Completed ${toolSteps.length} actions`;
 }
 
@@ -4178,7 +4256,13 @@ function buildDesktopTimelineRow(item, s, idx, hasTools, lang, forceHydrateOpen 
                                                   ? `${s.numResults} hasil`
                                                   : (lang === "th"
                                                       ? `${s.numResults} ผลลัพธ์`
-                                                      : (s.numResults === 1 ? "1 result" : `${s.numResults} results`)))))))))))));
+                                                      : (lang === "it"
+                                                          ? (s.numResults === 1 ? "1 risultato" : `${s.numResults} risultati`)
+                                                          : (lang === "pl"
+                                                              ? `${s.numResults} ${plPluralWeb(s.numResults, "wynik", "wyniki", "wyników")}`
+                                                              : (lang === "ar"
+                                                                  ? arPluralWeb(s.numResults, "0 نتائج", "نتيجة واحدة", "نتيجتان", `${s.numResults} نتائج`, `${s.numResults} نتيجة`, `${s.numResults} نتيجة`)
+                                                                  : (s.numResults === 1 ? "1 result" : `${s.numResults} results`))))))))))))))));
     bodyParts += `<span class="desktop-results-pill">${escapeHtml(badge)}</span>`;
   }
   if (isError) {
@@ -4213,6 +4297,9 @@ function buildDesktopTimelineRow(item, s, idx, hasTools, lang, forceHydrateOpen 
             : lang === "fr" ? `… (${s.numLinesAbove} ${s.numLinesAbove === 1 ? "ligne masquée" : "lignes masquées"} au-dessus)`
             : lang === "id" ? `… (${s.numLinesAbove} baris di atas disembunyikan)`
             : lang === "th" ? `… (ซ่อน ${s.numLinesAbove} บรรทัดด้านบน)`
+            : lang === "it" ? `… (${s.numLinesAbove} ${s.numLinesAbove === 1 ? "riga nascosta" : "righe nascoste"} sopra)`
+            : lang === "pl" ? `… (ukryto ${s.numLinesAbove} ${plPluralWeb(s.numLinesAbove, "wiersz", "wiersze", "wierszy")} powyżej)`
+            : lang === "ar" ? `… (تم إخفاء ${arPluralWeb(s.numLinesAbove, "0 أسطر", "سطر واحد", "سطرين", `${s.numLinesAbove} أسطر`, `${s.numLinesAbove} سطرًا`, `${s.numLinesAbove} سطر`)} أعلاه)`
             : `… (${s.numLinesAbove} ${s.numLinesAbove === 1 ? "line" : "lines"} above hidden)`
         )}</div>`
       : "";
@@ -4459,11 +4546,19 @@ function groupSteps(steps, baseOffset = 0) {
             if (img.base64Data) mediaList.push(img.base64Data);
           }
         }
-        const isVoicePrompt = typeof userText === "string" && (
-          userText.includes("<talker_agent_context>") ||
-          userText.includes("</talker_agent_context>") ||
-          userText.includes("<voice_instructions>") ||
-          userText.includes("</voice_instructions>")
+        const isVoicePrompt = Boolean(
+          (Array.isArray(s.userInput?.tags) && s.userInput.tags.includes("voice_turn")) ||
+          (typeof userText === "string" && (
+            userText.includes("<talker_agent_context>") ||
+            userText.includes("</talker_agent_context>") ||
+            userText.includes("<voice_call_context>") ||
+            userText.includes("</voice_call_context>") ||
+            userText.includes("<voice_barge_in_context>") ||
+            userText.includes("</voice_barge_in_context>") ||
+            userText.includes("<voice_instructions>") ||
+            userText.includes("</voice_instructions>") ||
+            ((userText.includes("talker:") || userText.includes("voice:")) && (userText.includes("user:") || userText.includes("[202")))
+          ))
         );
         const isScheduledPrompt = sessionIsScheduled && !markedScheduledPrompt && !isVoicePrompt && Boolean(userText && userText.trim());
         if (isScheduledPrompt) markedScheduledPrompt = true;
@@ -4479,6 +4574,7 @@ function groupSteps(steps, baseOffset = 0) {
           media: mediaList,
           imageUrls: imageUrls,
           isScheduledTask: isScheduledPrompt,
+          isVoicePrompt: isVoicePrompt,
           timestamp: userTimestamp,
           step: s
         });
@@ -4561,6 +4657,31 @@ function groupSteps(steps, baseOffset = 0) {
           completedAt: completedTs,
           durationMs: durationMs > 0 ? durationMs : 0,
           isStreaming: Boolean(isStepActive && !completedTs),
+          step: s
+        });
+      }
+    } else if (type === "CORTEX_STEP_TYPE_NOTIFY_USER" && s.notifyUser) {
+      const notifyResp = cleanInternalSystemMessage((s.notifyUser.notificationContent || "").trim());
+      if (notifyResp) {
+        flushBatch();
+        pendingFocus = "";
+        pendingToolsStartedAt = "";
+        const completedTs = stepCompletedTimestampWeb(s);
+        const createdTs = stepCreatedTimestampWeb(s);
+        const agentTimestamp = completedTs || createdTs || (typeof s.timestamp === "string" ? s.timestamp.trim() : "");
+        const endDate = MgyMessageTime.parseDate(agentTimestamp);
+        if (endDate) turnAnchorMs = endDate.getTime();
+        items.push({
+          type: "agent",
+          id: `item-agent-${absIdx}`,
+          index: absIdx,
+          text: notifyResp,
+          thinking: "",
+          artifacts: s.artifacts ? [...s.artifacts] : [],
+          timestamp: agentTimestamp,
+          completedAt: completedTs,
+          durationMs: 0,
+          isStreaming: false,
           step: s
         });
       }
@@ -4757,7 +4878,11 @@ function getItemFingerprint(item, isRunning, isLastItem, isActivePlan = false) {
   if (item.type === "user") {
     const mediaLen = (item.media || []).length;
     const scKey = (item.slashCommands || []).map(c => c.name).join(",");
-    return `u:${item.text.length}:${item.text.slice(-10)}:m${mediaLen}:sc${scKey}:st${item.isScheduledTask ? 1 : 0}:ds${item.deliveryStatus || ""}:ts${item.timestamp || ""}:div${item._timeDivider || ""}`;
+    const vc = item.voiceChat;
+    const vcKey = vc
+      ? `vc:${vc.durationSec || 0}:${vc.summaryPending ? 1 : 0}:${(vc.summary || "").length}:${(vc.summaryPoints || []).length}:${(vc.lines || []).length}:${item.isLiveVoice ? 1 : 0}`
+      : (item.isVoicePrompt ? "vp:1" : "vp:0");
+    return `u:${(item.text || "").length}:${(item.text || "").slice(-10)}:m${mediaLen}:sc${scKey}:st${item.isScheduledTask ? 1 : 0}:${vcKey}:ds${item.deliveryStatus || ""}:ts${item.timestamp || ""}:div${item._timeDivider || ""}`;
   }
   if (item.type === "agent") {
     const thinkLen = (item.thinking || "").length;
@@ -5128,14 +5253,17 @@ function buildStepPlanCardHtml(plan, isActivePlan, isRunningNow = false) {
   const isFr = window.I18n?.isFr?.();
   const isId = window.I18n?.isId?.();
   const isTh = window.I18n?.isTh?.();
+  const isIt = window.I18n?.isIt?.();
+  const isPl = window.I18n?.isPl?.();
+  const isAr = window.I18n?.isAr?.();
   if (total > 0) {
-    parts.push((isZhHantLang || isZhHansLang) ? `${done}/${total} 步` : (isJapanese ? `${done}/${total} ステップ` : (isTurkish ? `${done}/${total} adım` : (isVietnamese ? `${done}/${total} bước` : (isKorean ? `${done}/${total}단계` : (isPtBR ? `${done}/${total} etapas` : (isRu ? `${done}/${total} шаг.` : (isEs ? `${done}/${total} pasos` : (isDe ? `${done}/${total} Schritte` : (isFr ? `${done}/${total} ${total === 1 ? "étape" : "étapes"}` : (isId ? `${done}/${total} langkah` : (isTh ? `${done}/${total} ขั้นตอน` : `${done}/${total} steps`))))))))))));
+    parts.push((isZhHantLang || isZhHansLang) ? `${done}/${total} 步` : (isJapanese ? `${done}/${total} ステップ` : (isTurkish ? `${done}/${total} adım` : (isVietnamese ? `${done}/${total} bước` : (isKorean ? `${done}/${total}단계` : (isPtBR ? `${done}/${total} etapas` : (isRu ? `${done}/${total} шаг.` : (isEs ? `${done}/${total} pasos` : (isDe ? `${done}/${total} Schritte` : (isFr ? `${done}/${total} ${total === 1 ? "étape" : "étapes"}` : (isId ? `${done}/${total} langkah` : (isTh ? `${done}/${total} ขั้นตอน` : (isIt ? `${done}/${total} ${total === 1 ? "passo" : "passi"}` : (isPl ? `${done}/${total} ${plPluralWeb(total, "krok", "kroki", "kroków")}` : (isAr ? `${done}/${total} ${arPluralWeb(total, "خطوة", "خطوة", "خطوتان", "خطوات", "خطوة", "خطوة")}` : `${done}/${total} steps`)))))))))))))));
   }
   if (failed > 0) {
-    parts.push(isZhHantLang ? `${failed} 失敗` : (isZhHansLang ? `${failed} 失败` : (isJapanese ? `${failed} 失敗` : (isTurkish ? `${failed} başarısız` : (isVietnamese ? `${failed} thất bại` : (isKorean ? `${failed} 실패` : (isPtBR ? `${failed} com falha` : (isRu ? `${failed} с ошибкой` : (isEs ? `${failed} fallidos` : (isDe ? `${failed} fehlgeschlagen` : (isFr ? `${failed} en échec` : (isId ? `${failed} gagal` : (isTh ? `ล้มเหลว ${failed}` : `${failed} failed`)))))))))))));
+    parts.push(isZhHantLang ? `${failed} 失敗` : (isZhHansLang ? `${failed} 失败` : (isJapanese ? `${failed} 失敗` : (isTurkish ? `${failed} başarısız` : (isVietnamese ? `${failed} thất bại` : (isKorean ? `${failed} 실패` : (isPtBR ? `${failed} com falha` : (isRu ? `${failed} с ошибкой` : (isEs ? `${failed} fallidos` : (isDe ? `${failed} fehlgeschlagen` : (isFr ? `${failed} en échec` : (isId ? `${failed} gagal` : (isTh ? `ล้มเหลว ${failed}` : (isIt ? `${failed} ${failed === 1 ? "fallito" : "falliti"}` : (isPl ? `${failed} ${plPluralWeb(failed, "nieudany", "nieudane", "nieudanych")}` : (isAr ? `${failed} فشل` : `${failed} failed`))))))))))))))));
   }
   if (skipped > 0) {
-    parts.push(isZhHantLang ? `${skipped} 略過` : (isZhHansLang ? `${skipped} 跳过` : (isJapanese ? `${skipped} スキップ` : (isTurkish ? `${skipped} atlandı` : (isVietnamese ? `${skipped} đã bỏ qua` : (isKorean ? `${skipped} 건너뜀` : (isPtBR ? `${skipped} puladas` : (isRu ? `${skipped} пропущено` : (isEs ? `${skipped} omitidos` : (isDe ? `${skipped} übersprungen` : (isFr ? `${skipped} ${skipped === 1 ? "passée" : "passées"}` : (isId ? `${skipped} dilewati` : (isTh ? `ข้าม ${skipped}` : `${skipped} skipped`)))))))))))));
+    parts.push(isZhHantLang ? `${skipped} 略過` : (isZhHansLang ? `${skipped} 跳过` : (isJapanese ? `${skipped} スキップ` : (isTurkish ? `${skipped} atlandı` : (isVietnamese ? `${skipped} đã bỏ qua` : (isKorean ? `${skipped} 건너뜀` : (isPtBR ? `${skipped} puladas` : (isRu ? `${skipped} пропущено` : (isEs ? `${skipped} omitidos` : (isDe ? `${skipped} übersprungen` : (isFr ? `${skipped} ${skipped === 1 ? "passée" : "passées"}` : (isId ? `${skipped} dilewati` : (isTh ? `ข้าม ${skipped}` : (isIt ? `${skipped} ${skipped === 1 ? "saltato" : "saltati"}` : (isPl ? `${skipped} ${plPluralWeb(skipped, "pominięty", "pominięte", "pominiętych")}` : (isAr ? `${skipped} تم تخطيه` : `${skipped} skipped`))))))))))))))));
   }
   const label = parts.join(" · ");
   const memKey = getStepPlanMemoryKey(typeof activeCascadeId !== "undefined" ? activeCascadeId : "", plan.anchorStepIndex);
@@ -5321,6 +5449,12 @@ function generateItemHtml(item, isRunning, isLastItem, isActivePlan = false) {
       : "";
     const railHtml = buildMessageTimeRailHtml(item);
     const actionsHtml = buildMessageActionsHtml("user");
+    const isVoiceBubble = Boolean(item.voiceChat || item.isVoicePrompt || isWebVoicePromptText(parsedUser.body));
+    if (isVoiceBubble) {
+      const voiceBubbleHtml = buildVoicePlanABubbleHtml(item, parsedUser.body);
+      const colHtml = `<div class="bubble-col"><div class="user-bubble-row">${deliveryHtml}${voiceBubbleHtml}</div>${actionsHtml}</div>`;
+      return `${dividerHtml}<div class="msg-swipe-stage"><div class="msg-swipe-content">${colHtml}</div>${railHtml}</div>`;
+    }
     if (item.isScheduledTask && parsedUser.body) {
       const schedLabel = typeof t === "function" ? t("定时任务") : "定时任务";
       const alarmSvg = '<svg class="scheduled-task-alarm-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2 2"></path><path d="M5 3 2 6"></path><path d="m22 6-3-3"></path><path d="M6.38 18.7 4 21"></path><path d="M17.64 18.67 20 21"></path></svg>';
@@ -5678,28 +5812,50 @@ function ensureKatexLoaded() {
   if (katexLazyLoadPromise) return katexLazyLoadPromise;
 
   katexLazyLoadPromise = new Promise((resolve) => {
-    if (!document.querySelector('link[data-mgy-katex-css="1"], link[href*="katex.min.css"]')) {
-      const link = document.createElement("link");
-      link.rel = "stylesheet";
-      link.href = "/js/vendor/katex/katex.min.css?v=1";
-      link.setAttribute("data-mgy-katex-css", "1");
-      document.head.appendChild(link);
+    let cssPromise = Promise.resolve(true);
+    const existingCss = document.querySelector('link[data-mgy-katex-css="1"], link[href*="katex.min.css"]');
+    if (!existingCss) {
+      cssPromise = new Promise((res) => {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = "/js/vendor/katex/katex.min.css?v=1";
+        link.setAttribute("data-mgy-katex-css", "1");
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          res(true);
+        };
+        link.onload = finish;
+        link.onerror = finish;
+        setTimeout(finish, 1500);
+        document.head.appendChild(link);
+      });
     }
     const loadScript = (src) => new Promise((res) => {
       const s = document.createElement("script");
       s.src = src;
       s.async = true;
       s.onload = () => res(true);
-      s.onerror = () => res(false);
+      s.onerror = () => {
+        try { s.remove(); } catch (_) {}
+        res(false);
+      };
       document.head.appendChild(s);
     });
-    loadScript("/js/vendor/katex/katex.min.js?v=1").then(async (ok) => {
+    const jsPromise = loadScript("/js/vendor/katex/katex.min.js?v=1").then(async (ok) => {
       if (!ok || !window.katex) {
+        return false;
+      }
+      await loadScript("/js/vendor/katex/mhchem.min.js?v=1");
+      return true;
+    });
+    Promise.all([jsPromise, cssPromise]).then(([jsOk]) => {
+      if (!jsOk) {
         katexLazyLoadPromise = null;
         resolve(false);
         return;
       }
-      await loadScript("/js/vendor/katex/mhchem.min.js?v=1");
       resolve(true);
     });
   }).then((loaded) => {
@@ -5890,7 +6046,8 @@ function renderMessages(steps, isRunning = false, options = null) {
     loadingEl.remove();
   }
 
-  if (!steps || steps.length === 0) {
+  const voiceItemsForSession = getVoiceChatItemsForCascade(activeCascadeId);
+  if ((!steps || steps.length === 0) && voiceItemsForSession.length === 0) {
     streamEl.innerHTML = '<div class="loading-state"><p>暂无消息</p></div>';
     invalidateStreamUserRowsCache(streamEl);
     updateContinueButton(false);
@@ -5905,13 +6062,13 @@ function renderMessages(steps, isRunning = false, options = null) {
     const prevCache = typeof getSessionStepsCache === "function" ? getSessionStepsCache(activeCascadeId) : null;
     setSessionStepsCache(activeCascadeId, {
       ...(prevCache && typeof prevCache === "object" ? prevCache : {}),
-      steps,
+      steps: steps || [],
       isRunning,
       stepsOffset: baseStepsOffset,
     });
   }
 
-  const items = groupSteps(steps, baseStepsOffset);
+  const items = mergeVoiceItemsIntoWebRenderItems(groupSteps(steps || [], baseStepsOffset), voiceItemsForSession);
   if (activeCascadeId && pendingOptimisticSendsByCascade.has(activeCascadeId)) {
     const pending = pendingOptimisticSendsByCascade.get(activeCascadeId);
     const expired = !pending || (Date.now() - (pending.sentAt || 0) > PENDING_OPTIMISTIC_TTL_MS);
@@ -6203,6 +6360,7 @@ function renderMessages(steps, isRunning = false, options = null) {
           } else {
             const wasOpen = existingEl.querySelector(":scope > details")?.open ?? existingEl.querySelector("details")?.open;
             const wasScheduledExpanded = existingEl.querySelector(".scheduled-task-bubble")?.classList.contains("expanded") === true;
+            const wasVoiceExpanded = existingEl.querySelector(".voice-call-bubble")?.classList.contains("expanded") === true;
             const openKeys = new Set();
             const prevStepKeys = new Set();
             existingEl.querySelectorAll("details[data-step-key], [data-step-key]").forEach(d => {
@@ -6228,6 +6386,13 @@ function renderMessages(steps, isRunning = false, options = null) {
               if (newSched) {
                 newSched.classList.add("expanded");
                 newSched.setAttribute("aria-expanded", "true");
+              }
+            }
+            if (wasVoiceExpanded) {
+              const newVoice = existingEl.querySelector(".voice-call-bubble");
+              if (newVoice) {
+                newVoice.classList.add("expanded");
+                newVoice.setAttribute("aria-expanded", "true");
               }
             }
             if (wasOpen) {
@@ -7197,6 +7362,9 @@ const LocalQueueManager = {
         case "fr": return { img: "Image", vid: "Vidéo", aud: "Audio", doc: "Document", sep: ", " };
         case "id": return { img: "Gambar", vid: "Video", aud: "Audio", doc: "Dokumen", sep: ", " };
         case "th": return { img: "รูปภาพ", vid: "วิดีโอ", aud: "เสียง", doc: "เอกสาร", sep: ", " };
+        case "it": return { img: "Immagine", vid: "Video", aud: "Audio", doc: "Documento", sep: ", " };
+        case "pl": return { img: "Obraz", vid: "Wideo", aud: "Audio", doc: "Dokument", sep: ", " };
+        case "ar": return { img: "صورة", vid: "فيديو", aud: "صوت", doc: "مستند", sep: "، " };
         default: return { img: "图片", vid: "视频", aud: "音频", doc: "文档", sep: "、" };
       }
     })();
@@ -8099,6 +8267,87 @@ function getVoiceTroubleshootPrompt() {
       "- ตรวจสอบให้แน่ใจว่าเสียงกลับมาใช้งานได้หลังแก้ไข"
     ].join("\n");
   }
+  if (lang === "it") {
+    return [
+      "[Attività] Diagnostica perché la voce in tempo reale (Gemini Live) non si connette o si interrompe su questo computer.",
+      "",
+      "[Sintomi]",
+      "- La chiamata vocale non riesce a connettersi o si interrompe all'improvviso (es. \"Couldn't connect / Try again\").",
+      "",
+      "[Controlli (in ordine)]",
+      "1. Accesso e OAuth Scope:",
+      "   - Verifica che il token OAuth corrente includa tutti i permessi vocali richiesti; le sessioni precedenti potrebbero non averli.",
+      "   - Se serve una nuova autorizzazione, chiudi del tutto Antigravity, rinomina o sposta il file `jetski-standalone-oauth-token`, poi riapri e accedi nuovamente.",
+      "2. Rete, firewall, VPN e streaming gRPC:",
+      "   - La voce in tempo reale richiede streaming bidirezionale persistente HTTP/2 / gRPC verso `*.googleapis.com`.",
+      "   - Controlla se rete, VPN, firewall o proxy bloccano o interrompono le connessioni HTTP/2 / gRPC.",
+      "   - Cerca nei log errori di timeout o stream come `context canceled while waiting for connections`.",
+      "3. Microfono di sistema:",
+      "   - Verifica che il client desktop abbia il permesso del microfono e che il dispositivo di ingresso predefinito sia attivo e disponibile.",
+      "4. Percorso Gateway locale:",
+      "   - Controlla il relay WebSocket `/voice/ws` del Gateway locale e i log `mgy` per errori upstream.",
+      "   - Se `/voice/ws` restituisce HTTP 404, il relay vocale in tempo reale è disattivato su questo backend (es. `agy remote-control serve`).",
+      "",
+      "[Requisiti della risposta]",
+      "- Indica prima la causa principale con prove concrete (log o output dei comandi), poi i passaggi di risoluzione.",
+      "- Applica direttamente le correzioni sicure; avvisa prima di modificare impostazioni, riavviare servizi o richiedere un nuovo accesso.",
+      "- Conferma al termine che la voce torni a funzionare normalmente."
+    ].join("\n");
+  }
+  if (lang === "pl") {
+    return [
+      "[Zadanie] Zdiagnozuj, dlaczego głos w czasie rzeczywistym (Gemini Live) nie łączy się lub niespodziewanie rozłącza na tym komputerze.",
+      "",
+      "[Objawy]",
+      "- Połączenie głosowe nie może się nawiązać albo nagle się zrywa (np. \"Couldn't connect / Try again\").",
+      "",
+      "[Kroki sprawdzania (po kolei)]",
+      "1. Logowanie i OAuth Scope:",
+      "   - Sprawdź, czy bieżący token OAuth zawiera wszystkie wymagane uprawnienia głosowe; starsze sesje mogą ich nie mieć.",
+      "   - Jeśli potrzebna jest ponowna autoryzacja, zamknij całkowicie Antigravity, zmień nazwę lub przenieś plik `jetski-standalone-oauth-token`, a następnie otwórz aplikację i zaloguj się ponownie.",
+      "2. Sieć, zapora, VPN i strumieniowanie gRPC:",
+      "   - Głos w czasie rzeczywistym wymaga stałego dwukierunkowego strumienia HTTP/2 / gRPC do `*.googleapis.com`.",
+      "   - Sprawdź, czy sieć, VPN, zapora lub proxy nie blokują ani nie zrywają połączeń HTTP/2 / gRPC.",
+      "   - Przejrzyj logi pod kątem błędów limitu czasu lub strumienia, takich jak `context canceled while waiting for connections`.",
+      "3. Mikrofon systemowy:",
+      "   - Sprawdź, czy klient desktopowy ma przyznane uprawnienia do mikrofonu oraz czy domyślne urządzenie wejściowe jest aktywne i nieużywane przez inną aplikację.",
+      "4. Połączenie z lokalnym Gateway:",
+      "   - Sprawdź przekaźnik WebSocket `/voice/ws` lokalnego Gateway oraz logi `mgy` pod kątem błędów upstream.",
+      "   - Jeśli `/voice/ws` zwraca HTTP 404, przekaźnik głosowy w czasie rzeczywistym jest wyłączony na tym backendzie (np. `agy remote-control serve`).",
+      "",
+      "[Wymagania dotyczące odpowiedzi]",
+      "- Najpierw podaj główną przyczynę wraz z konkretnymi dowodami (logi lub wynik poleceń), a następnie kroki naprawy.",
+      "- Bezpieczne poprawki zastosuj od razu; ostrzeż przed zmianą ustawień, restartem usług lub wymuszeniem ponownego logowania.",
+      "- Na końcu potwierdź, że połączenie głosowe znowu działa prawidłowo."
+    ].join("\n");
+  }
+  if (lang === "ar") {
+    return [
+      "[المهمة] شخّص سبب تعذر اتصال الصوت الفوري (Gemini Live) أو انقطاعه المفاجئ على هذا الجهاز.",
+      "",
+      "[الأعراض]",
+      "- تعذر إنشاء المكالمة الصوتية أو انقطاعها فجأة (مثل \"Couldn't connect / Try again\").",
+      "",
+      "[خطوات الفحص (بالترتيب)]",
+      "1. تسجيل الدخول ونطاق OAuth Scope:",
+      "   - تحقق من أن رمز OAuth الحالي يتضمن جميع أذونات الصوت المطلوبة؛ قد تفتقر الجلسات القديمة إليها.",
+      "   - إذا لزم تجديد التفويض، أغلق Antigravity بالكامل ثم أعد تسمية أو نقل ملف `jetski-standalone-oauth-token`، ثم أعد التشغيل وسجّل الدخول مجددًا.",
+      "2. الشبكة وجدار الحماية وVPN وبث gRPC:",
+      "   - يتطلب الصوت الفوري بث HTTP/2 / gRPC ثنائي الاتجاه ومستمر إلى `*.googleapis.com`.",
+      "   - تحقق مما إذا كانت الشبكة أو VPN أو جدار الحماية أو الوكيل يقطع اتصالات HTTP/2 / gRPC.",
+      "   - افحص السجلات بحثًا عن أخطاء المهلة أو البث مثل `context canceled while waiting for connections`.",
+      "3. ميكروفون النظام:",
+      "   - تأكد من منح تطبيق سطح المكتب إذن الميكروفون وأن جهاز الإدخال الافتراضي نشط وغير مستخدم من تطبيق آخر.",
+      "4. مسار Gateway المحلي:",
+      "   - افحص WebSocket Relay `/voice/ws` في Gateway المحلي وسجلات `mgy` بحثًا عن أخطاء الخادم الأعلى.",
+      "   - إذا أعاد `/voice/ws` رمز HTTP 404، فإن مرحّل الصوت الفوري معطّل على هذه الواجهة الخلفية (مثل `agy remote-control serve`).",
+      "",
+      "[متطلبات الرد]",
+      "- اذكر السبب الجذري أولًا مع أدلة ملموسة (السجلات أو مخرجات الأوامر)، ثم خطوات الحل.",
+      "- طبّق الإصلاحات الآمنة مباشرة؛ نبّه قبل تعديل الإعدادات أو إعادة تشغيل الخدمات أو طلب تسجيل دخول جديد.",
+      "- أكّد في النهاية عودة الصوت الفوري للعمل بشكل طبيعي."
+    ].join("\n");
+  }
   return [
     "[Task] Diagnose why real-time voice (Gemini Live) cannot connect or was unexpectedly interrupted on this computer.",
     "",
@@ -8306,6 +8555,15 @@ const WebVoiceCallManager = {
     this.isSpeakerMuted = false;
     this.isAgentSpeaking = false;
     this.startedAt = Date.now();
+    this.activeCallCascadeId = targetCascadeId || "";
+    this.liveSessionLines = [];
+    this._lastLineAt = 0;
+    if (this._lastEndedClearTimer) {
+      clearTimeout(this._lastEndedClearTimer);
+      this._lastEndedClearTimer = null;
+    }
+    this.lastEndedCascadeId = "";
+    this.lastEndedVoiceChat = null;
     this.setupAudioContext();
     this.renderCard();
     updateChatControls(isCascadeRunning(activeCascadeId), null, false);
@@ -8394,11 +8652,40 @@ const WebVoiceCallManager = {
   },
 
   endCall() {
+    const wasInCall = Boolean(this.isInCall);
+    const endedCid = this.activeCallCascadeId || activeCascadeId || "";
+    const endedLines = Array.isArray(this.liveSessionLines) ? this.liveSessionLines.slice() : [];
+    const endedStartedAt = this.startedAt || 0;
+    const endedDurationSec = endedStartedAt > 0 ? Math.max(1, Math.round((Date.now() - endedStartedAt) / 1000)) : 0;
+
     this._callSeq = (this._callSeq || 0) + 1;
     this.isStarting = false;
     this.isInCall = false;
     this.callState = "idle";
     this.isAgentSpeaking = false;
+    this.activeCallCascadeId = "";
+    this.liveSessionLines = [];
+    this._lastLineAt = 0;
+
+    if (wasInCall && endedCid && endedLines.length > 0) {
+      this.lastEndedCascadeId = endedCid;
+      this.lastEndedVoiceChat = {
+        startedAt: endedStartedAt > 0 ? new Date(endedStartedAt).toISOString() : "",
+        stoppedAt: new Date().toISOString(),
+        durationSec: endedDurationSec,
+        summary: "",
+        summaryPoints: [],
+        summaryPending: true,
+        lines: endedLines,
+      };
+      if (this._lastEndedClearTimer) clearTimeout(this._lastEndedClearTimer);
+      this._lastEndedClearTimer = setTimeout(() => {
+        this.lastEndedCascadeId = "";
+        this.lastEndedVoiceChat = null;
+        rerenderCurrentWebVoiceView();
+      }, 25000);
+    }
+
     if (this.durationTimer) {
       clearInterval(this.durationTimer);
       this.durationTimer = null;
@@ -8426,6 +8713,18 @@ const WebVoiceCallManager = {
     const subRow = document.getElementById("voice-live-subtitle-row");
     if (subRow) subRow.classList.add("hidden");
     updateChatControls(isCascadeRunning(activeCascadeId), null, false);
+
+    if (wasInCall && endedCid) {
+      rerenderCurrentWebVoiceView();
+      if (activeCascadeId === endedCid) {
+        connectStreamWs(endedCid, { forceFresh: true });
+        setTimeout(() => {
+          if (activeCascadeId === endedCid) {
+            connectStreamWs(endedCid, { forceFresh: true });
+          }
+        }, 1800);
+      }
+    }
   },
 
   cleanupMedia() {
@@ -8652,6 +8951,7 @@ const WebVoiceCallManager = {
     const st = { offset: 0 };
     let stateVal = 0;
     let failureReason = 0;
+    let returnedCascadeId = "";
     while (st.offset < sub.length) {
       const tag = this.readVarint(sub, st);
       if (tag === null) break;
@@ -8663,13 +8963,27 @@ const WebVoiceCallManager = {
         else if (f === 2) failureReason = v;
       } else if (wt === 2) {
         const len = this.readVarint(sub, st);
-        st.offset += (len || 0);
+        if (len === null || st.offset + len > sub.length) break;
+        if (f === 6) {
+          returnedCascadeId = new TextDecoder().decode(sub.subarray(st.offset, st.offset + len)).trim();
+        }
+        st.offset += len;
       } else if (wt === 1) {
         st.offset += 8;
       } else if (wt === 5) {
         st.offset += 4;
       } else {
         break;
+      }
+    }
+    if (returnedCascadeId && returnedCascadeId !== this.activeCallCascadeId) {
+      this.activeCallCascadeId = returnedCascadeId;
+      if (activeCascadeId !== returnedCascadeId) {
+        if (typeof activeDraftSession !== "undefined") activeDraftSession = null;
+        activeCascadeId = returnedCascadeId;
+        window.history.replaceState({}, document.title, `#c=${returnedCascadeId}`);
+        window.Phase3?.onConversationChanged?.(returnedCascadeId, false);
+        connectStreamWs(returnedCascadeId, { forceFresh: true });
       }
     }
     if (stateVal === 1 || stateVal === 2) {
@@ -8721,18 +9035,96 @@ const WebVoiceCallManager = {
   },
 
   showSubtitle(text, role) {
+    const cleanText = String(text || "").trim();
+    if (cleanText) {
+      this.appendLiveSessionLine(cleanText, role);
+    }
     const row = document.getElementById("voice-live-subtitle-row");
     const badge = document.getElementById("voice-subtitle-badge");
     const textEl = document.getElementById("voice-subtitle-text");
     if (!row || !badge || !textEl) return;
     badge.textContent = role === "ai" ? "AI" : "我";
     badge.classList.toggle("ai", role === "ai");
-    textEl.textContent = text;
+    textEl.textContent = cleanText;
     row.classList.remove("hidden");
     if (this.subtitleTimer) clearTimeout(this.subtitleTimer);
     this.subtitleTimer = setTimeout(() => {
       row.classList.add("hidden");
     }, 3200);
+  },
+
+  appendLiveSessionLine(text, role) {
+    const roleKey = role === "ai" ? "ai" : "user";
+    const now = Date.now();
+    const iso = new Date(now).toISOString();
+    if (!Array.isArray(this.liveSessionLines)) this.liveSessionLines = [];
+    const last = this.liveSessionLines[this.liveSessionLines.length - 1];
+    if (last && last.role === roleKey) {
+      if (last.text === text) {
+        this._lastLineAt = now;
+        return;
+      }
+      if (text.startsWith(last.text) || last.text.startsWith(text)) {
+        last.text = text.length >= last.text.length ? text : last.text;
+        this._lastLineAt = now;
+        rerenderCurrentWebVoiceView();
+        return;
+      }
+      if (this._lastLineAt && (now - this._lastLineAt) < 4000 && (last.text.length + text.length) < 420) {
+        last.text = `${last.text} ${text}`.trim();
+        this._lastLineAt = now;
+        rerenderCurrentWebVoiceView();
+        return;
+      }
+    }
+    this.liveSessionLines.push({ role: roleKey, text, time: iso });
+    if (this.liveSessionLines.length > 120) {
+      this.liveSessionLines = this.liveSessionLines.slice(-120);
+    }
+    this._lastLineAt = now;
+    rerenderCurrentWebVoiceView();
+  },
+
+  getPendingVoiceBubbleItem(cascadeId, serverVoiceItems = []) {
+    if (!cascadeId) return null;
+    if (this.isInCall && this.activeCallCascadeId === cascadeId && Array.isArray(this.liveSessionLines) && this.liveSessionLines.length > 0) {
+      const durSec = this.startedAt ? Math.max(0, Math.round((Date.now() - this.startedAt) / 1000)) : 0;
+      const startedIso = this.startedAt ? new Date(this.startedAt).toISOString() : "";
+      return {
+        type: "user",
+        id: "voice-chat-live",
+        text: "",
+        timestamp: startedIso,
+        isLiveVoice: true,
+        voiceChat: {
+          startedAt: startedIso,
+          stoppedAt: "",
+          durationSec: durSec,
+          summary: "",
+          summaryPoints: [],
+          summaryPending: false,
+          lines: this.liveSessionLines.slice(),
+        },
+      };
+    }
+    if (!this.isInCall && this.lastEndedCascadeId === cascadeId && this.lastEndedVoiceChat) {
+      const endedMs = Date.parse(this.lastEndedVoiceChat.startedAt || "");
+      const covered = serverVoiceItems.some(it => {
+        const sMs = Date.parse(it?.voiceChat?.startedAt || it?.timestamp || "");
+        if (!Number.isFinite(endedMs) || !Number.isFinite(sMs)) return true;
+        return Math.abs(sMs - endedMs) <= 45000;
+      });
+      if (covered) return null;
+      return {
+        type: "user",
+        id: "voice-chat-live-ended",
+        text: "",
+        timestamp: this.lastEndedVoiceChat.startedAt || "",
+        isLiveVoice: false,
+        voiceChat: this.lastEndedVoiceChat,
+      };
+    }
+    return null;
   },
 
   pushWaveLevel(level) {
@@ -8888,6 +9280,20 @@ function formatCacheNoticeWeb(diag, meter) {
     if (lang === "th") {
       return `⚠ พลาดแคชต่อเนื่อง ${streak} ครั้ง (อินพุตไม่ใช้แคช ${uncached}) อาจทำให้โควตารายสัปดาห์หมดเร็วขึ้น แนะนำให้บีบอัดบริบทหรือเริ่มแชทใหม่`;
     }
+    if (lang === "it") {
+      const miss = streak === 1 ? "cache miss consecutivo" : "cache miss consecutivi";
+      const verb = streak === 1 ? "può" : "possono";
+      return `⚠ ${streak} ${miss} (${uncached} di input non in cache) ${verb} consumare più rapidamente la quota settimanale. Valuta di compattare o aprire una nuova chat.`;
+    }
+    if (lang === "pl") {
+      const miss = plPluralWeb(streak, "nietrafienie", "nietrafienia", "nietrafień");
+      const verb = streak === 1 ? "może" : "mogą";
+      return `⚠ ${streak} ${miss} cache z rzędu (${uncached} wejścia bez cache) ${verb} szybciej zużywać limit tygodniowy. Rozważ kompresję lub nowy czat.`;
+    }
+    if (lang === "ar") {
+      const missLabel = arPluralWeb(streak, "0 إخفاقات Cache", "إخفاق Cache واحد", "إخفاقان متتاليان في Cache", `${streak} إخفاقات Cache متتالية`, `${streak} إخفاق Cache متتاليًا`, `${streak} إخفاق Cache متتالٍ`);
+      return `⚠ ${missLabel} (${uncached} مدخلات دون Cache) قد تستنزف الحصة الأسبوعية أسرع. فكّر في ضغط السياق أو بدء محادثة جديدة.`;
+    }
     if (lang === "ja") {
       return `⚠ 直近 ${streak} ステップ連続でキャッシュ未命中（再計算 ${uncached}）。週間クォータを急消費する恐れがあります。圧縮または新規チャットをおすすめします。`;
     }
@@ -8924,7 +9330,13 @@ function formatCacheNoticeWeb(diag, meter) {
                           ? mins < 60 ? `${mins} mnt` : rem === 0 ? `${h} jam` : `${h} jam ${rem} mnt`
                           : lang === "th"
                             ? mins < 60 ? `${mins} นาที` : rem === 0 ? `${h} ชม.` : `${h} ชม. ${rem} นาที`
-                            : lang === "ja"
+                            : lang === "it"
+                              ? mins < 60 ? `${mins} min` : rem === 0 ? `${h} h` : `${h} h ${rem} min`
+                              : lang === "pl"
+                                ? mins < 60 ? `${mins} min` : rem === 0 ? `${h} godz.` : `${h} godz. ${rem} min`
+                                : lang === "ar"
+                                  ? mins < 60 ? `${mins} د` : rem === 0 ? `${h} س` : `${h} س ${rem} د`
+                                  : lang === "ja"
                   ? mins < 60 ? `${mins} 分` : rem === 0 ? `${h} 時間` : `${h} 時間 ${rem} 分`
                   : lang === "zh-Hant"
                     ? mins < 60 ? `${mins} 分鐘` : rem === 0 ? `${h} 小時` : `${h} 小時 ${rem} 分鐘`
@@ -8962,6 +9374,15 @@ function formatCacheNoticeWeb(diag, meter) {
     }
     if (lang === "th") {
       return `❄ ไม่ได้ใช้งานมา ${idleText} — แคชพรอมต์สำหรับบริบท ~${usedText} อาจหมดอายุแล้ว การคุยต่ออาจคำนวณอินพุตทั้งหมดใหม่ แนะนำให้บีบอัดหรือเริ่มแชทใหม่`;
+    }
+    if (lang === "it") {
+      return `❄ Inattivo da ${idleText} — la cache del prompt per ~${usedText} di contesto potrebbe essere scaduta. Continuare potrebbe ricalcolare l'intero input; valuta di compattare o aprire una nuova chat.`;
+    }
+    if (lang === "pl") {
+      return `❄ Bezczynność przez ${idleText} — cache promptu dla kontekstu ~${usedText} mógł wygasnąć. Kontynuacja może przeliczyć całe wejście; rozważ kompresję lub nowy czat.`;
+    }
+    if (lang === "ar") {
+      return `❄ خامل منذ ${idleText} — قد تكون ذاكرة Cache لسياق ~${usedText} قد انتهت. قد تؤدي المتابعة لإعادة احتساب كامل المدخلات؛ فكّر في الضغط أو بدء محادثة جديدة.`;
     }
     if (lang === "ja") {
       return `❄ ${idleText} 間アイドル状態です。約 ${usedText} のキャッシュが失効している可能性があります。このまま続行すると入力を再計算するため、圧縮または新規チャットをおすすめします。`;
@@ -9008,6 +9429,15 @@ function formatCacheNoticeWeb(diag, meter) {
     if (lang === "th") {
       return `⚠ หน้าต่างบริบทใกล้เต็มแล้ว (${pctInt}%) — ระบบอาจบีบอัดอัตโนมัติหรือตัดข้อความได้ทุกเมื่อ แนะนำให้บีบอัดตอนนี้หรือเริ่มแชทใหม่`;
     }
+    if (lang === "it") {
+      return `⚠ La finestra di contesto è quasi piena (${pctInt}%) — la compattazione automatica o il troncamento può attivarsi in qualsiasi momento. Valuta di compattare ora o aprire una nuova chat.`;
+    }
+    if (lang === "pl") {
+      return `⚠ Okno kontekstu jest prawie pełne (${pctInt}%) — automatyczna kompresja lub przycięcie może uruchomić się w każdej chwili. Rozważ kompresję teraz lub nowy czat.`;
+    }
+    if (lang === "ar") {
+      return `⚠ نافذة السياق شبه ممتلئة (${pctInt}%) — قد يبدأ الضغط التلقائي أو الاقتطاع في أي لحظة. يُنصح بالضغط الآن أو بدء محادثة جديدة.`;
+    }
     if (lang === "ja") {
       return `⚠ コンテキスト上限間近（${pctInt}%）です。自動圧縮や切り詰めが発生する恐れがあるため、今すぐ圧縮するか新規チャットをおすすめします。`;
     }
@@ -9049,6 +9479,15 @@ function formatCacheNoticeWeb(diag, meter) {
     }
     if (lang === "th") {
       return `ℹ บริบทใช้ไป ${pctInt}% ใกล้ถึงเกณฑ์บีบอัดอัตโนมัติ การบีบอัดก่อนเริ่มขั้นตอนยาวถัดไปจะช่วยลดการคำนวณอินพุตซ้ำ`;
+    }
+    if (lang === "it") {
+      return `ℹ Il contesto è al ${pctInt}%, vicino alla compattazione automatica. Compattare prima del prossimo passaggio lungo aiuta a evitare costi di input ridondanti.`;
+    }
+    if (lang === "pl") {
+      return `ℹ Kontekst wynosi ${pctInt}% i zbliża się do automatycznej kompresji. Kompresja przed kolejnym długim krokiem pomaga uniknąć nadmiarowego zużycia wejścia.`;
+    }
+    if (lang === "ar") {
+      return `ℹ السياق عند ${pctInt}% ويقترب من الضغط التلقائي. يساعد الضغط قبل الخطوة الطويلة التالية على تجنّب تكلفة الإدخال المتكرر.`;
     }
     if (lang === "ja") {
       return `ℹ コンテキスト使用率が ${pctInt}% に達し、自動圧縮のしきい値に近づいています。長い作業の前に圧縮すると再入力コストを抑えられます。`;
@@ -9095,6 +9534,15 @@ function formatSessionTotalsHeaderWeb(steps) {
   }
   if (lang === "th") {
     return steps > 0 ? `รวมทั้งเซสชัน · ${steps} ขั้นตอน` : "รวมทั้งเซสชัน";
+  }
+  if (lang === "it") {
+    return steps > 0 ? `Totale sessione · ${steps} ${steps === 1 ? "passaggio" : "passaggi"}` : "Totale sessione";
+  }
+  if (lang === "pl") {
+    return steps > 0 ? `Łącznie w sesji · ${steps} ${plPluralWeb(steps, "krok", "kroki", "kroków")}` : "Łącznie w sesji";
+  }
+  if (lang === "ar") {
+    return steps > 0 ? `إجمالي الجلسة · ${arPluralWeb(steps, "0 خطوات", "خطوة واحدة", "خطوتان", `${steps} خطوات`, `${steps} خطوة`, `${steps} خطوة`)}` : "إجمالي الجلسة";
   }
   if (lang === "ja") {
     return steps > 0 ? `セッション累計 · ${steps} ステップ` : "セッション累計";
@@ -9227,9 +9675,10 @@ function renderAuditSheetContent(meter) {
   const thinkEl = document.getElementById("audit-thinking-tokens");
   const noticeEl = document.getElementById("audit-cache-notice");
 
+  const fmtMeterInt = (v) => (window.I18n?.isAr?.() ? Number(v || 0).toLocaleString("ar-u-nu-latn") : Number(v || 0).toLocaleString());
   const diag = getContextCacheDiagnostics(meter, currentContextIsRunning, currentContextHasPending);
   const pct = Math.min(Math.max(meter.percentage || 0, 0), 100);
-  if (usedEl) usedEl.textContent = (meter.usedTokens || 0).toLocaleString();
+  if (usedEl) usedEl.textContent = fmtMeterInt(meter.usedTokens || 0);
   if (maxEl) maxEl.textContent = meter.maxTokens >= 1000 ? `${Math.round(meter.maxTokens / 1000)}k` : String(meter.maxTokens || 200000);
   if (fillEl) {
     fillEl.style.width = `${pct}%`;
@@ -9244,15 +9693,15 @@ function renderAuditSheetContent(meter) {
   if (tpsEl) tpsEl.textContent = meter.tokensPerSecond > 0 ? meter.tokensPerSecond.toFixed(1) : "--";
   if (durEl) durEl.textContent = meter.streamingDurationSec > 0 ? meter.streamingDurationSec.toFixed(2) : "--";
 
-  if (inpEl) inpEl.textContent = (meter.inputTokens || 0).toLocaleString();
+  if (inpEl) inpEl.textContent = fmtMeterInt(meter.inputTokens || 0);
   if (capEl) {
-    const baseText = (meter.cacheReadTokens || 0).toLocaleString();
+    const baseText = fmtMeterInt(meter.cacheReadTokens || 0);
     capEl.textContent = diag.hitRate !== null ? `${baseText} (${Math.round(diag.hitRate)}%)` : baseText;
     const lowHit = diag.isMissStreak || (diag.hitRate !== null && (Number(meter.usedTokens) || 0) >= 24000 && diag.hitRate < 20);
     capEl.classList.toggle("audit-val-warn", lowHit);
   }
-  if (outEl) outEl.textContent = (meter.outputTokens || 0).toLocaleString();
-  if (thinkEl) thinkEl.textContent = (meter.thinkingTokens || 0).toLocaleString();
+  if (outEl) outEl.textContent = fmtMeterInt(meter.outputTokens || 0);
+  if (thinkEl) thinkEl.textContent = fmtMeterInt(meter.thinkingTokens || 0);
 
   const sessionSection = document.getElementById("audit-session-section");
   if (sessionSection) {
@@ -9281,7 +9730,7 @@ function renderAuditSheetContent(meter) {
           costEl.classList.add("hidden");
         }
       }
-      if (sInpEl) sInpEl.textContent = sessInp.toLocaleString();
+      if (sInpEl) sInpEl.textContent = fmtMeterInt(sessInp);
       if (sCacheEl) {
         let sessHitRate = null;
         if (typeof meter.sessionCacheHitRate === "number" && Number.isFinite(meter.sessionCacheHitRate)) {
@@ -9289,11 +9738,11 @@ function renderAuditSheetContent(meter) {
         } else if (sessInp + sessCache > 0) {
           sessHitRate = (sessCache / (sessInp + sessCache)) * 100;
         }
-        const baseText = sessCache.toLocaleString();
+        const baseText = fmtMeterInt(sessCache);
         sCacheEl.textContent = sessHitRate !== null ? `${baseText} (${Math.round(sessHitRate)}%)` : baseText;
       }
-      if (sOutEl) sOutEl.textContent = sessOut.toLocaleString();
-      if (sThinkEl) sThinkEl.textContent = sessThink.toLocaleString();
+      if (sOutEl) sOutEl.textContent = fmtMeterInt(sessOut);
+      if (sThinkEl) sThinkEl.textContent = fmtMeterInt(sessThink);
       const splitWrap = document.getElementById("audit-subagent-split");
       if (splitWrap) {
         const subCount = Number(meter.subagentCount) || 0;
@@ -9336,7 +9785,13 @@ function renderAuditSheetContent(meter) {
                                 ? (mainSteps > 0 ? `Chat utama (${mainSteps} langkah)` : "Chat utama")
                                 : lang === "th"
                                   ? (mainSteps > 0 ? `แชทหลัก (${mainSteps} ขั้นตอน)` : "แชทหลัก")
-                                  : lang === "ja"
+                                  : lang === "it"
+                                    ? (mainSteps > 0 ? `Chat principale (${mainSteps} ${mainSteps === 1 ? "passaggio" : "passaggi"})` : "Chat principale")
+                                    : lang === "pl"
+                                      ? (mainSteps > 0 ? `Główny czat (${mainSteps} ${plPluralWeb(mainSteps, "krok", "kroki", "kroków")})` : "Główny czat")
+                                      : lang === "ar"
+                                        ? (mainSteps > 0 ? `المحادثة الرئيسية (${arPluralWeb(mainSteps, "0 خطوات", "خطوة واحدة", "خطوتان", `${mainSteps} خطوات`, `${mainSteps} خطوة`, `${mainSteps} خطوة`)})` : "المحادثة الرئيسية")
+                                        : lang === "ja"
                         ? (mainSteps > 0 ? `メイン会話 (${mainSteps} ステップ)` : "メイン会話")
                         : lang === "zh-Hant"
                           ? (mainSteps > 0 ? `主對話（${mainSteps} 步）` : "主對話")
@@ -9365,17 +9820,24 @@ function renderAuditSheetContent(meter) {
                                 ? (subSteps > 0 ? `Sub-agen ×${nSub} (${subSteps} langkah)` : `Sub-agen ×${nSub}`)
                                 : lang === "th"
                                   ? (subSteps > 0 ? `ซับเอเจนต์ ×${nSub} (${subSteps} ขั้นตอน)` : `ซับเอเจนต์ ×${nSub}`)
-                                  : lang === "ja"
+                                  : lang === "it"
+                                    ? (subSteps > 0 ? `Sub-agenti ×${nSub} (${subSteps} ${subSteps === 1 ? "passaggio" : "passaggi"})` : `Sub-agenti ×${nSub}`)
+                                    : lang === "pl"
+                                      ? (subSteps > 0 ? `Subagenci ×${nSub} (${subSteps} ${plPluralWeb(subSteps, "krok", "kroki", "kroków")})` : `Subagenci ×${nSub}`)
+                                      : lang === "ar"
+                                        ? (subSteps > 0 ? `الوكلاء الفرعيون ×${nSub} (${arPluralWeb(subSteps, "0 خطوات", "خطوة واحدة", "خطوتان", `${subSteps} خطوات`, `${subSteps} خطوة`, `${subSteps} خطوة`)})` : `الوكلاء الفرعيون ×${nSub}`)
+                                        : lang === "ja"
                         ? (subSteps > 0 ? `サブエージェント ×${nSub} (${subSteps} ステップ)` : `サブエージェント ×${nSub}`)
                         : lang === "zh-Hant"
                           ? (subSteps > 0 ? `子代理 ×${nSub}（${subSteps} 步）` : `子代理 ×${nSub}`)
                           : (subSteps > 0 ? `子智能体 ×${nSub}（${subSteps} 步）` : `子智能体 ×${nSub}`);
           }
+          const fmtAuditInt = (v) => (lang === "ar" ? v.toLocaleString("ar-u-nu-latn") : v.toLocaleString());
           if (mainValEl) {
-            mainValEl.textContent = mainCost >= 0.01 ? `${mainTok.toLocaleString()} (≈ $${mainCost.toFixed(2)})` : mainTok.toLocaleString();
+            mainValEl.textContent = mainCost >= 0.01 ? `${fmtAuditInt(mainTok)} (≈ $${mainCost.toFixed(2)})` : fmtAuditInt(mainTok);
           }
           if (subValEl) {
-            subValEl.textContent = subCost >= 0.01 ? `${subTok.toLocaleString()} (≈ $${subCost.toFixed(2)})` : subTok.toLocaleString();
+            subValEl.textContent = subCost >= 0.01 ? `${fmtAuditInt(subTok)} (≈ $${subCost.toFixed(2)})` : fmtAuditInt(subTok);
           }
         } else {
           splitWrap.classList.add("hidden");
@@ -9399,14 +9861,14 @@ function renderAuditSheetContent(meter) {
     const tops = bd && Array.isArray(bd.topConsumers) ? bd.topConsumers : [];
     if (cats.length > 0) {
       breakdownDetails.classList.remove("hidden");
-      const p4 = (zhHans, zhHant, en, ja, tr, vi, ko, ptBR, ru, es, de, fr, id, th) => window.I18n?.pick
-        ? window.I18n.pick(zhHans, zhHant, en, ja, tr, vi, ko, ptBR, ru, es, de, fr, id, th)
-        : (window.I18n?.isZhHant?.() ? zhHant : (window.I18n?.isZhHans?.() ? zhHans : (window.I18n?.isJa?.() ? ja : (window.I18n?.isTr?.() ? (tr || en) : (window.I18n?.isVi?.() ? (vi || en) : (window.I18n?.isKo?.() ? (ko || en) : (window.I18n?.isPtBR?.() ? (ptBR || en) : (window.I18n?.isRu?.() ? (ru || en) : (window.I18n?.isEs?.() ? (es || en) : (window.I18n?.isDe?.() ? (de || en) : (window.I18n?.isFr?.() ? (fr || en) : (window.I18n?.isId?.() ? (id || en) : (window.I18n?.isTh?.() ? (th || en) : en)))))))))))));
+      const p4 = (zhHans, zhHant, en, ja, tr, vi, ko, ptBR, ru, es, de, fr, id, th, it, pl, ar) => window.I18n?.pick
+        ? window.I18n.pick(zhHans, zhHant, en, ja, tr, vi, ko, ptBR, ru, es, de, fr, id, th, it, pl, ar)
+        : (window.I18n?.isZhHant?.() ? zhHant : (window.I18n?.isZhHans?.() ? zhHans : (window.I18n?.isJa?.() ? ja : (window.I18n?.isTr?.() ? (tr || en) : (window.I18n?.isVi?.() ? (vi || en) : (window.I18n?.isKo?.() ? (ko || en) : (window.I18n?.isPtBR?.() ? (ptBR || en) : (window.I18n?.isRu?.() ? (ru || en) : (window.I18n?.isEs?.() ? (es || en) : (window.I18n?.isDe?.() ? (de || en) : (window.I18n?.isFr?.() ? (fr || en) : (window.I18n?.isId?.() ? (id || en) : (window.I18n?.isTh?.() ? (th || en) : (window.I18n?.isIt?.() ? (it || en) : (window.I18n?.isPl?.() ? (pl || en) : (window.I18n?.isAr?.() ? (ar || en) : en))))))))))))))));
       const catMeta = {
-        tools: { color: "#ff9500", label: p4("工具与命令", "工具與命令", "Tools & Output", "ツール出力", "Araçlar ve Çıktı", "Công cụ & Đầu ra", "도구 및 출력", "Ferramentas e saída", "Инструменты и вывод", "Herramientas y salida", "Tools & Ausgabe", "Outils et sorties", "Alat & Output", "เครื่องมือและผลลัพธ์") },
-        conversation: { color: "#007aff", label: p4("对话正文", "對話正文", "Conversation", "会話履歴", "Sohbet", "Cuộc trò chuyện", "대화", "Conversa", "Диалог", "Conversación", "Gespräch", "Conversation", "Percakapan", "บทสนทนา") },
-        thinking: { color: "#6366f1", label: p4("深度思考", "深度思考", "Thinking", "思考プロセス", "Düşünme", "Suy luận", "사고 과정", "Raciocínio", "Размышление", "Razonamiento", "Denken", "Réflexion", "Berpikir", "การคิดวิเคราะห์") },
-        system_attachments: { color: "#0ea5e9", label: p4("系统与附件", "系統與附件", "System & Files", "システム・添付", "Sistem ve Dosyalar", "Hệ thống & Tệp", "시스템 및 파일", "Sistema e arquivos", "Система и файлы", "Sistema y archivos", "System & Dateien", "Système et fichiers", "Sistem & File", "ระบบและไฟล์") }
+        tools: { color: "#ff9500", label: p4("工具与命令", "工具與命令", "Tools & Output", "ツール出力", "Araçlar ve Çıktı", "Công cụ & Đầu ra", "도구 및 출력", "Ferramentas e saída", "Инструменты и вывод", "Herramientas y salida", "Tools & Ausgabe", "Outils et sorties", "Alat & Output", "เครื่องมือและผลลัพธ์", "Strumenti e output", "Narzędzia i wyniki", "الأدوات والمخرجات") },
+        conversation: { color: "#007aff", label: p4("对话正文", "對話正文", "Conversation", "会話履歴", "Sohbet", "Cuộc trò chuyện", "대화", "Conversa", "Диалог", "Conversación", "Gespräch", "Conversation", "Percakapan", "บทสนทนา", "Conversazione", "Rozmowa", "المحادثة") },
+        thinking: { color: "#6366f1", label: p4("深度思考", "深度思考", "Thinking", "思考プロセス", "Düşünme", "Suy luận", "사고 과정", "Raciocínio", "Размышление", "Razonamiento", "Denken", "Réflexion", "Berpikir", "การคิดวิเคราะห์", "Riflessione", "Myślenie", "التفكير") },
+        system_attachments: { color: "#0ea5e9", label: p4("系统与附件", "系統與附件", "System & Files", "システム・添付", "Sistem ve Dosyalar", "Hệ thống & Tệp", "시스템 및 파일", "Sistema e arquivos", "Система и файлы", "Sistema y archivos", "System & Dateien", "Système et fichiers", "Sistem & File", "ระบบและไฟล์", "Sistema e file", "System i pliki", "النظام والملفات") }
       };
       const fmtTok = (n) => (typeof formatTokensCompact === "function" ? formatTokensCompact(n) : String(n || 0));
       const barSegs = cats
@@ -9431,7 +9893,7 @@ function renderAuditSheetContent(meter) {
         .join("");
       let topHtml = "";
       if (tops.length > 0) {
-        const topTitle = p4("占用最高 Top 3", "佔用最高 Top 3", "Top 3 Heaviest Steps", "消費量 Top 3 ステップ", "En Yoğun 3 Adım", "Top 3 bước tốn nhiều nhất", "상위 3개 최대 소비 단계", "Top 3 etapas mais pesadas", "Топ-3 самых тяжёлых шага", "Los 3 pasos más pesados", "Top 3 schwerste Schritte", "Top 3 des étapes les plus lourdes", "3 Langkah Terberat", "3 ขั้นตอนที่ใช้มากที่สุด");
+        const topTitle = p4("占用最高 Top 3", "佔用最高 Top 3", "Top 3 Heaviest Steps", "消費量 Top 3 ステップ", "En Yoğun 3 Adım", "Top 3 bước tốn nhiều nhất", "상위 3개 최대 소비 단계", "Top 3 etapas mais pesadas", "Топ-3 самых тяжёлых шага", "Los 3 pasos más pesados", "Top 3 schwerste Schritte", "Top 3 des étapes les plus lourdes", "3 Langkah Terberat", "3 ขั้นตอนที่ใช้มากที่สุด", "Top 3 passaggi più pesanti", "Top 3 najcięższe kroki", "أثقل 3 خطوات استهلاكًا");
         const topRows = tops.slice(0, 3).map((item, idx) => {
           const stepAttr = Number.isFinite(Number(item.stepIndex)) ? ` data-step-index="${Number(item.stepIndex)}"` : "";
           const msgAttr = item.messageId ? ` data-msg-id="${escapeHtml(item.messageId)}"` : "";
@@ -9532,4 +9994,250 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 });
+
+// ==================== 方案 A 语音通话气泡（/voice/chats + 实时转录聚合） ====================
+
+const voiceChatMessagesByCascade = new Map();
+
+function syncVoiceChatMessagesFromServer(cascadeId, serverMessages) {
+  if (!cascadeId || !Array.isArray(serverMessages)) return;
+  const voiceItems = [];
+  for (const m of serverMessages) {
+    if (!m || !m.voiceChat) continue;
+    voiceItems.push({
+      type: "user",
+      id: m.id || `voice-chat-${voiceItems.length}`,
+      text: m.text || m.content || "",
+      timestamp: m.timestamp || m.voiceChat.startedAt || "",
+      voiceChat: m.voiceChat,
+      isVoicePrompt: true,
+    });
+  }
+  if (voiceItems.length > 0) {
+    voiceChatMessagesByCascade.set(cascadeId, voiceItems);
+  } else {
+    voiceChatMessagesByCascade.delete(cascadeId);
+  }
+}
+
+function getVoiceChatItemsForCascade(cascadeId) {
+  if (!cascadeId) return [];
+  const persisted = voiceChatMessagesByCascade.get(cascadeId) || [];
+  const out = persisted.slice();
+  if (typeof WebVoiceCallManager !== "undefined" && typeof WebVoiceCallManager.getPendingVoiceBubbleItem === "function") {
+    const liveItem = WebVoiceCallManager.getPendingVoiceBubbleItem(cascadeId, persisted);
+    if (liveItem) out.push(liveItem);
+  }
+  return out;
+}
+
+function rerenderCurrentWebVoiceView() {
+  if (!activeCascadeId) return;
+  const cached = typeof getSessionStepsCache === "function" ? getSessionStepsCache(activeCascadeId) : null;
+  const steps = Array.isArray(cached?.steps) ? cached.steps : [];
+  const running = Boolean(cached?.isRunning || isCascadeRunning(activeCascadeId));
+  scheduleRenderMessages(steps, running);
+}
+
+function isWebVoicePromptText(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return false;
+  return (
+    s.includes("<talker_agent_context>") ||
+    s.includes("</talker_agent_context>") ||
+    s.includes("<voice_call_context>") ||
+    s.includes("</voice_call_context>") ||
+    s.includes("<voice_barge_in_context>") ||
+    s.includes("</voice_barge_in_context>") ||
+    s.includes("<voice_instructions>") ||
+    s.includes("</voice_instructions>") ||
+    ((s.includes("talker:") || s.includes("voice:")) && (s.includes("user:") || s.includes("[202")))
+  );
+}
+
+function cleanWebVoiceTranscriptText(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  let text = trimmed;
+  const ctxMatch = trimmed.match(/<(?:talker_agent_context|voice_call_context|voice_barge_in_context)>([\s\S]*?)(?:<\/(?:talker_agent_context|voice_call_context|voice_barge_in_context)>|$)/i);
+  if (ctxMatch && ctxMatch[1] && ctxMatch[1].trim()) {
+    text = ctxMatch[1].trim();
+  } else {
+    text = text
+      .replace(/<(?:voice_instructions|instructions)>[\s\S]*?(?:<\/(?:voice_instructions|instructions)>|(?=<(?:talker_agent_context|voice_call_context|voice_barge_in_context)>)|$)/gi, "")
+      .replace(/<\/?(?:voice_instructions|instructions|talker_agent_context|voice_call_context|voice_barge_in_context)>/gi, "");
+  }
+  const out = [];
+  const userLbl = typeof t === "function" ? t("用户") : "用户";
+  const agentLbl = typeof t === "function" ? t("智能体") : "智能体";
+  for (const rawLine of text.split(/\r?\n/)) {
+    let line = rawLine.trim().replace(/^\[\d{4}[-/]\d{2}[-/]\d{2}[ T][^\]]+\]\s*|^\[\d{2}:\d{2}(?::\d{2})?\]\s*/, "").trim();
+    if (!line) continue;
+    const roleMatch = line.match(/^(user|human|me|用户|我|talker|voice|agent|assistant|ai|智能体|助手|语音)\s*[:：]\s*(.*)$/i);
+    if (roleMatch) {
+      const roleKey = roleMatch[1].toLowerCase();
+      let content = (roleMatch[2] || "").trim().replace(/^"+|"+$/g, "").trim();
+      if (!content) continue;
+      const prefix = ["user", "human", "me", "用户", "我"].includes(roleKey) ? `${userLbl}: ` : `${agentLbl}: `;
+      const formatted = `${prefix}${content}`;
+      if (out[out.length - 1] !== formatted) out.push(formatted);
+    } else if (out.length > 0) {
+      out[out.length - 1] += "\n" + line.replace(/^"+|"+$/g, "").trim();
+    }
+  }
+  return out.join("\n\n");
+}
+
+function mergeVoiceItemsIntoWebRenderItems(items, voiceItems) {
+  if (!Array.isArray(voiceItems) || voiceItems.length === 0) return items;
+  const out = Array.isArray(items) ? items.slice() : [];
+  const parseTs = (ts) => {
+    if (!ts) return NaN;
+    const ms = Date.parse(ts);
+    return Number.isFinite(ms) ? ms : NaN;
+  };
+  const dropIdx = new Set();
+  const replaceAt = new Map();
+  const unmatched = [];
+
+  for (const vi of voiceItems) {
+    const startMs = parseTs(vi.voiceChat?.startedAt || vi.timestamp);
+    const stopMs = parseTs(vi.voiceChat?.stoppedAt);
+    if (!Number.isFinite(startMs)) {
+      unmatched.push(vi);
+      continue;
+    }
+    const winStart = startMs - 15000;
+    const winEnd = Number.isFinite(stopMs) ? stopMs + 30000 : Infinity;
+    let firstMatch = -1;
+    for (let i = 0; i < out.length; i++) {
+      if (dropIdx.has(i) || replaceAt.has(i)) continue;
+      const it = out[i];
+      if (!it || it.type !== "user" || !(it.isVoicePrompt || isWebVoicePromptText(it.text))) continue;
+      const tMs = parseTs(it.timestamp);
+      if (!Number.isFinite(tMs) || tMs < winStart || tMs > winEnd) continue;
+      if (firstMatch < 0) firstMatch = i;
+      else dropIdx.add(i);
+    }
+    if (firstMatch >= 0) {
+      replaceAt.set(firstMatch, vi);
+    } else {
+      unmatched.push(vi);
+    }
+  }
+
+  const merged = [];
+  for (let i = 0; i < out.length; i++) {
+    if (dropIdx.has(i)) continue;
+    merged.push(replaceAt.has(i) ? replaceAt.get(i) : out[i]);
+  }
+  for (const vi of unmatched) {
+    const startMs = parseTs(vi.voiceChat?.startedAt || vi.timestamp);
+    if (!Number.isFinite(startMs) || merged.length === 0) {
+      merged.push(vi);
+      continue;
+    }
+    let pos = merged.length;
+    for (let i = 0; i < merged.length; i++) {
+      const tMs = parseTs(merged[i]?.timestamp || merged[i]?.startedAt);
+      if (Number.isFinite(tMs) && tMs > startMs) {
+        pos = i;
+        break;
+      }
+    }
+    merged.splice(pos, 0, vi);
+  }
+  merged._activeFocus = items?._activeFocus || "";
+  merged._activeFocusStartedAt = items?._activeFocusStartedAt || "";
+  return merged;
+}
+
+function formatWebVoiceDuration(sec) {
+  if (!sec || sec <= 0) return "";
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m > 0 ? `${m}分${String(s).padStart(2, "0")}秒` : `${s}秒`;
+}
+
+function formatWebVoiceClock(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function buildVoicePlanABubbleHtml(item, fallbackBodyText) {
+  const vc = item.voiceChat || null;
+  const isLive = Boolean(item.isLiveVoice);
+  const lines = Array.isArray(vc?.lines) ? vc.lines.filter(l => l && String(l.text || "").trim()) : [];
+  const summaryLead = String(vc?.summary || "").trim();
+  const summaryPoints = Array.isArray(vc?.summaryPoints) ? vc.summaryPoints.map(p => String(p || "").trim()).filter(Boolean) : [];
+  const isSummaryPending = Boolean(vc?.summaryPending && !summaryLead && summaryPoints.length === 0);
+  const cleanedFallback = lines.length === 0 ? cleanWebVoiceTranscriptText(fallbackBodyText) : "";
+
+  const durText = formatWebVoiceDuration(vc?.durationSec || 0);
+  const startClock = formatWebVoiceClock(vc?.startedAt || item.timestamp);
+  const baseTitle = isLive ? "语音通话中" : (vc ? "语音通话" : "语音交互");
+  const headerParts = [baseTitle];
+  if (startClock) headerParts.push(startClock);
+  if (durText) headerParts.push(durText);
+  const headerText = headerParts.join(" · ");
+
+  let previewLine = summaryLead;
+  if (!previewLine) {
+    if (isLive) {
+      const lastSpoken = [...lines].reverse().find(l => l.role === "user" || l.role === "ai");
+      if (lastSpoken) previewLine = `${lastSpoken.role === "user" ? "我" : "AI"}：${lastSpoken.text}`;
+    } else if (isSummaryPending) {
+      const firstUser = lines.find(l => l.role === "user");
+      previewLine = firstUser ? firstUser.text : "正在生成通话摘要…";
+    } else {
+      const firstSpoken = lines.find(l => l.role === "user") || lines.find(l => l.role === "ai");
+      if (firstSpoken) previewLine = firstSpoken.text;
+    }
+  }
+
+  // Export clean transcript for copy/markdown action bar
+  if (lines.length > 0) {
+    const rawCopy = lines.map(l => l.role === "work" ? `[${l.text}]` : `${l.role === "user" ? "用户: " : "智能体: "}${l.text}`).join("\n\n");
+    setMessageRawMarkdown(item.id, summaryLead ? `${summaryLead}\n\n${rawCopy}` : rawCopy);
+  } else if (cleanedFallback) {
+    setMessageRawMarkdown(item.id, cleanedFallback);
+  }
+
+  const voiceIconSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="flex-shrink:0"><rect x="3" y="9" width="2.6" height="6" rx="1.3"/><rect x="7.8" y="5" width="2.6" height="14" rx="1.3"/><rect x="12.6" y="7.5" width="2.6" height="9" rx="1.3"/><path d="M19 4l.8 2.2L22 7l-2.2.8L19 10l-.8-2.2L16 7l2.2-.8L19 4z"/></svg>';
+  const chevronSvg = '<svg class="voice-call-bubble-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+
+  let summaryBoxHtml = "";
+  if (summaryLead || summaryPoints.length > 0 || isSummaryPending) {
+    const ptsHtml = summaryPoints.length > 0
+      ? `<ul class="voice-call-summary-points">${summaryPoints.map(p => `<li>${escapeHtml(p)}</li>`).join("")}</ul>`
+      : "";
+    const leadHtml = summaryLead
+      ? `<div class="voice-call-summary-lead">${escapeHtml(summaryLead)}</div>`
+      : (isSummaryPending ? `<div class="voice-call-summary-lead" style="opacity:0.82;">${escapeHtml("正在生成通话摘要…")}</div>` : "");
+    summaryBoxHtml = `<div class="voice-call-summary-box"><div class="voice-call-summary-label">${escapeHtml("通话摘要")}</div>${leadHtml}${ptsHtml}</div>`;
+  }
+
+  let bodyLinesHtml = "";
+  if (lines.length > 0) {
+    bodyLinesHtml = `<div class="voice-call-lines">${lines.map(ln => {
+      if (ln.role === "work") {
+        return `<div class="voice-call-work-divider">${escapeHtml(ln.text)}</div>`;
+      }
+      const isUser = ln.role === "user";
+      const clk = formatWebVoiceClock(ln.time);
+      return `<div class="voice-call-line"><div class="voice-call-line-head"><span class="voice-call-role-pill ${isUser ? "user" : "ai"}">${isUser ? "我" : "AI"}</span>${clk ? `<span class="voice-call-line-time">${escapeHtml(clk)}</span>` : ""}</div><div class="voice-call-line-text">${escapeHtml(ln.text)}</div></div>`;
+    }).join("")}</div>`;
+  } else if (cleanedFallback) {
+    bodyLinesHtml = `<div class="voice-call-line-text">${escapeHtml(cleanedFallback)}</div>`;
+  }
+
+  const previewHtml = previewLine ? `<div class="voice-call-bubble-preview" data-i18n-skip="1">${escapeHtml(previewLine)}</div>` : "";
+  const canExpand = Boolean(summaryBoxHtml || bodyLinesHtml);
+  const bodyHtml = canExpand ? `<div class="voice-call-bubble-body" data-i18n-skip="1">${summaryBoxHtml}${bodyLinesHtml}</div>` : "";
+
+  return `<div class="bubble voice-call-bubble" data-action="toggle-voice-call" role="button" tabindex="0" aria-expanded="false"><div class="voice-call-bubble-header" data-i18n-skip="1">${voiceIconSvg}<span class="voice-call-bubble-title">${escapeHtml(headerText)}</span>${canExpand ? chevronSvg : ""}</div>${previewHtml}${bodyHtml}</div>`;
+}
+
 

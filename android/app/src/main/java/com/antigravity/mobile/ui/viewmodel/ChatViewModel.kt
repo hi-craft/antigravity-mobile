@@ -196,6 +196,7 @@ data class ChatUiState(
     val branchOrigin: SideQuestionOrigin? = null,
     val sideQuestions: List<SideQuestionCardItem> = emptyList(),
     val isStartingBtw: Boolean = false,
+    val isPromotingSideQuestion: Boolean = false,
     val isScheduledTask: Boolean = false,
     val loadingProgressPercent: Int = 0,
     val loadingStageLabel: String = "",
@@ -567,12 +568,15 @@ class ChatViewModel(
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
     var onConversationUpdated: ((ConversationItem) -> Unit)? = null
+    var onConversationDeleted: ((String) -> Unit)? = null
 
     internal var wsJob: Job? = null
     internal var fetchJob: Job? = null
     internal var runningFallbackPollJob: Job? = null
     internal var backgroundDisconnectJob: Job? = null
     internal var isAppInBackground: Boolean = false
+    internal var isStreamDetached: Boolean = false
+    internal var sessionGeneration: Long = 0L
     internal var mentionSearchJob: Job? = null
     internal var undoPreviewJob: Job? = null
     internal var pendingOptimisticMessageId: String? = null
@@ -923,6 +927,7 @@ class ChatViewModel(
             )
         }
         draftSyncManager?.setActiveComposer(null)
+        detachActiveStreamForRouteExit(effectiveCid)
     }
 
     fun saveDraft(flushRemote: Boolean = false) {
@@ -1070,8 +1075,13 @@ class ChatViewModel(
             activeOpenCascadeId = null
         }
         onConversationUpdated = null
+        onConversationDeleted = null
         runningFallbackPollJob?.cancel()
         runningFallbackPollJob = null
+        backgroundDisconnectJob?.cancel()
+        backgroundDisconnectJob = null
+        isAppInBackground = false
+        isStreamDetached = true
         wsJob?.cancel()
         wsJob = null
         fetchJob?.cancel()

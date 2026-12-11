@@ -327,6 +327,9 @@ fun QuickActionChips(
                     L10n.AppLang.FR -> "Continuer"
                     L10n.AppLang.ID -> "Lanjutkan"
                     L10n.AppLang.TH -> "ทำต่อ"
+                    L10n.AppLang.IT -> "Continua"
+                    L10n.AppLang.PL -> "Kontynuuj"
+                    L10n.AppLang.AR -> "متابعة"
                     L10n.AppLang.EN -> "Continue"
                 }
                 Icon(
@@ -919,6 +922,9 @@ fun QuickActionChips(
                         L10n.AppLang.FR -> "Modifications"
                         L10n.AppLang.ID -> "Perubahan"
                         L10n.AppLang.TH -> "การเปลี่ยนแปลง"
+                        L10n.AppLang.IT -> "Modifiche"
+                        L10n.AppLang.PL -> "Zmiany"
+                        L10n.AppLang.AR -> "التغييرات"
                         L10n.AppLang.EN -> "Changes"
                     },
                     color = colors.textPrimary,
@@ -971,15 +977,16 @@ private fun SuggestedReplyChip(
                     val p = holdProgress.value
                     if (p > 0.001f) {
                         val w = size.width * p
+                        val startX = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - w else 0f
                         drawRect(
                             color = colors.accentIndigo.copy(alpha = 0.22f),
-                            topLeft = Offset.Zero,
+                            topLeft = Offset(startX, 0f),
                             size = androidx.compose.ui.geometry.Size(w, size.height)
                         )
                         val barH = 2.5.dp.toPx()
                         drawRect(
                             color = colors.accentIndigo,
-                            topLeft = Offset(0f, size.height - barH),
+                            topLeft = Offset(startX, size.height - barH),
                             size = androidx.compose.ui.geometry.Size(w, barH)
                         )
                     }
@@ -1104,6 +1111,9 @@ private fun SuggestedReplyChip(
                             com.antigravity.mobile.ui.util.L10n.AppLang.FR -> "Masquer la suggestion"
                             com.antigravity.mobile.ui.util.L10n.AppLang.ID -> "Tutup saran"
                             com.antigravity.mobile.ui.util.L10n.AppLang.TH -> "ปิดคำแนะนำ"
+                            com.antigravity.mobile.ui.util.L10n.AppLang.IT -> "Chiudi suggerimento"
+                            com.antigravity.mobile.ui.util.L10n.AppLang.PL -> "Ukryj podpowiedź"
+                            com.antigravity.mobile.ui.util.L10n.AppLang.AR -> "إغلاق الاقتراح"
                             com.antigravity.mobile.ui.util.L10n.AppLang.ZH_HANT -> "關閉建議"
                             com.antigravity.mobile.ui.util.L10n.AppLang.ZH -> "关闭建议"
                         },

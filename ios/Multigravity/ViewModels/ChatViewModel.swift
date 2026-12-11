@@ -257,7 +257,9 @@ public final class ChatViewModel {
 
     func filterActiveRevertFloor(_ incoming: [ChatMessage]) -> [ChatMessage] {
         guard let floor = revertedStepFloor else { return incoming }
-        if Date() >= revertedStepFloorUntil {
+        // Compare via timeIntervalSinceReferenceDate instead of `Date.>=` (see Conversation.swift:
+        // avoids weak-linked `_$s10Foundation4DateV2geoiySbAC_ACtFZ` NULL jump on iOS 27.2.0).
+        if Date().timeIntervalSinceReferenceDate >= revertedStepFloorUntil.timeIntervalSinceReferenceDate {
             revertedStepFloor = nil
             return incoming
         }
@@ -803,6 +805,7 @@ public final class ChatViewModel {
     public var branchOrigin: SideQuestionOrigin? = nil
     public var sideQuestions: [SideQuestionCardItem] = []
     public var isStartingBtw: Bool = false
+    public var isPromotingSideQuestion: Bool = false
     public var isSideQuestionSession: Bool { branchOrigin?.isSideQuestion == true }
     public var activeTerminals: [TerminalItem] = []
     public var isForkingConversation: Bool = false
@@ -877,7 +880,7 @@ public final class ChatViewModel {
         case .ja: return "コミット"
         case .ko: return "커밋"
         case .ru: return "Коммит"
-        case .en, .tr, .vi, .ptBR, .es, .de, .fr, .id, .th: return "Commit"
+        case .en, .tr, .vi, .ptBR, .es, .de, .fr, .id, .th, .it, .pl, .ar: return "Commit"
         }
     }()
     public var hasSessionChanges: Bool = false
@@ -1992,6 +1995,10 @@ public final class ChatViewModel {
             if let origin = result.branchOrigin {
                 if self.branchOrigin != origin {
                     self.branchOrigin = origin
+                }
+            } else if result.totalSteps > 0 || !result.messages.isEmpty {
+                if self.branchOrigin != nil {
+                    self.branchOrigin = nil
                 }
             }
             let incomingSides = result.sideQuestions ?? []

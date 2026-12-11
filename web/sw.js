@@ -1,11 +1,21 @@
 const SW_CACHE_PREFIX = "antigravity-mobile-";
-const CACHE_NAME = "antigravity-mobile-v185";
+const CACHE_NAME = "antigravity-mobile-v189";
 const ASSETS = [
   "/index.html",
-  "/style.css?v=116",
-  "/js/boot.js?v=13",
+  "/style.css?v=119",
+  "/js/vendor/katex/katex.min.css?v=1",
+  "/js/vendor/katex/katex.min.js?v=1",
+  "/js/vendor/katex/mhchem.min.js?v=1",
+  "/js/vendor/katex/fonts/KaTeX_Main-Regular.woff2",
+  "/js/vendor/katex/fonts/KaTeX_Main-Bold.woff2",
+  "/js/vendor/katex/fonts/KaTeX_Main-Italic.woff2",
+  "/js/vendor/katex/fonts/KaTeX_Math-Italic.woff2",
+  "/js/vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
+  "/js/vendor/katex/fonts/KaTeX_Size1-Regular.woff2",
+  "/js/vendor/katex/fonts/KaTeX_Size2-Regular.woff2",
+  "/js/boot.js?v=16",
   "/js/embed_sandbox.html?v=2",
-  "/js/i18n.js?v=54",
+  "/js/i18n.js?v=57",
   "/js/shared/mgy_dialog.js?v=5",
   "/js/shared/text_interactions.js?v=2",
   "/js/shared/browser_alerts.js?v=5",
@@ -13,36 +23,36 @@ const ASSETS = [
   "/js/shared/turn_outline.js?v=6",
   "/js/shared/revert_sheet.js?v=4",
   "/js/shared/ai_assist_extras.js?v=5",
-  "/js/shared/share_card.js?v=3",
+  "/js/shared/share_card.js?v=4",
   "/js/shared/composer_extras.js?v=1",
   "/js/shared/power_ux.js?v=4",
-  "/js/shared/hub_devices.js?v=3",
-  "/js/shared/ui_prefs_sync.js?v=10",
+  "/js/shared/hub_devices.js?v=4",
+  "/js/shared/ui_prefs_sync.js?v=12",
   "/js/shared/drafts_sync.js?v=6",
   "/js/e2ee.js?v=13",
-  "/js/error_diagnostics.js?v=10",
-  "/js/core.js?v=63",
-  "/js/nav.js?v=83",
+  "/js/error_diagnostics.js?v=12",
+  "/js/core.js?v=66",
+  "/js/nav.js?v=85",
   "/js/wechat_archive.js?v=3",
-  "/js/chat.js?v=79",
-  "/js/actions.js?v=66",
-  "/js/media.js?v=56",
-  "/js/cockpit.js?v=60",
+  "/js/chat.js?v=82",
+  "/js/actions.js?v=68",
+  "/js/media.js?v=57",
+  "/js/cockpit.js?v=63",
   "/js/scan.js?v=3",
   "/js/msgmenu.js?v=15",
   "/js/slash.js?v=10",
   "/js/workflows.js?v=4",
   "/js/changes.js?v=4",
-  "/js/git.js?v=14",
+  "/js/git.js?v=16",
   "/js/models.js?v=8",
   "/js/subagents.js?v=8",
-  "/js/swarm.js?v=11",
+  "/js/swarm.js?v=12",
   "/js/egg.js?v=2",
-  "/js/phase3.js?v=32",
+  "/js/phase3.js?v=34",
   "/js/v233.js?v=28",
   "/js/phase4.js?v=11",
-  "/js/push_channels.js?v=5",
-  "/js/init.js?v=90",
+  "/js/push_channels.js?v=7",
+  "/js/init.js?v=92",
   "/favicon.ico?v=4",
   "/icons/favicon-32.png?v=4",
   "/icons/apple-touch-icon.png?v=4",
@@ -567,7 +577,13 @@ self.addEventListener("fetch", (event) => {
                                                         ? "Offline: tidak dapat terhubung ke gateway"
                                                         : (navLang.startsWith("th")
                                                             ? "ออฟไลน์: ไม่สามารถเชื่อมต่อกับ Gateway ได้"
-                                                            : "Offline: unable to connect to gateway"))))))))))));
+                                                            : (navLang.startsWith("it")
+                                                                ? "Offline: impossibile connettersi al Gateway"
+                                                                : (navLang.startsWith("pl")
+                                                                    ? "Tryb offline: nie można połączyć z Gateway"
+                                                                    : (navLang.startsWith("ar")
+                                                                        ? "غير متصل: تعذر الاتصال بـ Gateway"
+                                                                        : "Offline: unable to connect to gateway")))))))))))))));
           return new Response(offlineMsg, {
             status: 503,
             headers: { "Content-Type": "text/html; charset=utf-8" }
@@ -583,10 +599,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Immutable versioned assets (?v=...) use pure Cache-First: zero redundant background SWR fetches
-  // on startup, while on-demand heavy assets (e.g. mermaid.min.js?v=1, jsQR.js) lazy-cache on first use.
+  // Immutable versioned assets (?v=...) and bundled vendor fonts use pure Cache-First: zero redundant
+  // background SWR fetches on startup, while on-demand heavy assets (e.g. mermaid.min.js?v=1, jsQR.js)
+  // lazy-cache on first use.
   const hasVersionParam = url.searchParams.has("v");
-  if (hasVersionParam) {
+  const isImmutableVendorFont = url.pathname.startsWith("/js/vendor/katex/fonts/");
+  if (hasVersionParam || isImmutableVendorFont) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cachedResponse = await cache.match(event.request);

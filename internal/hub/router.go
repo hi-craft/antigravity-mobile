@@ -60,6 +60,7 @@ type trajAggCacheKey struct {
 	rev             uint64
 	filter          string
 	excludeArchived bool
+	stripIsUnread   bool
 	nodesSig        string
 	bodyKey         string
 }
@@ -2527,6 +2528,7 @@ func (h *Hub) handleAggregatedTrajectories(w http.ResponseWriter, r *http.Reques
 	excludeArchived := r.Header.Get("X-Exclude-Archived") == "1" ||
 		r.URL.Query().Get("excludeArchived") == "1" ||
 		r.URL.Query().Get("includeArchived") == "0"
+	stripIsUnread := proxy.ShouldStripSummaryIsUnreadForClient(r)
 
 	bodyKey := ""
 	if !bytes.Equal(trimmedBody, []byte("{}")) {
@@ -2537,6 +2539,7 @@ func (h *Hub) handleAggregatedTrajectories(w http.ResponseWriter, r *http.Reques
 		rev:             h.events.currentRev(),
 		filter:          h.store.ActiveFilter(),
 		excludeArchived: excludeArchived,
+		stripIsUnread:   stripIsUnread,
 		nodesSig:        buildHubNodesSig(remoteNodes, includeLocal),
 		bodyKey:         bodyKey,
 	}
@@ -2765,6 +2768,9 @@ func (h *Hub) handleAggregatedTrajectories(w http.ResponseWriter, r *http.Reques
 			if h.shouldPrefixNode(res.nodeID) {
 				curWS, _ := summary["workspaceName"].(string)
 				summary["workspaceName"] = prefixWorkspaceWithNode(res.nodeName, curWS)
+			}
+			if stripIsUnread {
+				delete(summary, "isUnread")
 			}
 			merged[cid] = summary
 		}
@@ -3455,11 +3461,15 @@ func (h *Hub) handleCascadeRoutedRequest(w http.ResponseWriter, r *http.Request,
 					}
 				},
 			}
-		case r.URL.Path == "/gateway/cascade/fork" || r.URL.Path == "/gateway/btw/start":
+		case r.URL.Path == "/gateway/cascade/fork" || r.URL.Path == "/gateway/btw/start" || r.URL.Path == "/gateway/btw/promote":
 			hooks = &forwardHooks{
 				inspectBody: func(statusCode int, respBody []byte) {
 					if statusCode >= 200 && statusCode < 300 {
 						h.indexRelatedCascadesFromResponse(r.URL.Path, respBody, ownerNodeID)
+						if r.URL.Path == "/gateway/btw/promote" && cascadeID != "" {
+							h.removeCascade(cascadeID)
+							proxy.MarkDraftDeletedForCascade(cascadeID)
+						}
 						h.BumpEvents()
 					}
 				},
@@ -3677,7 +3687,7 @@ func (h *Hub) indexRelatedCascadesFromResponse(path string, respBody []byte, own
 	}
 	var ids []string
 	switch path {
-	case "/gateway/cascade/fork", "/gateway/btw/start":
+	case "/gateway/cascade/fork", "/gateway/btw/start", "/gateway/btw/promote":
 		if newCID := extractNewCascadeIDFromResponse(respBody); newCID != "" {
 			ids = append(ids, newCID)
 		}
