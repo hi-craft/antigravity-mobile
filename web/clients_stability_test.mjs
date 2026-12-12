@@ -875,7 +875,7 @@ test("#F4 and #F16 /btw waits for uploading images, partitions mediaAttachmentId
   assert.deepEqual(Array.from(btwFetchCalls[1].body.attachments, (a) => a.id), ["att_file_1"]);
 });
 
-test("#F18 core.js rpc() attaches isTimeout/code on 502/504/524 and AbortError, and actions.js detects all 17 locales", async () => {
+test("#F18 core.js rpc() attaches isTimeout/code on 502/504/524 and AbortError, and actions.js detects all 20 locales", async () => {
   // 1. Test core.js rpc() timeout flagging (even without ErrorDiagnostics loaded)
   let nextFetchBehavior = async () => ({ ok: false, status: 504, statusText: "Gateway Timeout", headers: new Map(), json: async () => ({}) });
   const coreSandbox = {
@@ -970,6 +970,9 @@ test("#F18 core.js rpc() attaches isTimeout/code on 502/504/524 and AbortError, 
     "Il comando ha raggiunto il server, ma la risposta è andata in timeout",
     "Polecenie dotarło do serwera, ale upłynął limit czasu odpowiedzi",
     "وصل الأمر إلى الخادم، لكن انتهت مهلة الاستجابة",
+    "Команду доставлено на сервер, але час очікування відповіді вичерпано",
+    "הפקודה הגיעה לשרת, אך פג זמן ההמתנה לתגובה",
+    "Perintah sampai ke pelayan, tetapi masa menunggu respons tamat",
   ]) {
     assert.equal(
       actionsSandbox.isSendTimeoutOrDispatchedError(new Error(phrase)),
@@ -2571,13 +2574,13 @@ test("#11.2, #11.7, #11.9 & #11.11 Phase 2: lazy script loader, sw.js parity, MA
 
   // Singleflight dedup on concurrent loads + cached resolve on repeat load
   const [r1, r2] = await Promise.all([
-    lazyCtx.loadLazyScript("/js/git.js?v=16"),
-    lazyCtx.loadLazyScript("/js/git.js?v=16"),
+    lazyCtx.loadLazyScript("/js/git.js?v=17"),
+    lazyCtx.loadLazyScript("/js/git.js?v=17"),
   ]);
   assert.equal(r1, true);
   assert.equal(r2, true);
   assert.equal(appended.length, 1, "concurrent loadLazyScript must coalesce to 1 <script> tag");
-  assert.equal(await lazyCtx.loadLazyScript("/js/git.js?v=16"), true);
+  assert.equal(await lazyCtx.loadLazyScript("/js/git.js?v=17"), true);
   assert.equal(appended.length, 1, "loaded script must resolve from memory cache");
 
   // Failed script clears in-flight map AND removes zombie <script> from document.head so retry actually reloads
@@ -2799,4 +2802,32 @@ test("Translation storm prevention: Web negative backoff/in-flight coalescing, S
   assert.equal(sandbox.tryLocalToolLabelTranslate("Working...", "zh-Hans"), "工作中…");
   assert.equal(sandbox.tryLocalToolLabelTranslate("Generating…", "ja"), "生成中…");
   assert.equal(sandbox.tryLocalToolLabelTranslate("Reading proxy.go", "zh-Hans"), "正在读取 proxy.go");
+});
+
+test("Desktop-synced message delivery strategy: hides merge-queue toggle when immediate and bypasses local queue with NEXT_INVOCATION", () => {
+  const indexHtml = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const initSrc = fs.readFileSync(path.join(__dirname, "js", "init.js"), "utf8");
+  const chatSrc = fs.readFileSync(path.join(__dirname, "js", "chat.js"), "utf8");
+  const actionsSrc = fs.readFileSync(path.join(__dirname, "js", "actions.js"), "utf8");
+
+  // 1. Settings subpage exposes primary Desktop-synced toggle above conditional merge-queue row
+  const strategyIdx = indexHtml.indexOf('id="settings-delivery-strategy-row"');
+  const mergeRowIdx = indexHtml.indexOf('id="settings-managed-queue-row"');
+  assert.ok(strategyIdx > 0 && mergeRowIdx > strategyIdx, "delivery strategy row must precede managed queue row");
+  assert.match(indexHtml, /data-delivery-strategy="immediate"/);
+  assert.match(indexHtml, /data-delivery-strategy="queue"/);
+
+  // 2. init.js syncs deliveryStrategy from /gateway/queue-mode, toggles hidden on managed-queue row, and PUTs changes
+  assert.match(initSrc, /getMessageDeliveryStrategy\(\)/);
+  assert.match(initSrc, /managedQueueRow\.classList\.toggle\("hidden",\s*isImmediateStrategy\)/);
+  assert.match(initSrc, /JSON\.stringify\(\{\s*deliveryStrategy:\s*next\s*\}\)/);
+
+  // 3. chat.js propagates stream & REST deliveryStrategy updates into LocalQueueManager
+  assert.match(chatSrc, /isImmediateDeliveryStrategy\(\)/);
+  assert.match(chatSrc, /LocalQueueManager\.setDeliveryStrategy\(data\.deliveryStrategy\)/);
+  assert.match(chatSrc, /LocalQueueManager\.setDeliveryStrategy\(info\.deliveryStrategy\)/);
+
+  // 4. actions.js skips local queue in immediate mode and sends explicit deliveryStrategy: 1 (NEXT_INVOCATION) when busy
+  assert.match(actionsSrc, /const shouldQueue = \(forceImmediate \|\| isImmediateStrategy\) \? false :/);
+  assert.match(actionsSrc, /if \(forceImmediate \|\| \(isImmediateStrategy && \(isRunning \|\| hasActiveBgWork \|\| hasExistingQueue\)\)\) \{\s*payload\.deliveryStrategy = 1;/);
 });

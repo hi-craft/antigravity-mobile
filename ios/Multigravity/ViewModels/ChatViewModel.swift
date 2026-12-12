@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import UIKit
 import SwiftUI
 
@@ -247,8 +248,8 @@ public final class ChatViewModel {
         _cachedTimestampDecorationsBySlice[sliceKey] = (cacheKey, map)
         return map
     }
-    @ObservationIgnored private var draftSaveTask: Task<Void, Never>? = nil
-    @ObservationIgnored private var draftRestoreTask: Task<Void, Never>? = nil
+    @ObservationIgnored private nonisolated(unsafe) var draftSaveTask: Task<Void, Never>? = nil
+    @ObservationIgnored private nonisolated(unsafe) var draftRestoreTask: Task<Void, Never>? = nil
     @ObservationIgnored private var draftMutationGeneration: UInt64 = 0
     @ObservationIgnored var isApplyingRemoteOrRestoringDraft: Bool = false
     @ObservationIgnored var lastLocalSendAt: Date = .distantPast
@@ -359,6 +360,28 @@ public final class ChatViewModel {
         if let observer = networkRoutingObserver {
             NotificationCenter.default.removeObserver(observer)
             networkRoutingObserver = nil
+        }
+        pollTask?.cancel()
+        backgroundDisconnectTask?.cancel()
+        draftSaveTask?.cancel()
+        draftRestoreTask?.cancel()
+        if let box = activeBackgroundTaskBox {
+            let pendingId = box.withLock { current -> UIBackgroundTaskIdentifier in
+                let prev = current
+                current = .invalid
+                return prev
+            }
+            if pendingId != .invalid {
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        UIApplication.shared.endBackgroundTask(pendingId)
+                    }
+                } else {
+                    DispatchQueue.main.async {
+                        UIApplication.shared.endBackgroundTask(pendingId)
+                    }
+                }
+            }
         }
     }
     /// One-shot flag to select the first `[placeholder]` after inserting a workflow template.
@@ -696,8 +719,15 @@ public final class ChatViewModel {
     public var queuedMessages: [QueuedMessageItem] = []
     public var queueDeliveryMode: String = "merge"
     public var serverManagedQueueEnabled: Bool? = nil
+    public var serverMessageDeliveryStrategy: String? = nil
     public var effectiveManagedQueueEnabled: Bool {
         serverManagedQueueEnabled ?? settings.managedQueueMergeEnabled
+    }
+    public var effectiveMessageDeliveryStrategy: String {
+        serverMessageDeliveryStrategy ?? settings.messageDeliveryStrategy
+    }
+    public var isImmediateDeliveryStrategy: Bool {
+        effectiveMessageDeliveryStrategy == "immediate"
     }
     public var runningTasks: [RunningTaskItem] = []
 
@@ -880,7 +910,8 @@ public final class ChatViewModel {
         case .ja: return "コミット"
         case .ko: return "커밋"
         case .ru: return "Коммит"
-        case .en, .tr, .vi, .ptBR, .es, .de, .fr, .id, .th, .it, .pl, .ar: return "Commit"
+        case .uk: return "Коміт"
+        case .en, .tr, .vi, .ptBR, .es, .de, .fr, .id, .th, .it, .pl, .ar, .he, .ms: return "Commit"
         }
     }()
     public var hasSessionChanges: Bool = false
@@ -1039,9 +1070,11 @@ public final class ChatViewModel {
     }
 
     /// Whether a newly submitted user prompt must enter the managed queue rather than jumping ahead
-    /// directly (true while running, awaiting background work, or whenever earlier items are already queued).
+    /// directly (false when Desktop strategy is "immediate"; otherwise true while running, awaiting
+    /// background work, or whenever earlier items are already queued).
     public var shouldQueueNewMessage: Bool {
-        isActivelyRunning || !queuedMessages.isEmpty
+        guard !isImmediateDeliveryStrategy else { return false }
+        return isActivelyRunning || !queuedMessages.isEmpty
     }
     
     /// Whether this conversation on entry has unread messages, error messages, or action messages
@@ -1305,7 +1338,7 @@ public final class ChatViewModel {
         recentlyDeliveredQueueClientIds.remove(cid)
         queueDeliveryClearTasks.removeValue(forKey: cid)?.cancel()
     }
-    var pollTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) var pollTask: Task<Void, Never>?
     var hasUserManuallySelectedModel: Bool = false
     var hasResolvedSessionModel: Bool = false
     public private(set) var streamClient: StreamWebSocketClient
@@ -1322,7 +1355,8 @@ public final class ChatViewModel {
     @ObservationIgnored private var pendingLoadMessagesFollowUp: (cascadeId: String, isPoll: Bool)? = nil
     @ObservationIgnored var lastConnectedRouteURL: String? = nil
     @ObservationIgnored var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
-    @ObservationIgnored var backgroundDisconnectTask: Task<Void, Never>? = nil
+    @ObservationIgnored nonisolated(unsafe) var activeBackgroundTaskBox: OSAllocatedUnfairLock<UIBackgroundTaskIdentifier>? = nil
+    @ObservationIgnored nonisolated(unsafe) var backgroundDisconnectTask: Task<Void, Never>? = nil
     @ObservationIgnored let streamFrameFence = StreamDisplayLinkFence()
     @ObservationIgnored var decodedStreamMediaCache: [String: (rawMedia: [String], decoded: [Data])] = [:]
     @ObservationIgnored var lastUserCancelledAt: Date = .distantPast
@@ -2129,6 +2163,13 @@ public final class ChatViewModel {
             }
             
             self.syncQueuedMessages(serverQueue: result.queuedMessages)
+            if let ds = result.deliveryStrategy, !ds.isEmpty {
+                let norm = (ds == "immediate") ? "immediate" : "queue"
+                self.serverMessageDeliveryStrategy = norm
+                if settings.messageDeliveryStrategy != norm {
+                    settings.messageDeliveryStrategy = norm
+                }
+            }
             if let mqe = result.managedQueueEnabled {
                 self.serverManagedQueueEnabled = mqe
                 if settings.managedQueueMergeEnabled != mqe {
@@ -2292,7 +2333,7 @@ public final class ChatViewModel {
     }
     
     @MainActor
-    public func loadOlderMessages() async {
+    public func loadOlderMessages(beforeApplyPrepend: (@MainActor () -> Void)? = nil) async {
         guard hasMore, !isLoadingOlder, let url = settings.serverURL else { return }
         if messages.contains(where: { extractStepIndex(from: $0) == 0 }) {
             self.hasMore = false
@@ -2322,6 +2363,9 @@ public final class ChatViewModel {
             let existingIds = Set(self.messages.map(\.id))
             let uniqueOlder = result.messages.filter { !existingIds.contains($0.id) }
             let combined = uniqueOlder + self.messages
+            if !uniqueOlder.isEmpty {
+                beforeApplyPrepend?()
+            }
             self.messages = sanitizeMessageOrder(combined)
             
             let hasEarliest = self.messages.contains(where: { self.extractStepIndex(from: $0) == 0 })

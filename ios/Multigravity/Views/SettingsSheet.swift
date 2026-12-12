@@ -204,6 +204,7 @@ public struct SettingsSheet: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
+                            .environment(\.layoutDirection, .leftToRight)
                             .onSubmit {
                                 saveLanAddress()
                             }
@@ -245,6 +246,7 @@ public struct SettingsSheet: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
+                            .environment(\.layoutDirection, .leftToRight)
                             .onSubmit {
                                 saveCustomAddress()
                             }
@@ -289,7 +291,11 @@ public struct SettingsSheet: View {
                 // MARK: - 4. 扩展与能力
                 Section(
                     header: Text("扩展与能力"),
-                    footer: Text("配置 Agent 权限模式、查看 MCP 工具与技能，并按需开启智能翻译、提示词建议与压缩后上下文回灌。")
+                    footer: Text(
+                        aiAssist.shouldShowSmartTranslation
+                            ? String(localized: "配置 Agent 权限模式、查看 MCP 工具与技能，并按需开启智能辅助与智能翻译。")
+                            : String(localized: "配置 Agent 权限模式、查看 MCP 工具与技能，并按需开启提示词建议与压缩后上下文回灌。")
+                    )
                 ) {
                     NavigationLink {
                         AgentPermissionSettingsView(
@@ -334,11 +340,29 @@ public struct SettingsSheet: View {
                                 .lineLimit(1)
                                 .layoutPriority(1)
                             Spacer(minLength: 8)
-                            Text(aiAssist.summaryText)
+                            Text(aiAssist.assistSummaryText)
                                 .font(.subheadline)
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
+                        }
+                    }
+
+                    if aiAssist.shouldShowSmartTranslation {
+                        NavigationLink {
+                            SmartTranslationSettingsView()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(String(localized: "智能翻译"))
+                                    .lineLimit(1)
+                                    .layoutPriority(1)
+                                Spacer(minLength: 8)
+                                Text(aiAssist.translationSummaryText)
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
                         }
                     }
                 }
@@ -877,7 +901,7 @@ public struct SettingsSheet: View {
                         channel: versionGuard.preferredGatewayChannel
                     )
                     async let fileLimits = try? APIClient.shared.fetchFileTransferLimits(baseURL: gwUrl)
-                    async let managedQueueOn = try? APIClient.shared.fetchManagedQueueEnabled(baseURL: gwUrl)
+                    async let queueModeState = try? APIClient.shared.fetchQueueModeState(baseURL: gwUrl)
                     await settings.syncUIPreferencesFromGateway(baseURL: gwUrl)
                     if let upd = await desktopUpd, desktopUpdateStatus != upd {
                         desktopUpdateStatus = upd
@@ -889,8 +913,13 @@ public struct SettingsSheet: View {
                         maxPreviewMB = lim.maxPreviewMB
                         maxDownloadMB = lim.maxDownloadMB
                     }
-                    if let enabled = await managedQueueOn, settings.managedQueueMergeEnabled != enabled {
-                        settings.managedQueueMergeEnabled = enabled
+                    if let qState = await queueModeState {
+                        if settings.messageDeliveryStrategy != qState.deliveryStrategy {
+                            settings.messageDeliveryStrategy = qState.deliveryStrategy
+                        }
+                        if settings.managedQueueMergeEnabled != qState.enabled {
+                            settings.managedQueueMergeEnabled = qState.enabled
+                        }
                     }
                 }
             }
@@ -1066,11 +1095,12 @@ public struct SettingsSheet: View {
     }
 
     private var inputInteractionSummary: String {
+        let isImmediate = settings.messageDeliveryStrategy == "immediate"
         let anyCustomized = settings.useFloatingComposer
             || settings.useGlassAttachmentPopover
             || settings.showInputBarPermissionChip
             || settings.enableVoiceMode
-            || settings.managedQueueMergeEnabled
+            || (!isImmediate && settings.managedQueueMergeEnabled)
             || settings.confirmBeforeStop
         return anyCustomized ? String(localized: "自定义") : String(localized: "默认")
     }
@@ -1099,7 +1129,7 @@ public struct SettingsSheet: View {
             return URL(string: "https://multigravity.app/zh-hant.html")
         case .ja:
             return URL(string: "https://multigravity.app/ja.html")
-        case .en, .tr, .vi, .ko, .ptBR, .ru, .es, .de, .fr, .id, .th, .it, .pl, .ar:
+        case .en, .tr, .vi, .ko, .ptBR, .ru, .es, .de, .fr, .id, .th, .it, .pl, .ar, .uk, .he, .ms:
             return URL(string: "https://multigravity.app/")
         }
     }
@@ -2731,6 +2761,44 @@ private struct ChatInterfaceSettingsView: View {
 private struct InputInteractionSettingsView: View {
     @State private var settings = AppSettings.shared
     @State private var isSyncingQueueMerge = false
+    @State private var isSyncingDeliveryStrategy = false
+
+    private var messageDeliveryStrategyBinding: Binding<String> {
+        Binding(
+            get: { settings.messageDeliveryStrategy },
+            set: { newValue in
+                let normalized = (newValue == "immediate") ? "immediate" : "queue"
+                let previous = settings.messageDeliveryStrategy
+                guard normalized != previous else { return }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    settings.messageDeliveryStrategy = normalized
+                }
+                guard settings.isPaired, !settings.isDemoMode, let gwUrl = settings.gatewayURL else { return }
+                isSyncingDeliveryStrategy = true
+                Task {
+                    defer {
+                        Task { @MainActor in isSyncingDeliveryStrategy = false }
+                    }
+                    do {
+                        let confirmed = try await APIClient.shared.setMessageDeliveryStrategy(normalized, baseURL: gwUrl)
+                        await MainActor.run {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                settings.messageDeliveryStrategy = confirmed.deliveryStrategy
+                                settings.managedQueueMergeEnabled = confirmed.enabled
+                            }
+                        }
+                    } catch {
+                        await MainActor.run {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                settings.messageDeliveryStrategy = previous
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    }
 
     private var voiceModeBinding: Binding<Bool> {
         Binding(
@@ -2787,7 +2855,7 @@ private struct InputInteractionSettingsView: View {
                 )
                 settingsDisplayToggle(
                     title: "输入栏显示单会话权限胶囊",
-                    subtitle: "开启后在聊天底边栏模型胶囊旁显示当前对话权限胶囊，轻点循环切换四种权限，长按上滑可快速直选；关闭时保持底边栏简洁，仍可长按右上角工具按钮修改当前会话权限。",
+                    subtitle: "开启后在聊天底边栏模型胶囊旁显示当前对话权限胶囊，轻点循环切换三种权限，长按上滑可快速直选；关闭时保持底边栏简洁，仍可长按右上角工具按钮修改当前会话权限。",
                     isOn: $settings.showInputBarPermissionChip
                 )
                 settingsDisplayToggle(
@@ -2798,12 +2866,35 @@ private struct InputInteractionSettingsView: View {
             }
 
             Section("发送与停止") {
-                settingsDisplayToggle(
-                    title: "队列合并发送",
-                    subtitle: "开启后支持多条排队消息合并发送与模式切换；关闭保持经典队列",
-                    isOn: managedQueueMergeBinding
-                )
-                .disabled(isSyncingQueueMerge)
+                VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("运行中发送消息")
+                        Text(
+                            settings.messageDeliveryStrategy == "immediate"
+                                ? String(localized: "与桌面端同步：在当前工具调用结束后立即发送，不进入队列")
+                                : String(localized: "与桌面端同步：等当前回复全部完成后再发送")
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    Picker("运行中发送消息", selection: messageDeliveryStrategyBinding) {
+                        Text("立即发送").tag("immediate")
+                        Text("排队等待").tag("queue")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(isSyncingDeliveryStrategy)
+                }
+                .padding(.vertical, 2)
+
+                if settings.messageDeliveryStrategy != "immediate" {
+                    settingsDisplayToggle(
+                        title: "队列合并发送",
+                        subtitle: "开启后支持多条排队消息合并发送与模式切换；关闭保持经典队列",
+                        isOn: managedQueueMergeBinding
+                    )
+                    .disabled(isSyncingQueueMerge)
+                }
 
                 settingsDisplayToggle(
                     title: "点击停止时二次确认",
@@ -2816,9 +2907,13 @@ private struct InputInteractionSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             guard settings.isPaired, !settings.isDemoMode, let gwUrl = settings.gatewayURL else { return }
-            if let enabled = try? await APIClient.shared.fetchManagedQueueEnabled(baseURL: gwUrl),
-               settings.managedQueueMergeEnabled != enabled {
-                settings.managedQueueMergeEnabled = enabled
+            if let qState = try? await APIClient.shared.fetchQueueModeState(baseURL: gwUrl) {
+                if settings.messageDeliveryStrategy != qState.deliveryStrategy {
+                    settings.messageDeliveryStrategy = qState.deliveryStrategy
+                }
+                if settings.managedQueueMergeEnabled != qState.enabled {
+                    settings.managedQueueMergeEnabled = qState.enabled
+                }
             }
         }
     }
@@ -3865,23 +3960,32 @@ extension SettingsSheet {
     @ViewBuilder
     fileprivate var settingsSearchResultsSection: some View {
         let q = settingsSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let entries: [(id: String, title: String, keywords: String)] = [
-            ("homeList", String(localized: "首页界面"), "home interface home list title quota group workspace folder status filter git branch pace cursor host 首页 界面 列表 标题 配额 分组 工作区 状态 筛选 分支 标签 配额条 匀速 刻度 主机名"),
-            ("chatInterface", String(localized: "对话界面"), "chat interface task assist overview hub bottom bar tool details context meter launchpad model picker quota window 对话 界面 任务辅助 概览 浮层 底部任务栏 工具 详情 上下文 胶囊 启动台 模型 余量 窗口"),
-            ("inputInteraction", String(localized: "输入与交互"), "input interaction floating composer glass attachment popover permission chip voice call dictation queue merge confirm stop 输入 交互 悬浮输入框 气泡 附件 权限胶囊 语音 通话 听写 队列 合并 停止 二次确认"),
-            ("perm", String(localized: "Agent 权限模式"), "permission preset request review auto turbo sandbox 权限 审批 沙箱 全自动"),
-            ("mcp", String(localized: "MCP 工具与技能看板"), "mcp skills plugins automations 技能 插件 定时任务"),
-            ("ai", String(localized: "AI 辅助与生命周期 Hooks"), "ai assist translate hooks prompt rehydrate 翻译 钩子 回灌 提示词 智能辅助"),
-            ("alerts", String(localized: "提醒内容"), ExternalPushChannelType.isSimplifiedChineseLocale
-                ? "notification alert push live activity bark feishu dingtalk webhook 通知 提醒 推送 灵动岛 外部推送 飞书 钉钉"
-                : "notification alert push live activity telegram discord slack webhook 通知 提醒 推送 外部推送"),
-            ("sounds", String(localized: "通知提示音"), "sound ringtone audio 提示音 声音 铃声"),
-            ("network", String(localized: "网络连接与诊断"), "network lan custom url probe diagnostics 网络 诊断 局域网 测速"),
-            ("files", String(localized: "文件与存储"), "files storage cache preview download 文件 存储 缓存 预览 下载"),
-            ("tips", String(localized: "功能速查与手势指南"), "tips gestures guide help 手势 技巧 指南"),
-        ].filter { entry in
-            entry.title.lowercased().contains(q) || entry.keywords.lowercased().contains(q)
-        }
+        let entries: [(id: String, title: String, keywords: String)] = {
+            var list: [(id: String, title: String, keywords: String)] = [
+                ("homeList", String(localized: "首页界面"), "home interface home list title quota group workspace folder status filter git branch pace cursor host 首页 界面 列表 标题 配额 分组 工作区 状态 筛选 分支 标签 配额条 匀速 刻度 主机名"),
+                ("chatInterface", String(localized: "对话界面"), "chat interface task assist overview hub bottom bar tool details context meter launchpad model picker quota window 对话 界面 任务辅助 概览 浮层 底部任务栏 工具 详情 上下文 胶囊 启动台 模型 余量 窗口"),
+                ("inputInteraction", String(localized: "输入与交互"), "input interaction floating composer glass attachment popover permission chip voice call dictation queue merge confirm stop 输入 交互 悬浮输入框 气泡 附件 权限胶囊 语音 通话 听写 队列 合并 停止 二次确认"),
+                ("perm", String(localized: "Agent 权限模式"), "permission preset request review auto turbo sandbox 权限 审批 沙箱 全自动"),
+                ("mcp", String(localized: "MCP 工具与技能看板"), "mcp skills plugins automations 技能 插件 定时任务"),
+                ("ai", String(localized: "AI 辅助与生命周期 Hooks"), "ai assist hooks prompt rehydrate engine api key 钩子 回灌 提示词 智能辅助 推理引擎"),
+                ("alerts", String(localized: "提醒内容"), ExternalPushChannelType.isSimplifiedChineseLocale
+                    ? "notification alert push live activity bark feishu dingtalk webhook 通知 提醒 推送 灵动岛 外部推送 飞书 钉钉"
+                    : "notification alert push live activity telegram discord slack webhook 通知 提醒 推送 外部推送"),
+                ("sounds", String(localized: "通知提示音"), "sound ringtone audio 提示音 声音 铃声"),
+                ("network", String(localized: "网络连接与诊断"), "network lan custom url probe diagnostics 网络 诊断 局域网 测速"),
+                ("files", String(localized: "文件与存储"), "files storage cache preview download 文件 存储 缓存 预览 下载"),
+                ("tips", String(localized: "功能速查与手势指南"), "tips gestures guide help 手势 技巧 指南"),
+            ]
+            if aiAssist.shouldShowSmartTranslation {
+                list.insert(
+                    ("translate", String(localized: "智能翻译"), "smart translation translate title outline status step swarm voice logs 翻译 智能翻译 标题 导轨 状态 步骤 蜂群 通话摘要 日志 诊断"),
+                    at: 6
+                )
+            }
+            return list.filter { entry in
+                entry.title.lowercased().contains(q) || entry.keywords.lowercased().contains(q)
+            }
+        }()
         Section(header: Text("搜索结果")) {
             if entries.isEmpty {
                 Text("未找到匹配的快捷设置项")
@@ -3935,6 +4039,10 @@ extension SettingsSheet {
                     case "tips":
                         NavigationLink(item.title) {
                             TipsAndGesturesGuideView()
+                        }
+                    case "translate":
+                        NavigationLink(item.title) {
+                            SmartTranslationSettingsView()
                         }
                     default:
                         NavigationLink(item.title) {

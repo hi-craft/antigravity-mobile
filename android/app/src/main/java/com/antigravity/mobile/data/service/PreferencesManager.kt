@@ -21,16 +21,42 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-class PreferencesManager(context: Context) {
+class PreferencesManager internal constructor(
+    context: Context,
+    private val securePrefs: SharedPreferences?
+) {
+    constructor(context: Context) : this(
+        context,
+        openSecurePrefs(context.applicationContext ?: context)
+    )
+
     private val appContext = context.applicationContext ?: context
-    private val securePrefs: SharedPreferences? = openSecurePrefs(appContext)
+
+    internal fun appCacheDir(): java.io.File = appContext.cacheDir
+    internal fun appFilesDir(): java.io.File = appContext.filesDir
 
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences("agy_standard_prefs", Context.MODE_PRIVATE)
 
     // Keep backing helpers initialized before any StateFlow initializers or init blocks read them.
     private val draftJson = JsonConfig.instance
-    private val memDraftImages = android.util.LruCache<String, List<ByteArray>>(16)
+    // Byte-budgeted LRU (16 MiB cap measured in KiB) so cached draft image byte arrays stay bounded in heap.
+    private val memDraftImages = object : android.util.LruCache<String, List<ByteArray>>(MAX_MEM_DRAFT_IMAGES_KB) {
+        override fun sizeOf(key: String, value: List<ByteArray>): Int {
+            var totalBytes = 0L
+            for (arr in value) totalBytes += arr.size.toLong()
+            return ((totalBytes + 1023L) / 1024L).coerceIn(1L, MAX_MEM_DRAFT_IMAGES_KB.toLong()).toInt()
+        }
+    }
+
+    fun trimMemory(level: Int) {
+        @Suppress("DEPRECATION")
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        ) {
+            memDraftImages.evictAll()
+        }
+    }
     // Serializes draft image file writes/deletes off the main thread in strict FIFO order.
     private val draftImageDiskExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "mgy-draft-img-io").apply { isDaemon = true }
@@ -47,6 +73,18 @@ class PreferencesManager(context: Context) {
     private var draftFileIndexedSafeKeys: MutableSet<String>? = null
     // In-memory cache for large JSON blobs migrated out of agy_standard_prefs.xml into CacheManager files.
     private val memJsonCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val jsonCacheGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    // Instance-scoped in-memory caches for EncryptedSharedPreferences secrets (shared app-wide via
+    // PreferencesManager.shared(), while keeping unit-test instances fully isolated).
+    @Volatile
+    private var memDeviceTokenCache: CachedSecret? = null
+    @Volatile
+    private var memDeviceIdCache: CachedSecret? = null
+    @Volatile
+    private var memE2eeKeyCache: CachedSecret? = null
+    private val memProfileCredentials = java.util.concurrent.ConcurrentHashMap<String, CachedSecret>()
+    private val pendingSecurePrefsClears = java.util.concurrent.atomic.AtomicInteger(0)
+    private val securePrefsClearGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     // In-memory draft text cache + debounced flush queue to avoid full XML rewrites on every keystroke.
     private val memDraftTexts = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val pendingDraftTextKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -156,31 +194,52 @@ class PreferencesManager(context: Context) {
                 }
             }
         }
-        _gatewayPlatformFlow.value = gatewayPlatform
+        _gatewayPlatformFlow.value = resolveGatewayPlatformFromMemory(cleanNs)
+        hydrateGatewayPlatformFromCacheAsync(cleanNs)
         _gatewayBaseUrlFlow.value = gatewayBaseUrl
     }
 
-    private fun enqueueSecurePrefsEdit(block: (SharedPreferences.Editor) -> Unit) {
+    private fun enqueueSecurePrefsEdit(
+        markPendingClear: Boolean = false,
+        block: (SharedPreferences.Editor) -> Unit
+    ) {
         val sp = securePrefs ?: return
-        draftImageDiskExecutor.execute {
-            runCatching {
-                val editor = sp.edit()
-                block(editor)
-                editor.apply()
+        if (markPendingClear) {
+            pendingSecurePrefsClears.incrementAndGet()
+        }
+        try {
+            draftImageDiskExecutor.execute {
+                try {
+                    runCatching {
+                        val editor = sp.edit()
+                        block(editor)
+                        editor.apply()
+                    }
+                } finally {
+                    if (markPendingClear) {
+                        pendingSecurePrefsClears.decrementAndGet()
+                    }
+                }
             }
+        } catch (t: Throwable) {
+            if (markPendingClear) {
+                pendingSecurePrefsClears.decrementAndGet()
+            }
+            throw t
         }
     }
 
     // MARK: - Per-Profile Secure Credentials & Profile Registry
 
-    fun readLegacyDeviceToken(): String? = securePrefs?.getString(KEY_DEVICE_TOKEN, null)
-    fun readLegacyDeviceId(): String? = securePrefs?.getString(KEY_DEVICE_ID, null)
-    fun readLegacyE2eeKeyB64(): String? = securePrefs?.getString(KEY_E2EE_KEY_B64, null)
+    fun readLegacyDeviceToken(): String? = deviceToken
+    fun readLegacyDeviceId(): String? = deviceId
+    fun readLegacyE2eeKeyB64(): String? = e2eeKeyB64
 
     fun clearLegacyCredentials() {
-        memDeviceTokenCache = null
-        memDeviceIdCache = null
-        memE2eeKeyCache = null
+        securePrefsClearGeneration.incrementAndGet()
+        memDeviceTokenCache = CachedSecret(null)
+        memDeviceIdCache = CachedSecret(null)
+        memE2eeKeyCache = CachedSecret(null)
         enqueueSecurePrefsEdit { editor ->
             editor.remove(KEY_DEVICE_TOKEN)
             editor.remove(KEY_DEVICE_ID)
@@ -189,10 +248,15 @@ class PreferencesManager(context: Context) {
     }
 
     private fun readProfileSecret(profileId: String, key: String): String? {
+        val sp = securePrefs ?: return null
         val fullKey = "p_${profileId}_$key"
         memProfileCredentials[fullKey]?.let { return it.value }
-        val sp = securePrefs ?: return null
+        val genBefore = securePrefsClearGeneration.get()
+        if (pendingSecurePrefsClears.get() > 0) return null
         val loaded = sp.getString(fullKey, null)
+        if (securePrefsClearGeneration.get() != genBefore || pendingSecurePrefsClears.get() > 0) {
+            return memProfileCredentials[fullKey]?.value
+        }
         memProfileCredentials[fullKey] = CachedSecret(loaded)
         return loaded
     }
@@ -230,9 +294,10 @@ class PreferencesManager(context: Context) {
     }
 
     fun clearProfileCredentials(profileId: String) {
-        memProfileCredentials.remove("p_${profileId}_$KEY_DEVICE_TOKEN")
-        memProfileCredentials.remove("p_${profileId}_$KEY_DEVICE_ID")
-        memProfileCredentials.remove("p_${profileId}_$KEY_E2EE_KEY_B64")
+        securePrefsClearGeneration.incrementAndGet()
+        memProfileCredentials["p_${profileId}_$KEY_DEVICE_TOKEN"] = CachedSecret(null)
+        memProfileCredentials["p_${profileId}_$KEY_DEVICE_ID"] = CachedSecret(null)
+        memProfileCredentials["p_${profileId}_$KEY_E2EE_KEY_B64"] = CachedSecret(null)
         enqueueSecurePrefsEdit { editor ->
             editor.remove("p_${profileId}_$KEY_DEVICE_TOKEN")
             editor.remove("p_${profileId}_$KEY_DEVICE_ID")
@@ -364,6 +429,7 @@ class PreferencesManager(context: Context) {
                 } catch (_: Exception) {}
             }
         } else {
+            val safeNs = CacheManager.sanitizeStorageNamespace(ns)
             val prefix = "p_${ns}_"
             for (k in prefs.all.keys.toList()) {
                 if (k.startsWith(prefix)) {
@@ -372,14 +438,26 @@ class PreferencesManager(context: Context) {
             }
             draftImageDiskExecutor.execute {
                 try {
-                    java.io.File(appContext.filesDir, "draft_files/profiles/$ns").deleteRecursively()
-                    java.io.File(appContext.cacheDir, "draft_images/profiles/$ns").deleteRecursively()
+                    if (safeNs.isNotEmpty()) {
+                        CacheManager.resolveContainedChild(
+                            java.io.File(appContext.filesDir, "draft_files/profiles"),
+                            safeNs
+                        )?.deleteRecursively()
+                        CacheManager.resolveContainedChild(
+                            java.io.File(appContext.cacheDir, "draft_images/profiles"),
+                            safeNs
+                        )?.deleteRecursively()
+                    }
                 } catch (_: Exception) {}
             }
         }
         editor.apply()
+        jsonCacheGeneration.incrementAndGet()
         val nsPrefix = "$ns:"
         memJsonCache.keys.removeIf { it.startsWith(nsPrefix) }
+        for (cacheName in ALL_MIGRATED_JSON_CACHES) {
+            memJsonCache["$ns:$cacheName"] = JSON_CACHE_NULL_SENTINEL
+        }
         draftImageDiskExecutor.execute {
             CacheManager.clearJsonCacheForNamespace(appContext, ns)
         }
@@ -414,9 +492,6 @@ class PreferencesManager(context: Context) {
 
     private val _themeModeFlow = MutableStateFlow(themeMode)
     val themeModeFlow: StateFlow<String> = _themeModeFlow.asStateFlow()
-
-    private val _appLanguageFlow = MutableStateFlow(appLanguage)
-    val appLanguageFlow: StateFlow<String> = _appLanguageFlow.asStateFlow()
 
     private val _gatewayPlatformFlow = MutableStateFlow(gatewayPlatform)
     val gatewayPlatformFlow: StateFlow<String?> = _gatewayPlatformFlow.asStateFlow()
@@ -671,6 +746,21 @@ class PreferencesManager(context: Context) {
     private val _managedQueueMergeEnabledFlow = MutableStateFlow(managedQueueMergeEnabled)
     val managedQueueMergeEnabledFlow: StateFlow<Boolean> = _managedQueueMergeEnabledFlow.asStateFlow()
 
+    /** 运行中发送消息策略（与桌面端 queuedMessageDeliveryStrategy 双向同步："immediate" | "queue"） */
+    var messageDeliveryStrategy: String
+        get() = when (prefs.getString(KEY_MESSAGE_DELIVERY_STRATEGY, "queue")) {
+            "immediate" -> "immediate"
+            else -> "queue"
+        }
+        set(value) {
+            val norm = if (value == "immediate") "immediate" else "queue"
+            prefs.edit().putString(KEY_MESSAGE_DELIVERY_STRATEGY, norm).apply()
+            _messageDeliveryStrategyFlow.value = norm
+        }
+
+    private val _messageDeliveryStrategyFlow = MutableStateFlow(messageDeliveryStrategy)
+    val messageDeliveryStrategyFlow: StateFlow<String> = _messageDeliveryStrategyFlow.asStateFlow()
+
     var cockpitEmailMasked: Boolean
         get() = prefs.getBoolean(KEY_COCKPIT_EMAIL_MASKED, false)
         set(value) {
@@ -732,29 +822,71 @@ class PreferencesManager(context: Context) {
             }
         }
         _gatewayPlatformFlow.value = gatewayPlatform
+        hydrateGatewayPlatformFromCacheAsync(currentNamespace())
         _gatewayBaseUrlFlow.value = gatewayBaseUrl
-        val savedLang = normalizeAppLanguage(prefs.getString(KEY_APP_LANGUAGE, "system"))
-        com.antigravity.mobile.ui.util.L10n.setLanguagePreference(savedLang)
-        _appLanguageFlow.value = savedLang
+        // Android always follows the system language (matching iOS); clear any legacy manual
+        // override so upgraded installs immediately track system locale without getting stuck.
+        if (prefs.contains(KEY_APP_LANGUAGE)) {
+            prefs.edit().remove(KEY_APP_LANGUAGE).apply()
+        }
+        com.antigravity.mobile.ui.util.L10n.setLanguagePreference("system")
+    }
+
+    private fun inferPlatformFromProjectsJson(projects: String?): String? {
+        if (projects.isNullOrBlank()) return null
+        return when {
+            projects.contains(":\\\\") || projects.contains(":/") || projects.contains(":\\") -> "windows"
+            projects.contains("/Users/") -> "darwin"
+            projects.contains("/home/") -> "linux"
+            else -> null
+        }
+    }
+
+    private fun hydrateGatewayPlatformFromCacheAsync(namespace: String = currentNamespace()) {
+        if (!prefs.getString(KEY_GATEWAY_PLATFORM, null).isNullOrBlank()) return
+        val cleanNs = namespace.trim()
+        val memProjects = peekMigratedJsonCache(JSON_CACHE_PROJECTS, cleanNs)
+        if (memProjects != null) {
+            if (memProjects !== JSON_CACHE_NULL_SENTINEL && memProjects != JSON_CACHE_NULL_SENTINEL) {
+                inferPlatformFromProjectsJson(memProjects)?.let { inferred ->
+                    if (currentNamespace() == cleanNs && _gatewayPlatformFlow.value.isNullOrBlank()) {
+                        _gatewayPlatformFlow.value = inferred
+                    }
+                }
+            }
+            return
+        }
+        val genBefore = jsonCacheGeneration.get()
+        draftImageDiskExecutor.execute {
+            if (jsonCacheGeneration.get() != genBefore) return@execute
+            if (currentNamespace() != cleanNs) return@execute
+            if (!prefs.getString(KEY_GATEWAY_PLATFORM, null).isNullOrBlank()) return@execute
+            val raw = readMigratedJsonCache(KEY_CACHED_PROJECTS, JSON_CACHE_PROJECTS, cleanNs)
+            if (jsonCacheGeneration.get() != genBefore) return@execute
+            val inferred = inferPlatformFromProjectsJson(raw)
+            if (inferred != null && currentNamespace() == cleanNs && _gatewayPlatformFlow.value.isNullOrBlank()) {
+                _gatewayPlatformFlow.value = inferred
+            }
+        }
+    }
+
+    private fun resolveGatewayPlatformFromMemory(namespace: String = currentNamespace()): String? {
+        val saved = prefs.getString(KEY_GATEWAY_PLATFORM, null)
+        if (!saved.isNullOrBlank()) return saved
+        // Heuristic fallback without synchronous disk I/O (safe on Main Thread / StrictMode):
+        // only inspect the warm in-memory projects cache; disk-backed cold hydration runs async.
+        val memProjects = peekMigratedJsonCache(JSON_CACHE_PROJECTS, namespace)
+        if (memProjects != null &&
+            memProjects !== JSON_CACHE_NULL_SENTINEL &&
+            memProjects != JSON_CACHE_NULL_SENTINEL
+        ) {
+            return inferPlatformFromProjectsJson(memProjects)
+        }
+        return null
     }
 
     var gatewayPlatform: String?
-        get() {
-            val saved = prefs.getString(KEY_GATEWAY_PLATFORM, null)
-            if (!saved.isNullOrBlank()) return saved
-            // Heuristic fallback: check cached projects or conversations for Windows/Mac path clues
-            val projects = cachedProjectsJson
-            if (!projects.isNullOrBlank()) {
-                if (projects.contains(":\\\\") || projects.contains(":/") || projects.contains(":\\")) {
-                    return "windows"
-                } else if (projects.contains("/Users/")) {
-                    return "darwin"
-                } else if (projects.contains("/home/")) {
-                    return "linux"
-                }
-            }
-            return null
-        }
+        get() = resolveGatewayPlatformFromMemory()
         set(value) {
             val clean = value?.trim()?.lowercase()
             if (clean.isNullOrBlank()) {
@@ -795,9 +927,14 @@ class PreferencesManager(context: Context) {
 
     var deviceToken: String?
         get() {
-            memDeviceTokenCache?.let { return it.value }
             val sp = securePrefs ?: return null
+            memDeviceTokenCache?.let { return it.value }
+            val genBefore = securePrefsClearGeneration.get()
+            if (pendingSecurePrefsClears.get() > 0) return null
             val loaded = sp.getString(KEY_DEVICE_TOKEN, null)
+            if (securePrefsClearGeneration.get() != genBefore || pendingSecurePrefsClears.get() > 0) {
+                return memDeviceTokenCache?.value
+            }
             memDeviceTokenCache = CachedSecret(loaded)
             return loaded
         }
@@ -814,9 +951,14 @@ class PreferencesManager(context: Context) {
 
     var deviceId: String?
         get() {
-            memDeviceIdCache?.let { return it.value }
             val sp = securePrefs ?: return null
+            memDeviceIdCache?.let { return it.value }
+            val genBefore = securePrefsClearGeneration.get()
+            if (pendingSecurePrefsClears.get() > 0) return null
             val loaded = sp.getString(KEY_DEVICE_ID, null)
+            if (securePrefsClearGeneration.get() != genBefore || pendingSecurePrefsClears.get() > 0) {
+                return memDeviceIdCache?.value
+            }
             memDeviceIdCache = CachedSecret(loaded)
             return loaded
         }
@@ -833,9 +975,14 @@ class PreferencesManager(context: Context) {
 
     var e2eeKeyB64: String?
         get() {
-            memE2eeKeyCache?.let { return it.value }
             val sp = securePrefs ?: return null
+            memE2eeKeyCache?.let { return it.value }
+            val genBefore = securePrefsClearGeneration.get()
+            if (pendingSecurePrefsClears.get() > 0) return null
             val loaded = sp.getString(KEY_E2EE_KEY_B64, null)
+            if (securePrefsClearGeneration.get() != genBefore || pendingSecurePrefsClears.get() > 0) {
+                return memE2eeKeyCache?.value
+            }
             memE2eeKeyCache = CachedSecret(loaded)
             return loaded
         }
@@ -848,48 +995,6 @@ class PreferencesManager(context: Context) {
             } else {
                 Log.e("PreferencesManager", "Cannot store e2eeKeyB64: EncryptedSharedPreferences unavailable.")
             }
-        }
-
-    private fun normalizeAppLanguage(raw: String?): String {
-        val clean = raw?.trim()?.replace('_', '-')?.lowercase(java.util.Locale.ROOT) ?: return "system"
-        return when {
-            clean.isEmpty() || clean == "system" -> "system"
-            clean == "en" || clean.startsWith("en-") -> "en"
-            clean == "ja" || clean.startsWith("ja-") -> "ja"
-            clean == "tr" || clean.startsWith("tr-") -> "tr"
-            clean == "vi" || clean == "vn" || clean.startsWith("vi-") -> "vi"
-            clean == "ko" || clean == "kr" || clean.startsWith("ko-") -> "ko"
-            clean == "pt" || clean.startsWith("pt-") -> "pt-BR"
-            clean == "ru" || clean.startsWith("ru-") -> "ru"
-            clean == "es" || clean.startsWith("es-") -> "es"
-            clean == "de" || clean.startsWith("de-") -> "de"
-            clean == "fr" || clean.startsWith("fr-") -> "fr"
-            clean == "id" || clean.startsWith("id-") || clean == "in" || clean.startsWith("in-") -> "id"
-            clean == "th" || clean.startsWith("th-") -> "th"
-            clean == "it" || clean.startsWith("it-") || clean == "italian" || clean == "italiano" -> "it"
-            clean == "pl" || clean.startsWith("pl-") || clean == "polish" || clean == "polski" -> "pl"
-            clean == "ar" || clean.startsWith("ar-") || clean == "ara" || clean == "arabic" || clean == "العربية" -> "ar"
-            clean == "zh-hant" || clean.startsWith("zh-hant-") || clean == "zh-tw" || clean == "zh-hk" || clean == "zh-mo" || clean == "hant" || clean == "traditional" -> "zh-Hant"
-            clean == "zh" || clean == "zh-cn" || clean.startsWith("zh-hans") || clean == "zh-sg" -> "zh"
-            else -> "system"
-        }
-    }
-
-    var appLanguage: String
-        get() = normalizeAppLanguage(prefs.getString(KEY_APP_LANGUAGE, "system"))
-        set(value) {
-            val normalized = normalizeAppLanguage(value)
-            if (normalized == "system") {
-                prefs.edit().remove(KEY_APP_LANGUAGE).apply()
-            } else {
-                prefs.edit().putString(KEY_APP_LANGUAGE, normalized).apply()
-            }
-            // Update L10n BEFORE emitting on _appLanguageFlow so Compose observers always
-            // read the newly selected locale during recomposition.
-            com.antigravity.mobile.ui.util.L10n.setLanguagePreference(normalized)
-            _appLanguageFlow.value = normalized
-            val wireLang = if (normalized == "zh") "zh-CN" else normalized
-            pushRoamingPref { it.updateUIPreferences(appLanguage = wireLang) }
         }
 
     var themeMode: String
@@ -1011,9 +1116,16 @@ class PreferencesManager(context: Context) {
     suspend fun syncUIPreferencesFromGateway() {
         if (!isPaired() || isDemoMode || DemoGateway.isEnabled) return
         val client = ApiClient.defaultInstance ?: return
+        client.fetchQueueModeState().onSuccess { qState ->
+            if (messageDeliveryStrategy != qState.deliveryStrategy) {
+                messageDeliveryStrategy = qState.deliveryStrategy
+            }
+            if (managedQueueMergeEnabled != qState.enabled) {
+                managedQueueMergeEnabled = qState.enabled
+            }
+        }
         client.fetchUIPreferences().onSuccess { remote ->
             if (remote.updatedAtMs == 0L) {
-                val wireLang = if (appLanguage == "zh") "zh-CN" else appLanguage
                 client.updateUIPreferences(
                     showToolDetails = showToolDetails,
                     showRunningTasksExpanded = showRunningTasksExpanded,
@@ -1028,7 +1140,6 @@ class PreferencesManager(context: Context) {
                     cockpitEmailMasked = cockpitEmailMasked,
                     shareCardSkinId = shareCardSkinId,
                     displayCurrency = displayCurrency,
-                    appLanguage = wireLang,
                     ifUnsetOnly = true
                 ).onSuccess { seeded ->
                     if (seeded.updatedAtMs > 0L) {
@@ -1047,7 +1158,7 @@ class PreferencesManager(context: Context) {
         }
     }
 
-    private fun applyRemoteUIPreferences(remote: com.antigravity.mobile.data.model.RoamingUIPreferences) {
+    internal fun applyRemoteUIPreferences(remote: com.antigravity.mobile.data.model.RoamingUIPreferences) {
         isApplyingRemoteUIPrefs = true
         try {
             if (showToolDetails != remote.showToolDetails) showToolDetails = remote.showToolDetails
@@ -1075,12 +1186,8 @@ class PreferencesManager(context: Context) {
                     displayCurrency = normCur
                 }
             }
-            if (remote.appLanguage.isNotBlank()) {
-                val normLang = normalizeAppLanguage(remote.appLanguage)
-                if (appLanguage != normLang) {
-                    appLanguage = normLang
-                }
-            }
+            // App language on Android always follows the system locale (matching iOS) and must
+            // never be overridden by cross-client roaming remote.appLanguage.
         } finally {
             isApplyingRemoteUIPrefs = false
         }
@@ -1228,9 +1335,35 @@ class PreferencesManager(context: Context) {
         }
     }
 
-    var enableLiveNotifications: Boolean
-        get() = prefs.getBoolean(KEY_LIVE_NOTIFICATIONS, true)
-        set(value) = prefs.edit().putBoolean(KEY_LIVE_NOTIFICATIONS, value).apply()
+    /** 推送通知总开关（FCM 远程推送与审批/完成高优提醒，默认开启；升级时继承旧版 live_notifications） */
+    var enablePushNotifications: Boolean
+        get() = if (prefs.contains(KEY_PUSH_NOTIFICATIONS)) {
+            prefs.getBoolean(KEY_PUSH_NOTIFICATIONS, true)
+        } else {
+            prefs.getBoolean(KEY_LIVE_NOTIFICATIONS, true)
+        }
+        set(value) {
+            prefs.edit().putBoolean(KEY_PUSH_NOTIFICATIONS, value).apply()
+            _enablePushNotificationsFlow.value = value
+        }
+
+    private val _enablePushNotificationsFlow = MutableStateFlow(enablePushNotifications)
+    val enablePushNotificationsFlow: StateFlow<Boolean> = _enablePushNotificationsFlow.asStateFlow()
+
+    /** 实时活动开关（锁屏/通知栏任务进展与 Android 16 实时更新胶囊，默认开启；升级时继承旧版 live_notifications） */
+    var enableLiveActivities: Boolean
+        get() = if (prefs.contains(KEY_LIVE_ACTIVITIES)) {
+            prefs.getBoolean(KEY_LIVE_ACTIVITIES, true)
+        } else {
+            prefs.getBoolean(KEY_LIVE_NOTIFICATIONS, true)
+        }
+        set(value) {
+            prefs.edit().putBoolean(KEY_LIVE_ACTIVITIES, value).apply()
+            _enableLiveActivitiesFlow.value = value
+        }
+
+    private val _enableLiveActivitiesFlow = MutableStateFlow(enableLiveActivities)
+    val enableLiveActivitiesFlow: StateFlow<Boolean> = _enableLiveActivitiesFlow.asStateFlow()
 
     // MARK: - Notification Sounds (通知提示音，与 iOS AppSettings 保持一致)
 
@@ -1390,7 +1523,12 @@ class PreferencesManager(context: Context) {
         memJsonCache[memKey]?.let { cached ->
             return if (cached === JSON_CACHE_NULL_SENTINEL || cached == JSON_CACHE_NULL_SENTINEL) null else cached
         }
+        val genBefore = jsonCacheGeneration.get()
         val fromFile = CacheManager.readJsonCacheFile(appContext, ns, cacheName)
+        if (jsonCacheGeneration.get() != genBefore) {
+            val latest = memJsonCache[memKey]
+            return if (latest == null || latest === JSON_CACHE_NULL_SENTINEL || latest == JSON_CACHE_NULL_SENTINEL) null else latest
+        }
         if (fromFile != null) {
             memJsonCache[memKey] = fromFile
             return fromFile
@@ -1398,10 +1536,14 @@ class PreferencesManager(context: Context) {
         // Transparent one-time migration from legacy SharedPreferences XML into dedicated CacheManager file.
         val legacyKey = scopedKey(prefBaseKey, ns)
         val legacy = prefs.getString(legacyKey, null)
+        if (jsonCacheGeneration.get() != genBefore) {
+            val latest = memJsonCache[memKey]
+            return if (latest == null || latest === JSON_CACHE_NULL_SENTINEL || latest == JSON_CACHE_NULL_SENTINEL) null else latest
+        }
         if (legacy != null) {
             memJsonCache[memKey] = legacy
             draftImageDiskExecutor.execute {
-                if (CacheManager.writeJsonCacheFile(appContext, ns, cacheName, legacy)) {
+                if (jsonCacheGeneration.get() == genBefore && CacheManager.writeJsonCacheFile(appContext, ns, cacheName, legacy)) {
                     prefs.edit().remove(legacyKey).apply()
                 }
             }
@@ -1723,23 +1865,23 @@ class PreferencesManager(context: Context) {
     }
 
     // MARK: - Draft file attachments (documents / archives / source files)
-    private fun draftFilesKey(cascadeId: String) = scopedKey("draft_files_" + cascadeId.replace('/', '_').replace(':', '_'))
+    private fun draftFilesKey(cascadeId: String) = scopedKey("draft_files_" + sanitizeDraftDirKey(cascadeId))
 
     private fun draftFilesBaseDir(): java.io.File {
-        val ns = currentNamespace()
+        val ns = CacheManager.sanitizeStorageNamespace(currentNamespace())
         return if (ns.isEmpty()) {
             java.io.File(appContext.filesDir, "draft_files")
         } else {
-            java.io.File(appContext.filesDir, "draft_files/profiles/$ns")
+            java.io.File(java.io.File(appContext.filesDir, "draft_files/profiles"), ns)
         }
     }
 
     private fun draftImagesBaseDir(namespace: String = currentNamespace()): java.io.File {
-        val ns = namespace.trim()
+        val ns = CacheManager.sanitizeStorageNamespace(namespace)
         return if (ns.isEmpty()) {
             java.io.File(appContext.cacheDir, "draft_images")
         } else {
-            java.io.File(appContext.cacheDir, "draft_images/profiles/$ns")
+            java.io.File(java.io.File(appContext.cacheDir, "draft_images/profiles"), ns)
         }
     }
 
@@ -1844,14 +1986,17 @@ class PreferencesManager(context: Context) {
 
     /** App-private directory holding local copies of files attached to a draft. */
     fun draftFilesDir(cascadeId: String): java.io.File {
-        val safeKey = cascadeId.replace('/', '_').replace(':', '_')
-        return java.io.File(draftFilesBaseDir(), safeKey).apply { mkdirs() }
+        val baseDir = draftFilesBaseDir().apply { mkdirs() }
+        val safeKey = sanitizeDraftDirKey(cascadeId)
+        val resolved = CacheManager.resolveContainedChild(baseDir, safeKey)
+            ?: java.io.File(baseDir, sanitizeDraftDirKey("fallback_${cascadeId.hashCode()}"))
+        return resolved.apply { mkdirs() }
     }
 
     fun saveDraftFiles(cascadeId: String, files: List<com.antigravity.mobile.data.model.AttachmentFile>) {
         if (cascadeId.isBlank()) return
         val ns = currentNamespace()
-        val safeKey = cascadeId.replace('/', '_').replace(':', '_')
+        val safeKey = sanitizeDraftDirKey(cascadeId)
         updateDraftFileIndexKey(ns, safeKey, files.isNotEmpty())
         try {
             if (files.isEmpty()) {
@@ -1867,7 +2012,7 @@ class PreferencesManager(context: Context) {
 
     fun loadDraftFiles(cascadeId: String): List<com.antigravity.mobile.data.model.AttachmentFile> {
         if (cascadeId.isBlank()) return emptyList()
-        val safeKey = cascadeId.replace('/', '_').replace(':', '_')
+        val safeKey = sanitizeDraftDirKey(cascadeId)
         val ns = currentNamespace()
         val loaded = try {
             val raw = prefs.getString(draftFilesKey(cascadeId), null) ?: return emptyList()
@@ -1883,7 +2028,7 @@ class PreferencesManager(context: Context) {
     fun hasDraftFiles(cascadeId: String): Boolean {
         if (cascadeId.isBlank()) return false
         val ns = currentNamespace()
-        val safeKey = cascadeId.replace('/', '_').replace(':', '_')
+        val safeKey = sanitizeDraftDirKey(cascadeId)
         val indexedResult: Boolean? = synchronized(draftFileIndexLock) {
             if (draftFileIndexNamespace == ns) {
                 draftFileIndexedSafeKeys?.contains(safeKey)
@@ -1916,14 +2061,14 @@ class PreferencesManager(context: Context) {
     fun clearDraftFiles(cascadeId: String) {
         if (cascadeId.isBlank()) return
         val ns = currentNamespace()
-        val safeKey = cascadeId.replace('/', '_').replace(':', '_')
+        val safeKey = sanitizeDraftDirKey(cascadeId)
         updateDraftFileIndexKey(ns, safeKey, false)
         try {
             prefs.edit().remove(draftFilesKey(cascadeId)).apply()
-            val dirToDelete = java.io.File(draftFilesBaseDir(), safeKey)
+            val baseDir = draftFilesBaseDir()
             draftImageDiskExecutor.execute {
                 try {
-                    dirToDelete.deleteRecursively()
+                    CacheManager.resolveContainedChild(baseDir, safeKey)?.deleteRecursively()
                 } catch (_: Exception) {}
             }
         } catch (_: Exception) {}
@@ -1938,7 +2083,7 @@ class PreferencesManager(context: Context) {
         if (cascadeId.isBlank()) return
         val snapshot = images.toList()
         val ns = currentNamespace()
-        val safeKey = cascadeId.replace('/', '_').replace(':', '_')
+        val safeKey = sanitizeDraftDirKey(cascadeId)
         memDraftImages.put(cascadeId, snapshot)
         updateDraftImageIndexKey(ns, safeKey, snapshot.isNotEmpty())
         if (snapshot.isEmpty()) {
@@ -1946,7 +2091,8 @@ class PreferencesManager(context: Context) {
         }
         draftImageDiskExecutor.execute {
             try {
-                val dir = java.io.File(draftImagesBaseDir(ns), safeKey)
+                val baseDir = draftImagesBaseDir(ns)
+                val dir = CacheManager.resolveContainedChild(baseDir, safeKey) ?: return@execute
                 if (snapshot.isEmpty()) {
                     if (dir.exists()) {
                         dir.deleteRecursively()
@@ -1968,18 +2114,22 @@ class PreferencesManager(context: Context) {
         memDraftImages.get(cascadeId)?.let { return it }
         return try {
             val ns = currentNamespace()
-            val safeKey = cascadeId.replace('/', '_').replace(':', '_')
-            val dir = java.io.File(draftImagesBaseDir(ns), safeKey)
+            val safeKey = sanitizeDraftDirKey(cascadeId)
+            val baseDir = draftImagesBaseDir(ns)
+            val dir = CacheManager.resolveContainedChild(baseDir, safeKey) ?: return emptyList()
             if (!dir.exists()) {
                 memDraftImages.put(cascadeId, emptyList())
                 updateDraftImageIndexKey(ns, safeKey, false)
                 return emptyList()
             }
-            val files = dir.listFiles()?.sortedBy { it.name } ?: run {
-                memDraftImages.put(cascadeId, emptyList())
-                updateDraftImageIndexKey(ns, safeKey, false)
-                return emptyList()
-            }
+            val files = dir.listFiles()
+                ?.filter { it.isFile }
+                ?.sortedWith(compareBy<java.io.File>({ parseDraftImageSortIndex(it.name) }, { it.name }))
+                ?: run {
+                    memDraftImages.put(cascadeId, emptyList())
+                    updateDraftImageIndexKey(ns, safeKey, false)
+                    return emptyList()
+                }
             val loaded = files.mapNotNull {
                 try { it.readBytes() } catch (_: Exception) { null }
             }
@@ -1996,13 +2146,14 @@ class PreferencesManager(context: Context) {
         // Store emptyList() in memory immediately so hasDraftImages/loadDraftImages never read
         // stale on-disk files before the queued FIFO background deletion completes.
         val ns = currentNamespace()
-        val safeKey = cascadeId.replace('/', '_').replace(':', '_')
+        val safeKey = sanitizeDraftDirKey(cascadeId)
         memDraftImages.put(cascadeId, emptyList())
         updateDraftImageIndexKey(ns, safeKey, false)
         clearDraftImageMetas(cascadeId)
         draftImageDiskExecutor.execute {
             try {
-                val dir = java.io.File(draftImagesBaseDir(ns), safeKey)
+                val baseDir = draftImagesBaseDir(ns)
+                val dir = CacheManager.resolveContainedChild(baseDir, safeKey) ?: return@execute
                 if (dir.exists()) {
                     dir.deleteRecursively()
                 }
@@ -2011,7 +2162,7 @@ class PreferencesManager(context: Context) {
     }
 
     private fun draftImageMetasKey(cascadeId: String) =
-        scopedKey(KEY_DRAFT_IMAGE_METAS_PREFIX + cascadeId.replace('/', '_').replace(':', '_'))
+        scopedKey(KEY_DRAFT_IMAGE_METAS_PREFIX + sanitizeDraftDirKey(cascadeId))
 
     fun saveDraftImageMetas(
         cascadeId: String,
@@ -2144,7 +2295,7 @@ class PreferencesManager(context: Context) {
         if (cascadeId.isBlank()) return false
         memDraftImages.get(cascadeId)?.let { return it.isNotEmpty() }
         val ns = currentNamespace()
-        val safeKey = cascadeId.replace('/', '_').replace(':', '_')
+        val safeKey = sanitizeDraftDirKey(cascadeId)
         val indexedResult: Boolean? = synchronized(draftImageIndexLock) {
             if (draftImageIndexNamespace == ns) {
                 draftImageIndexedSafeKeys?.contains(safeKey)
@@ -2347,11 +2498,12 @@ class PreferencesManager(context: Context) {
     fun clear() {
         val keptVoiceTroubleshootShown = hasShownVoiceTroubleshootBubble
         val keptDraftSyncDeviceId = prefs.getString(KEY_DRAFT_SYNC_DEVICE_ID, null)
-        memDeviceTokenCache = null
-        memDeviceIdCache = null
-        memE2eeKeyCache = null
+        securePrefsClearGeneration.incrementAndGet()
+        memDeviceTokenCache = CachedSecret(null)
+        memDeviceIdCache = CachedSecret(null)
+        memE2eeKeyCache = CachedSecret(null)
         memProfileCredentials.clear()
-        enqueueSecurePrefsEdit { it.clear() }
+        enqueueSecurePrefsEdit(markPendingClear = true) { it.clear() }
         prefs.edit().clear().apply()
         val editor = prefs.edit()
         // Persist fresh-install default explicitly so re-pairing in the same install never triggers legacy downgrade
@@ -2365,13 +2517,11 @@ class PreferencesManager(context: Context) {
             editor.putString(KEY_DRAFT_SYNC_DEVICE_ID, keptDraftSyncDeviceId)
         }
         editor.apply()
-        memDeviceTokenCache = null
-        memDeviceIdCache = null
-        memE2eeKeyCache = null
         memDeletedConversations = null
         memMcpServers = null
         memSkills = null
         memDraftImages.evictAll()
+        jsonCacheGeneration.incrementAndGet()
         memJsonCache.clear()
         memDraftTexts.clear()
         pendingDraftTextKeys.clear()
@@ -2381,8 +2531,19 @@ class PreferencesManager(context: Context) {
             draftTextFlushJob = null
         }
         val activeNs = currentNamespace()
+        for (cacheName in ALL_MIGRATED_JSON_CACHES) {
+            memJsonCache["$activeNs:$cacheName"] = JSON_CACHE_NULL_SENTINEL
+        }
+        if (activeNs.isNotEmpty()) {
+            for (cacheName in ALL_MIGRATED_JSON_CACHES) {
+                memJsonCache[":$cacheName"] = JSON_CACHE_NULL_SENTINEL
+            }
+        }
         draftImageDiskExecutor.execute {
             CacheManager.clearJsonCacheForNamespace(appContext, activeNs)
+            if (activeNs.isNotEmpty()) {
+                CacheManager.clearJsonCacheForNamespace(appContext, "")
+            }
         }
         synchronized(draftImageIndexLock) {
             draftImageIndexNamespace = activeNs
@@ -2394,7 +2555,6 @@ class PreferencesManager(context: Context) {
         }
         lastRemoteUIPrefsUpdatedAtMs = 0L
         com.antigravity.mobile.ui.util.L10n.setLanguagePreference("system")
-        _appLanguageFlow.value = "system"
         _themeModeFlow.value = "system"
         _fontSizeScaleFlow.value = "standard"
         _enableVoiceModeFlow.value = false
@@ -2419,6 +2579,9 @@ class PreferencesManager(context: Context) {
         _useGlassAttachmentPopoverFlow.value = false
         _useFloatingComposerFlow.value = false
         _managedQueueMergeEnabledFlow.value = false
+        _messageDeliveryStrategyFlow.value = "queue"
+        _enablePushNotificationsFlow.value = true
+        _enableLiveActivitiesFlow.value = true
         _notificationCompleteSoundFlow.value = DEFAULT_COMPLETE_SOUND
         _notificationActionSoundFlow.value = DEFAULT_ACTION_SOUND
         _notificationErrorSoundFlow.value = DEFAULT_ERROR_SOUND
@@ -2542,13 +2705,6 @@ class PreferencesManager(context: Context) {
         }
 
         @Volatile
-        private var memDeviceTokenCache: CachedSecret? = null
-        @Volatile
-        private var memDeviceIdCache: CachedSecret? = null
-        @Volatile
-        private var memE2eeKeyCache: CachedSecret? = null
-        private val memProfileCredentials = java.util.concurrent.ConcurrentHashMap<String, CachedSecret>()
-        @Volatile
         private var memDeletedConversations: Map<String, Long>? = null
         @Volatile
         private var memMcpServers: List<McpServerState>? = null
@@ -2562,6 +2718,13 @@ class PreferencesManager(context: Context) {
         private const val JSON_CACHE_MCP_SERVERS = "mcp_servers"
         private const val JSON_CACHE_SKILLS = "skills"
         private const val JSON_CACHE_MODEL_CATALOG = "model_catalog"
+        private val ALL_MIGRATED_JSON_CACHES = listOf(
+            JSON_CACHE_CONVERSATIONS,
+            JSON_CACHE_PROJECTS,
+            JSON_CACHE_MCP_SERVERS,
+            JSON_CACHE_SKILLS,
+            JSON_CACHE_MODEL_CATALOG
+        )
 
         private const val KEY_GATEWAY_PLATFORM = "gateway_platform"
         private const val KEY_GATEWAY_URL = "gateway_base_url"
@@ -2596,13 +2759,16 @@ class PreferencesManager(context: Context) {
         const val KEY_USE_GLASS_ATTACHMENT_POPOVER = "use_glass_attachment_popover"
         const val KEY_USE_FLOATING_COMPOSER = "use_floating_composer"
         const val KEY_MANAGED_QUEUE_MERGE_ENABLED = "managed_queue_merge_enabled"
+        const val KEY_MESSAGE_DELIVERY_STRATEGY = "message_delivery_strategy"
         private const val KEY_FAVORITE_MODEL_1 = "favorite_model_1"
         private const val KEY_FAVORITE_MODEL_2 = "favorite_model_2"
         private const val KEY_DEFAULT_GEMINI_MODEL = "default_gemini_model"
         private const val KEY_DEFAULT_CLAUDE_MODEL = "default_claude_model"
         private const val KEY_DEFAULT_ORCHESTRATOR_MODEL = "default_orchestrator_model"
         private const val KEY_DEFAULT_NEW_SESSION_PROVIDER = "default_new_session_provider"
-        private const val KEY_LIVE_NOTIFICATIONS = "live_notifications"
+        const val KEY_LIVE_NOTIFICATIONS = "live_notifications"
+        const val KEY_PUSH_NOTIFICATIONS = "push_notifications"
+        const val KEY_LIVE_ACTIVITIES = "live_activities"
         const val KEY_NOTIFICATION_COMPLETE_SOUND = "notification_complete_sound"
         const val KEY_NOTIFICATION_ACTION_SOUND = "notification_action_sound"
         const val KEY_NOTIFICATION_ERROR_SOUND = "notification_error_sound"
@@ -2651,5 +2817,35 @@ class PreferencesManager(context: Context) {
         private const val KEY_IS_DEMO_MODE = "is_demo_mode"
         private const val KEY_CACHE_RETENTION_DAYS = "cache_retention_days_v1"
         private const val KEY_MEDIA_CACHE_MAX_MB = "media_cache_max_mb_v1"
+        private const val MAX_MEM_DRAFT_IMAGES_KB = 16 * 1024
+        private val SAFE_DRAFT_DIR_KEY_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+        private val DRAFT_IMG_INDEX_REGEX = Regex("^draft_(\\d+)\\.png$")
+
+        /**
+         * Produces a strictly flat, filesystem-safe directory key for draft attachments and images.
+         * Preserves backward compatibility for standard cascade IDs (including `/` and `:` normalized to `_`),
+         * while deterministically hashing `.` / `..` / `profiles` / backslash / traversal / control inputs
+         * so `clearDraftFiles` / `clearDraftImages` can never escape or wipe sibling namespaces.
+         */
+        internal fun sanitizeDraftDirKey(cascadeId: String): String {
+            val normalized = cascadeId.trim().replace('/', '_').replace(':', '_')
+            if (normalized.isNotEmpty() &&
+                !normalized.equals("profiles", ignoreCase = true) &&
+                !normalized.contains("..") &&
+                SAFE_DRAFT_DIR_KEY_REGEX.matches(normalized)
+            ) {
+                return normalized
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(cascadeId.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+                .take(24)
+            return "k_$digest"
+        }
+
+        internal fun parseDraftImageSortIndex(fileName: String): Int {
+            return DRAFT_IMG_INDEX_REGEX.matchEntire(fileName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Int.MAX_VALUE
+        }
     }
 }

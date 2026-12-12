@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -338,6 +339,18 @@ func (p *Proxy) handleGetCascadeNuxes(w http.ResponseWriter, r *http.Request, rp
 		reqBody, _ = io.ReadAll(io.LimitReader(r.Body, 64*1024))
 	}
 
+	// Snapshot leader request metadata synchronously BEFORE entering doCtx so the detached
+	// singleflight goroutine never reads/clones *http.Request concurrently with net/http finishing it.
+	reqMethod := r.Method
+	reqHost := r.Host
+	reqHeaders := r.Header.Clone()
+	var reqURLCopy url.URL
+	if r.URL != nil {
+		reqURLCopy = *r.URL
+	}
+	reqURLCopy.Path = reqPath
+	reqURLCopy.RawPath = ""
+
 	flightKey := reqPath
 	res, err := p.nuxFlights.doCtx(r.Context(), flightKey, func() (cachedRPCResponse, error) {
 		p.nuxCacheMu.RLock()
@@ -353,8 +366,16 @@ func (p *Proxy) handleGetCascadeNuxes(w http.ResponseWriter, r *http.Request, rp
 		rec := newBufferedResponseWriter()
 		defer rec.release()
 
-		fwdReq, cancel := cloneCachedRPCRequest(r, reqPath, reqBody)
+		fwdCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		fwdURL := reqURLCopy
+		fwdReq, reqErr := http.NewRequestWithContext(fwdCtx, reqMethod, fwdURL.String(), bytes.NewReader(reqBody))
+		if reqErr != nil {
+			return cachedRPCResponse{statusCode: http.StatusBadGateway}, nil
+		}
+		fwdReq.Host = reqHost
+		fwdReq.Header = reqHeaders.Clone()
+		fwdReq.ContentLength = int64(len(reqBody))
 		rp.ServeHTTP(rec, fwdReq)
 
 		if !rec.wroteHeader {
@@ -383,6 +404,9 @@ func (p *Proxy) handleGetCascadeNuxes(w http.ResponseWriter, r *http.Request, rp
 		}, nil
 	})
 	if err != nil {
+		if r.Context().Err() == nil {
+			http.Error(w, "Upstream RPC error", http.StatusBadGateway)
+		}
 		return
 	}
 
@@ -440,6 +464,18 @@ func (p *Proxy) handleGetAuthStatus(w http.ResponseWriter, r *http.Request, rp h
 		reqBody, _ = io.ReadAll(io.LimitReader(r.Body, 64*1024))
 	}
 
+	// Snapshot leader request metadata synchronously BEFORE entering doCtx so the detached
+	// singleflight goroutine never reads/clones *http.Request concurrently with net/http finishing it.
+	reqMethod := r.Method
+	reqHost := r.Host
+	reqHeaders := r.Header.Clone()
+	var reqURLCopy url.URL
+	if r.URL != nil {
+		reqURLCopy = *r.URL
+	}
+	reqURLCopy.Path = reqPath
+	reqURLCopy.RawPath = ""
+
 	flightKey := reqPath
 	res, err := p.authStatusFlights.doCtx(r.Context(), flightKey, func() (cachedRPCResponse, error) {
 		p.authStatusCacheMu.RLock()
@@ -455,8 +491,16 @@ func (p *Proxy) handleGetAuthStatus(w http.ResponseWriter, r *http.Request, rp h
 		rec := newBufferedResponseWriter()
 		defer rec.release()
 
-		fwdReq, cancel := cloneCachedRPCRequest(r, reqPath, reqBody)
+		fwdCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		fwdURL := reqURLCopy
+		fwdReq, reqErr := http.NewRequestWithContext(fwdCtx, reqMethod, fwdURL.String(), bytes.NewReader(reqBody))
+		if reqErr != nil {
+			return cachedRPCResponse{statusCode: http.StatusBadGateway}, nil
+		}
+		fwdReq.Host = reqHost
+		fwdReq.Header = reqHeaders.Clone()
+		fwdReq.ContentLength = int64(len(reqBody))
 		rp.ServeHTTP(rec, fwdReq)
 
 		if !rec.wroteHeader {
@@ -485,6 +529,9 @@ func (p *Proxy) handleGetAuthStatus(w http.ResponseWriter, r *http.Request, rp h
 		}, nil
 	})
 	if err != nil {
+		if r.Context().Err() == nil {
+			http.Error(w, "Upstream RPC error", http.StatusBadGateway)
+		}
 		return
 	}
 
@@ -1180,7 +1227,9 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 	for id, cs := range parsedEntries {
 		zombieCheck[id] = cs.data
 	}
-	filterDeletedZombieSummariesForDir(zombieCheck, p.resolveAntigravitySubPath("conversations"))
+	if zombies := filterDeletedZombieSummariesForDir(zombieCheck, p.resolveAntigravitySubPath("conversations")); len(zombies) > 0 {
+		p.evictExternallyDeletedCascades(zombies, false)
+	}
 
 	rawStatuses := make(map[string]string, len(zombieCheck))
 	rawModTimes := make(map[string]time.Time, len(zombieCheck))
@@ -1221,7 +1270,7 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 				subagentRoots[id] = cs.rootID
 			}
 		}
-		if !IsDeletedCascade(id) {
+		if !IsCascadeDeletedOrEvicted(id) {
 			if !cs.archived {
 				rawPreset := cs.permissionPreset
 				if rawPreset == "" {
@@ -1271,7 +1320,7 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 			}
 			visited[next] = true
 			if !subagentIDs[next] {
-				if _, exists := zombieCheck[next]; exists && !IsDeletedCascade(next) {
+				if _, exists := zombieCheck[next]; exists && !IsCascadeDeletedOrEvicted(next) {
 					return next
 				}
 				break
@@ -1279,7 +1328,7 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 			cur = next
 		}
 		if root := subagentRoots[id]; root != "" && !subagentIDs[root] {
-			if _, exists := zombieCheck[root]; exists && !IsDeletedCascade(root) {
+			if _, exists := zombieCheck[root]; exists && !IsCascadeDeletedOrEvicted(root) {
 				return root
 			}
 		}
@@ -1290,7 +1339,7 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 	waitingSubagentParents := make(map[string]bool)
 	subagentLatestModTime := make(map[string]time.Time)
 	for id := range subagentIDs {
-		if IsDeletedCascade(id) {
+		if IsCascadeDeletedOrEvicted(id) {
 			continue
 		}
 		cs := parsedEntries[id]
@@ -1345,7 +1394,7 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 		perIDVariant += "|tl:" + reqTitleLang
 	}
 	perIDGlobalGen := p.enrichedList.currentPerIDGen()
-	autoTitleEnabled := !isEnglishLangTag(langHint) && p.AIAssistPrefs().TitleTranslateEnabled && p.IsAIAssistAvailable()
+	autoTitleEnabled := !isEnglishLangTag(langHint) && p.AIAssistPrefs().TitleTranslateEnabled && p.IsTranslationAvailable()
 	now := time.Now()
 
 	reusedPerID := make(map[string]*perIDEnrichedSummaryEntry, len(zombieCheck))
@@ -1450,7 +1499,7 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 
 	// Partition entries into O(1) per-ID cache hits vs O(|delta|) dirty entries to enrich.
 	for id := range zombieCheck {
-		if IsDeletedCascade(id) || subagentIDs[id] {
+		if IsCascadeDeletedOrEvicted(id) || subagentIDs[id] {
 			continue
 		}
 		cs := parsedEntries[id]
@@ -1568,7 +1617,7 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 
 	// Enrich ONLY the dirty/missed entries (O(|delta|) instead of O(N))!
 	for id, s := range summaries {
-		if IsDeletedCascade(id) {
+		if IsCascadeDeletedOrEvicted(id) {
 			delete(summaries, id)
 			continue
 		}
@@ -1750,6 +1799,20 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 
 		meta, _ := s["trajectoryMetadata"].(map[string]interface{})
 		curPID, _ := meta["projectId"].(string)
+		annPID := ""
+		if annMap, ok := s["annotations"].(map[string]interface{}); ok {
+			if rawAnnPID, ok := annMap["projectId"].(string); ok {
+				annPID = strings.TrimSpace(rawAnnPID)
+			}
+		}
+		if annPID != "" {
+			curPID = annPID
+			if meta == nil {
+				meta = make(map[string]interface{})
+			}
+			meta["projectId"] = annPID
+			s["trajectoryMetadata"] = meta
+		}
 		var sourceMeta map[string]interface{}
 		if meta != nil {
 			sourceMeta, _ = meta["sourceMetadata"].(map[string]interface{})
@@ -1760,9 +1823,17 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 			s["cloud"] = true
 		}
 
-		wsRes := resolveWorkspace(curPID, wsURIs, sourceMeta)
+		// When a conversation was explicitly moved via annotations.projectId (Antigravity 2.40.0),
+		// honor the target project or outside-of-project instead of letting stale workspaceUris pull it back.
+		effectiveWSURIs := wsURIs
+		if annPID == "outside-of-project" {
+			effectiveWSURIs = nil
+		}
+		wsRes := resolveWorkspace(curPID, effectiveWSURIs, sourceMeta)
 		setCachedCascadeScheduled(id, wsRes.IsScheduledTask)
-		if wsRes.IsScheduledTask {
+		if annPID == "outside-of-project" {
+			s["workspaceName"] = "Chat"
+		} else if wsRes.IsScheduledTask {
 			s["isScheduledTask"] = true
 			if (curPID == "" || curPID == "outside-of-project") && wsRes.ProjectID != "" {
 				if meta == nil {
@@ -1778,7 +1849,7 @@ func (p *Proxy) enrichRawTrajectoriesEntries(
 			s["workspaceName"] = "Chat"
 		} else {
 			resolvedPID, resolvedWSName := wsRes.ProjectID, wsRes.WorkspaceName
-			if (curPID == "" || curPID == "outside-of-project" || sidecarProjectIDs[curPID]) && len(wsURIs) > 0 {
+			if annPID == "" && (curPID == "" || curPID == "outside-of-project" || sidecarProjectIDs[curPID]) && len(wsURIs) > 0 {
 				if resolvedPID == "" {
 					resolvedPID = lazyMatchProjectID(wsURIs)
 					if resolvedPID != "" && resolvedWSName == "" {
@@ -3021,21 +3092,21 @@ func areAllCloudSandboxHomeURIs(uris []string) bool {
 	return true
 }
 
-func filterDeletedZombieSummaries(summaries map[string]map[string]interface{}) {
-	filterDeletedZombieSummariesForDir(summaries, resolveAntigravitySubPath("conversations"))
+func filterDeletedZombieSummaries(summaries map[string]map[string]interface{}) []string {
+	return filterDeletedZombieSummariesForDir(summaries, resolveAntigravitySubPath("conversations"))
 }
 
-func filterDeletedZombieSummariesForDir(summaries map[string]map[string]interface{}, convDir string) {
+func filterDeletedZombieSummariesForDir(summaries map[string]map[string]interface{}, convDir string) []string {
 	if len(summaries) == 0 {
-		return
+		return nil
 	}
 	if convDir == "" {
-		return
+		return nil
 	}
 	agDir := filepath.Dir(convDir)
 	diskConvIDs, ok := loadCachedDiskConvIDs(convDir)
 	if !ok {
-		return
+		return nil
 	}
 
 	matchedOnDisk := false
@@ -3047,6 +3118,7 @@ func filterDeletedZombieSummariesForDir(summaries map[string]map[string]interfac
 	}
 
 	now := time.Now()
+	var removed []string
 	for id, s := range summaries {
 		if isCloudSummaryMap(s) {
 			continue
@@ -3089,7 +3161,9 @@ func filterDeletedZombieSummariesForDir(summaries map[string]map[string]interfac
 		}
 
 		delete(summaries, id)
+		removed = append(removed, id)
 	}
+	return removed
 }
 
 // isGrpcWebFramed checks if data matches gRPC-Web / Connect framed streaming format:
@@ -3108,11 +3182,11 @@ func isGrpcWebFramed(data []byte) bool {
 		if flag != 0x00 && flag != 0x01 && flag != 0x80 {
 			return false
 		}
-		msgLen := int(binary.BigEndian.Uint32(data[idx+1 : idx+5]))
-		if idx+5+msgLen > len(data) {
+		rawLen := binary.BigEndian.Uint32(data[idx+1 : idx+5])
+		if uint64(rawLen) > uint64(len(data)-idx-5) {
 			return false
 		}
-		idx += 5 + msgLen
+		idx += 5 + int(rawLen)
 	}
 	return idx == len(data)
 }
@@ -3179,7 +3253,11 @@ func normalizeFileTypes(body []byte) []byte {
 	idx := 0
 	for idx < len(body) {
 		flag := body[idx]
-		msgLen := int(binary.BigEndian.Uint32(body[idx+1 : idx+5]))
+		rawLen := binary.BigEndian.Uint32(body[idx+1 : idx+5])
+		if uint64(rawLen) > uint64(len(body)-idx-5) {
+			return body
+		}
+		msgLen := int(rawLen)
 		payload := body[idx+5 : idx+5+msgLen]
 
 		if flag == 0x00 || flag == 0x01 {

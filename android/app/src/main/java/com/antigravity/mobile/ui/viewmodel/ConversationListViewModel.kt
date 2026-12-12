@@ -622,6 +622,12 @@ class ConversationListViewModel(
     private val _archivedConversations = MutableStateFlow<List<ConversationItem>>(emptyList())
     val archivedConversations: StateFlow<List<ConversationItem>> = _archivedConversations.asStateFlow()
 
+    private val _archivedProjects = MutableStateFlow<List<ProjectItem>>(emptyList())
+    val archivedProjects: StateFlow<List<ProjectItem>> = _archivedProjects.asStateFlow()
+
+    private val _isLoadingArchivedProjects = MutableStateFlow(false)
+    val isLoadingArchivedProjects: StateFlow<Boolean> = _isLoadingArchivedProjects.asStateFlow()
+
     private val _archivedHasMore = MutableStateFlow(false)
     val archivedHasMore: StateFlow<Boolean> = _archivedHasMore.asStateFlow()
 
@@ -2087,6 +2093,8 @@ class ConversationListViewModel(
         _usesServerArchivedPagination.value = false
         archivedPageItems = emptyList()
         _archivedConversations.value = emptyList()
+        _archivedProjects.value = emptyList()
+        _isLoadingArchivedProjects.value = false
         archivedNextOffset = 0
         archivedLoadedQuery = ""
         _archivedCompletedQuery.value = ""
@@ -2749,6 +2757,21 @@ class ConversationListViewModel(
         }
     }
 
+    suspend fun claimBankedQuotaReset(
+        resetId: String,
+        requestId: String
+    ): Result<CockpitQuotaResponse> {
+        val startEpoch = com.antigravity.mobile.data.model.GatewayRuntimeState.epoch
+        val result = apiClient.claimBankedQuotaReset(resetId, requestId)
+        result.onSuccess { updated ->
+            if (com.antigravity.mobile.data.model.GatewayRuntimeState.epoch == startEpoch) {
+                _quotaData.value = updated
+                viewModelScope.launch { loadModelCatalog(force = true) }
+            }
+        }
+        return result
+    }
+
     fun loadProjects() {
         if (!prefs.isPaired()) {
             if (_projects.value.isEmpty()) {
@@ -2792,29 +2815,13 @@ class ConversationListViewModel(
         val existingIndex = rawConversations.indexOfFirst { it.id == item.id }
         val updatedList = if (existingIndex >= 0) {
             val old = rawConversations[existingIndex]
-            val merged = old.copy(
-                title = if (item.title.isNotBlank() && item.title != "未命名会话".loc && item.title != "会话详情".loc) item.title else old.title,
-                status = if (item.status != ConversationStatus.UNKNOWN) item.status else old.status,
-                stepCount = maxOf(old.stepCount, item.stepCount),
-                workspaceName = if (item.workspaceName.isNotBlank() && item.workspaceName != "Chat") item.workspaceName else old.workspaceName,
-                isScheduledTask = if (item.workspaceName.isNotBlank() && item.workspaceName != "Chat") (item.isScheduledTask || (item.workspaceName == old.workspaceName && old.isScheduledTask)) else old.isScheduledTask,
-                lastModifiedTime = old.lastModifiedTime,
-                isUnread = item.isUnread,
-                hasSwarm = item.hasSwarm || old.hasSwarm,
-                swarmWorkingCount = if (item.hasSwarm) item.swarmWorkingCount else old.swarmWorkingCount,
-                swarmTotalMembers = if (item.hasSwarm) item.swarmTotalMembers else old.swarmTotalMembers,
-                isSideQuestion = old.isSideQuestion || item.isSideQuestion,
-                branchParentId = old.branchParentId?.takeIf { it.isNotBlank() } ?: item.branchParentId,
-                branchParentTitle = old.branchParentTitle?.takeIf { it.isNotBlank() } ?: item.branchParentTitle,
-                forkStepIndex = old.forkStepIndex ?: item.forkStepIndex,
-                isCloud = old.isCloud || item.isCloud
-            )
+            val merged = mergeUpsertedConversation(old, item)
             if (merged == old) return
             val list = rawConversations.toMutableList()
             list[existingIndex] = merged
             list
         } else {
-            listOf(item) + rawConversations
+            listOf(normalizeUpsertedConversation(item)) + rawConversations
         }
         val sorted = sortConversations(updatedList)
         rawConversations = sorted
@@ -3117,6 +3124,78 @@ class ConversationListViewModel(
                 apiClient.updateProjectAlias(targetPath, trimmed).onFailure { err ->
                     Log.e("ConvListVM", "Failed to sync project alias to gateway: ${err.message}")
                 }
+            }
+        }
+    }
+
+    fun loadArchivedProjects() {
+        if (!prefs.isPaired()) return
+        val startEpoch = com.antigravity.mobile.data.model.GatewayRuntimeState.epoch
+        _isLoadingArchivedProjects.value = true
+        viewModelScope.launch {
+            try {
+                apiClient.fetchArchivedProjects().onSuccess { list ->
+                    if (com.antigravity.mobile.data.model.GatewayRuntimeState.epoch != startEpoch) return@onSuccess
+                    _archivedProjects.value = list
+                }.onFailure { err ->
+                    Log.w("ConvListVM", "Failed to load archived projects: ${err.message}")
+                }
+            } finally {
+                if (com.antigravity.mobile.data.model.GatewayRuntimeState.epoch == startEpoch) {
+                    _isLoadingArchivedProjects.value = false
+                }
+            }
+        }
+    }
+
+    fun setProjectArchived(projectId: String, archived: Boolean, onResult: ((Boolean) -> Unit)? = null) {
+        val cleanId = projectId.trim()
+        if (cleanId.isEmpty() || !prefs.isPaired()) {
+            onResult?.invoke(false)
+            return
+        }
+        val startEpoch = com.antigravity.mobile.data.model.GatewayRuntimeState.epoch
+        viewModelScope.launch {
+            val res = apiClient.setProjectArchived(cleanId, archived)
+            if (com.antigravity.mobile.data.model.GatewayRuntimeState.epoch != startEpoch) return@launch
+            if (res.isSuccess) {
+                if (archived) {
+                    val moved = _projects.value.firstOrNull { (it.rawId ?: it.id) == cleanId }
+                    _projects.value = _projects.value.filterNot { (it.rawId ?: it.id) == cleanId }
+                    if (moved != null && _archivedProjects.value.none { (it.rawId ?: it.id) == cleanId }) {
+                        _archivedProjects.value = listOf(moved.copy(archived = true)) + _archivedProjects.value
+                    }
+                } else {
+                    _archivedProjects.value = _archivedProjects.value.filterNot { (it.rawId ?: it.id) == cleanId }
+                }
+                loadProjects()
+                loadArchivedProjects()
+                refresh()
+                onResult?.invoke(true)
+            } else {
+                Log.w("ConvListVM", "setProjectArchived($cleanId, $archived) failed: ${res.exceptionOrNull()?.message}")
+                onResult?.invoke(false)
+            }
+        }
+    }
+
+    fun moveConversationToProject(item: ConversationItem, targetProjectId: String, onResult: ((Boolean) -> Unit)? = null) {
+        if (item.isDraft || !prefs.isPaired()) {
+            onResult?.invoke(false)
+            return
+        }
+        val cleanPid = targetProjectId.trim().ifEmpty { "outside-of-project" }
+        val startEpoch = com.antigravity.mobile.data.model.GatewayRuntimeState.epoch
+        viewModelScope.launch {
+            val res = apiClient.moveConversationToProject(item.id, cleanPid)
+            if (com.antigravity.mobile.data.model.GatewayRuntimeState.epoch != startEpoch) return@launch
+            if (res.isSuccess) {
+                refresh()
+                loadProjects()
+                onResult?.invoke(true)
+            } else {
+                Log.w("ConvListVM", "moveConversationToProject(${item.id}, $cleanPid) failed: ${res.exceptionOrNull()?.message}")
+                onResult?.invoke(false)
             }
         }
     }
@@ -4150,4 +4229,81 @@ class ConversationListViewModel(
         eventsClient.close()
         super.onCleared()
     }
+}
+
+internal fun normalizeUpsertedConversation(item: ConversationItem): ConversationItem {
+    val sanitizedSwarmWorking = item.swarmWorkingCount.coerceAtLeast(0)
+    val sanitizedSwarmTotal = item.swarmTotalMembers.coerceAtLeast(0)
+    val hasActiveWork = item.hasRunningTasks || item.hasRunningSubagents || sanitizedSwarmWorking > 0
+    val normalizedStatus = when {
+        item.status.needsAction -> item.status
+        hasActiveWork -> ConversationStatus.RUNNING
+        else -> item.status
+    }
+    val normalizedActionKind = if (normalizedStatus.needsAction) {
+        item.actionKind?.trim()?.takeIf { it.isNotEmpty() }
+    } else {
+        null
+    }
+    return if (
+        sanitizedSwarmWorking == item.swarmWorkingCount &&
+        sanitizedSwarmTotal == item.swarmTotalMembers &&
+        normalizedStatus == item.status &&
+        normalizedActionKind == item.actionKind
+    ) {
+        item
+    } else {
+        item.copy(
+            status = normalizedStatus,
+            swarmWorkingCount = sanitizedSwarmWorking,
+            swarmTotalMembers = sanitizedSwarmTotal,
+            actionKind = normalizedActionKind
+        )
+    }
+}
+
+internal fun mergeUpsertedConversation(old: ConversationItem, item: ConversationItem): ConversationItem {
+    val hasAuthoritativeStatus = item.status != ConversationStatus.UNKNOWN
+    val mergedHasRunningTasks = if (hasAuthoritativeStatus) item.hasRunningTasks else old.hasRunningTasks
+    val mergedHasRunningSubagents = if (hasAuthoritativeStatus) item.hasRunningSubagents else old.hasRunningSubagents
+    val mergedHasSwarm = item.hasSwarm || old.hasSwarm
+    val itemSwarmWorking = item.swarmWorkingCount.coerceAtLeast(0)
+    val mergedSwarmWorkingCount = when {
+        item.hasSwarm || itemSwarmWorking > 0 -> itemSwarmWorking
+        !hasAuthoritativeStatus || item.status == ConversationStatus.RUNNING -> old.swarmWorkingCount
+        else -> 0
+    }
+    val mergedSwarmTotalMembers = if (item.hasSwarm) item.swarmTotalMembers.coerceAtLeast(0) else old.swarmTotalMembers
+    val rawStatus = if (hasAuthoritativeStatus) item.status else old.status
+    val mergedHasActiveWork = mergedHasRunningTasks || mergedHasRunningSubagents || mergedSwarmWorkingCount > 0
+    val mergedStatus = when {
+        rawStatus.needsAction -> rawStatus
+        mergedHasActiveWork -> ConversationStatus.RUNNING
+        else -> rawStatus
+    }
+    val mergedActionKind = when {
+        !mergedStatus.needsAction -> null
+        !item.actionKind.isNullOrBlank() -> item.actionKind.trim()
+        else -> old.actionKind
+    }
+    return old.copy(
+        title = if (item.title.isNotBlank() && item.title != "未命名会话".loc && item.title != "会话详情".loc) item.title else old.title,
+        status = mergedStatus,
+        stepCount = maxOf(old.stepCount, item.stepCount),
+        workspaceName = if (item.workspaceName.isNotBlank() && item.workspaceName != "Chat") item.workspaceName else old.workspaceName,
+        isScheduledTask = if (item.workspaceName.isNotBlank() && item.workspaceName != "Chat") (item.isScheduledTask || (item.workspaceName == old.workspaceName && old.isScheduledTask)) else old.isScheduledTask,
+        lastModifiedTime = old.lastModifiedTime,
+        isUnread = item.isUnread,
+        hasRunningTasks = mergedHasRunningTasks,
+        hasRunningSubagents = mergedHasRunningSubagents,
+        hasSwarm = mergedHasSwarm,
+        swarmWorkingCount = mergedSwarmWorkingCount,
+        swarmTotalMembers = mergedSwarmTotalMembers,
+        isSideQuestion = old.isSideQuestion || item.isSideQuestion,
+        branchParentId = old.branchParentId?.takeIf { it.isNotBlank() } ?: item.branchParentId,
+        branchParentTitle = old.branchParentTitle?.takeIf { it.isNotBlank() } ?: item.branchParentTitle,
+        forkStepIndex = old.forkStepIndex ?: item.forkStepIndex,
+        actionKind = mergedActionKind,
+        isCloud = old.isCloud || item.isCloud
+    )
 }

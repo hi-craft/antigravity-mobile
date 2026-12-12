@@ -18,13 +18,13 @@ import (
 )
 
 const (
-	titleTranslateBatchSize         = 12
-	titleTranslateFailBackoff       = 10 * time.Minute
-	titleTranslateSingleTimeout     = 15 * time.Second
-	titleTranslateBatchTimeout      = 25 * time.Second
-	maxTranslatedTitleRunes         = 120
-	maxTitleTranslatorTrackedIDs    = 4096
-	maxTitleTranslatorFailBackoffs  = 2048
+	titleTranslateBatchSize        = 12
+	titleTranslateFailBackoff      = 10 * time.Minute
+	titleTranslateSingleTimeout    = 15 * time.Second
+	titleTranslateBatchTimeout     = 25 * time.Second
+	maxTranslatedTitleRunes        = 120
+	maxTitleTranslatorTrackedIDs   = 4096
+	maxTitleTranslatorFailBackoffs = 2048
 )
 
 var titleTranslateDebounce = 2 * time.Second
@@ -289,6 +289,12 @@ func normalizeTitleTargetLang(rawCode, rawName string) (string, string) {
 		return "pl", "Polish"
 	case lower == "ar" || strings.HasPrefix(lower, "ar-") || lower == "ara" || lower == "arabic" || lower == "العربية":
 		return "ar", "Arabic"
+	case lower == "uk" || strings.HasPrefix(lower, "uk-") || lower == "ukr" || lower == "ukrainian" || lower == "українська":
+		return "uk", "Ukrainian"
+	case lower == "he" || strings.HasPrefix(lower, "he-") || lower == "iw" || strings.HasPrefix(lower, "iw-") || lower == "heb" || lower == "hebrew" || lower == "עברית":
+		return "he", "Hebrew"
+	case lower == "ms" || strings.HasPrefix(lower, "ms-") || lower == "msa" || lower == "may" || lower == "zsm" || lower == "malay" || lower == "melayu" || lower == "bahasa-melayu" || lower == "bahasa melayu" || lower == "bahasa-malaysia" || lower == "bahasa malaysia":
+		return "ms", "Malay"
 	case lower == "en" || strings.HasPrefix(lower, "en-"):
 		return "en", "English"
 	}
@@ -386,6 +392,29 @@ func isUntitledPlaceholderTitle(title string) bool {
 		t == "المحادثة الحالية" ||
 		t == "دردشة جديدة" ||
 		t == "محادثة جديدة" ||
+		t == "Без назви" ||
+		t == "Сесія без назви" ||
+		t == "Чат без назви" ||
+		t == "Поточна сесія" ||
+		t == "Поточний чат" ||
+		t == "Новий чат" ||
+		t == "Нова розмова" ||
+		t == "ללא כותרת" ||
+		t == "הפעלה ללא כותרת" ||
+		t == "שיחה ללא כותרת" ||
+		t == "הפעלה נוכחית" ||
+		t == "צ׳אט נוכחי" ||
+		t == "צ'אט נוכחי" ||
+		t == "צ׳אט חדש" ||
+		t == "צ'אט חדש" ||
+		t == "שיחה חדשה" ||
+		t == "Tanpa tajuk" ||
+		t == "Sesi tanpa tajuk" ||
+		t == "Sembang tanpa tajuk" ||
+		t == "Sesi semasa" ||
+		t == "Sembang semasa" ||
+		t == "Sembang baharu" ||
+		t == "Perbualan baharu" ||
 		strings.EqualFold(t, "Untitled") ||
 		strings.EqualFold(t, "Untitled Session") ||
 		strings.EqualFold(t, "Current Session") ||
@@ -647,7 +676,7 @@ func titleNeedsTranslation(title, targetLang string) bool {
 			}
 			return false
 		}
-		return latinCount >= 3 || hanCount >= 2 || kanaCount > 0 || hangulCount > 0
+		return latinCount >= 3 || hanCount >= 2 || kanaCount > 0 || hangulCount > 0 || arabicCount > 0 || thaiCount > 0 || hebrewCount > 0
 	case "ar", "fa":
 		if arabicCount >= 2 {
 			if latinCount >= 4 && hasCommonEnglishGlueWord(t) && arabicCount*3 < (arabicCount+latinCount) {
@@ -655,7 +684,7 @@ func titleNeedsTranslation(title, targetLang string) bool {
 			}
 			return false
 		}
-		return latinCount >= 3 || hanCount >= 2 || kanaCount > 0 || hangulCount > 0 || cyrillicCount > 0 || thaiCount > 0
+		return latinCount >= 3 || hanCount >= 2 || kanaCount > 0 || hangulCount > 0 || cyrillicCount > 0 || thaiCount > 0 || hebrewCount > 0
 	case "th":
 		if thaiCount >= 2 {
 			if latinCount >= 4 && hasCommonEnglishGlueWord(t) && thaiCount*3 < (thaiCount+latinCount) {
@@ -663,14 +692,17 @@ func titleNeedsTranslation(title, targetLang string) bool {
 			}
 			return false
 		}
-		return latinCount >= 3 || hanCount >= 2 || kanaCount > 0 || hangulCount > 0 || cyrillicCount > 0
+		return latinCount >= 3 || hanCount >= 2 || kanaCount > 0 || hangulCount > 0 || cyrillicCount > 0 || arabicCount > 0 || hebrewCount > 0
 	case "he", "iw":
 		if hebrewCount >= 2 {
+			if latinCount >= 4 && hasCommonEnglishGlueWord(t) && hebrewCount*3 < (hebrewCount+latinCount) {
+				return true
+			}
 			return false
 		}
-		return latinCount >= 3 || hanCount >= 2
+		return latinCount >= 3 || hanCount >= 2 || kanaCount > 0 || hangulCount > 0 || cyrillicCount > 0 || arabicCount > 0 || thaiCount > 0
 	default:
-		return latinCount >= 3 || hanCount >= 2 || kanaCount > 0 || hangulCount > 0 || cyrillicCount > 0 || thaiCount > 0
+		return latinCount >= 3 || hanCount >= 2 || kanaCount > 0 || hangulCount > 0 || cyrillicCount > 0 || arabicCount > 0 || thaiCount > 0 || hebrewCount > 0
 	}
 }
 
@@ -790,7 +822,7 @@ func (p *Proxy) maybeAutoTranslateSummaries(summaries map[string]map[string]inte
 	if isEnglishLangTag(targetLang) {
 		return
 	}
-	if !p.IsAIAssistAvailable() {
+	if !p.IsTranslationAvailable() {
 		return
 	}
 	enabledAt, ok := parseSummaryTimestamp(prefs.TitleTranslateEnabledAt)
@@ -1075,7 +1107,7 @@ func (p *Proxy) translateAndApplyCandidates(ctx context.Context, candidates []ti
 
 	if len(candidates) == 1 {
 		prompt := buildSingleTitleTranslatePrompt(candidates[0].SourceTitle, targetLang, targetLangName)
-		resp, usedModel, err := p.CallLSModelResponse(ctx, prompt, nil)
+		resp, usedModel, err := p.CallTranslationModelResponse(ctx, prompt, nil)
 		primaryModel = usedModel
 		llmCalls++
 		totalUsage.Add(usedModel.Usage)
@@ -1090,7 +1122,7 @@ func (p *Proxy) translateAndApplyCandidates(ctx context.Context, candidates []ti
 		}
 	} else {
 		prompt := buildBatchTitleTranslatePrompt(candidates, targetLang, targetLangName)
-		resp, usedModel, err := p.CallLSModelResponse(ctx, prompt, nil)
+		resp, usedModel, err := p.CallTranslationModelResponse(ctx, prompt, nil)
 		primaryModel = usedModel
 		llmCalls++
 		totalUsage.Add(usedModel.Usage)
@@ -1125,7 +1157,7 @@ func (p *Proxy) translateAndApplyCandidates(ctx context.Context, candidates []ti
 	// On custom APIs (fbModel == nil), NEVER explode into 1-by-1 retries for items the same model
 	// already returned cleanly in valid JSON; only recover up to 3 items when batch JSON itself failed.
 	if len(retryIndices) > 0 {
-		fbModel := p.ResolveAIAssistFallbackModel(ctx, primaryModel.Enum)
+		fbModel := p.ResolveTranslationFallbackModel(ctx, primaryModel.Enum)
 		if fbModel != nil || (batchParseFailed && len(candidates) > 1) {
 			fbName := primaryModel.ID
 			if fbModel != nil {
@@ -1141,7 +1173,7 @@ func (p *Proxy) translateAndApplyCandidates(ctx context.Context, candidates []ti
 					sub[j] = candidates[origIdx]
 				}
 				fbCtx, cancel := context.WithTimeout(ctx, titleTranslateBatchTimeout)
-				fbResp, fbUsed, fbErr := p.CallLSModelResponse(fbCtx, buildBatchTitleTranslatePrompt(sub, targetLang, targetLangName), fbModel)
+				fbResp, fbUsed, fbErr := p.CallTranslationModelResponse(fbCtx, buildBatchTitleTranslatePrompt(sub, targetLang, targetLangName), fbModel)
 				cancel()
 				llmCalls++
 				totalUsage.Add(fbUsed.Usage)
@@ -1179,7 +1211,7 @@ func (p *Proxy) translateAndApplyCandidates(ctx context.Context, candidates []ti
 			for _, origIdx := range singleRetryIndices {
 				c := candidates[origIdx]
 				sCtx, cancel := context.WithTimeout(ctx, titleTranslateSingleTimeout)
-				oneResp, oneUsed, oneErr := p.CallLSModelResponse(sCtx, buildSingleTitleTranslatePrompt(c.SourceTitle, targetLang, targetLangName), fbModel)
+				oneResp, oneUsed, oneErr := p.CallTranslationModelResponse(sCtx, buildSingleTitleTranslatePrompt(c.SourceTitle, targetLang, targetLangName), fbModel)
 				cancel()
 				llmCalls++
 				totalUsage.Add(oneUsed.Usage)
@@ -1229,7 +1261,7 @@ func (p *Proxy) translateAndApplyCandidates(ctx context.Context, candidates []ti
 			}
 		}
 	}
-	engMode, prov, mdl := p.activeAIAssistEngineLogMeta(primaryModel)
+	engMode, prov, mdl := p.activeTranslationEngineLogMeta(primaryModel)
 	logStatus := "ok"
 	errStr := ""
 	if translated == 0 && failed > 0 {

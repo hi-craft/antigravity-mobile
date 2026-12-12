@@ -227,6 +227,7 @@ import com.antigravity.mobile.ui.components.DraftConflictBanner
 import com.antigravity.mobile.ui.components.SideQuestionInlineCardsSection
 
 private val BracketPlaceholderRegex = Regex("\\[[^\\[\\]\\n]+\\]")
+private val LINE_RANGE_SUFFIX_REGEX = Regex(""":l?\d+(?:[:-]l?\d+)?$""")
 
 private sealed interface EntryScrollTarget {
     data object Bottom : EntryScrollTarget
@@ -253,7 +254,9 @@ fun ChatScreen(
     onSwitchDraftWorkspace: () -> Unit = {},
     onOpenSettings: (() -> Unit)? = null,
     onPrefetchTokenHistory: () -> Unit = {},
-    dismissModalsTrigger: Int = 0
+    dismissModalsTrigger: Int = 0,
+    initialLaunchAction: com.antigravity.mobile.data.service.HomeScreenQuickAction.ChatLaunchAction? = null,
+    onConsumeInitialLaunchAction: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = rememberHaptic()
@@ -999,6 +1002,21 @@ fun ChatScreen(
             glassMultiVisualMediaLauncher.launch(request)
         }
     }
+    var focusInputAfterCaptureDismiss by remember(cascadeId) { mutableStateOf(false) }
+    val scheduleFocusAfterCaptureDismiss: () -> Unit = {
+        if (focusInputAfterCaptureDismiss) {
+            focusInputAfterCaptureDismiss = false
+            coroutineScope.launch {
+                delay(220)
+                if (!latestIsSessionMismatched && latestOwnedUiState.pendingInteraction == null) {
+                    try {
+                        focusRequester.requestFocus()
+                        keyboardController?.show()
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
     var pendingCameraUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -1009,6 +1027,7 @@ fun ChatScreen(
             showAttachmentSheet = false
             viewModel.addImagesFromUris(context, listOf(captured))
         }
+        scheduleFocusAfterCaptureDismiss()
     }
     val launchCamera: () -> Unit = {
         coroutineScope.launch {
@@ -1024,13 +1043,20 @@ fun ChatScreen(
                 cameraLauncher.launch(uri)
             } catch (e: Exception) {
                 android.widget.Toast.makeText(context, "无法打开相机".loc, android.widget.Toast.LENGTH_SHORT).show()
+                scheduleFocusAfterCaptureDismiss()
             }
         }
     }
     // The manifest declares CAMERA, so the system camera intent requires the permission to be granted.
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { granted -> if (granted) launchCamera() }
+    ) { granted ->
+        if (granted) {
+            launchCamera()
+        } else {
+            scheduleFocusAfterCaptureDismiss()
+        }
+    }
 
     val isDocumentScannerSupported = remember(context) { DocumentScannerHelper.isSupported(context) }
     val documentScannerLauncher = rememberLauncherForActivityResult(
@@ -1047,6 +1073,8 @@ fun ChatScreen(
             }
         } catch (t: Throwable) {
             android.util.Log.e("ChatScreen", "解析文档扫描结果异常".loc, t)
+        } finally {
+            scheduleFocusAfterCaptureDismiss()
         }
     }
     val launchDocumentScanner: () -> Unit = {
@@ -1068,17 +1096,21 @@ fun ChatScreen(
                             documentScannerLauncher.launch(request)
                         } catch (e: Exception) {
                             android.widget.Toast.makeText(context, "无法启动文档扫描".loc, android.widget.Toast.LENGTH_SHORT).show()
+                            scheduleFocusAfterCaptureDismiss()
                         }
                     }
                     .addOnFailureListener { e ->
                         android.widget.Toast.makeText(context, "启动文档扫描失败: %s".loc(e.localizedMessage ?: "服务不可用".loc), android.widget.Toast.LENGTH_SHORT).show()
+                        scheduleFocusAfterCaptureDismiss()
                     }
             } else {
                 android.widget.Toast.makeText(context, "无法获取界面上下文".loc, android.widget.Toast.LENGTH_SHORT).show()
+                scheduleFocusAfterCaptureDismiss()
             }
         } catch (t: Throwable) {
             android.util.Log.e("ChatScreen", "初始化文档扫描异常".loc, t)
             android.widget.Toast.makeText(context, "当前设备暂不支持原生文档扫描".loc, android.widget.Toast.LENGTH_SHORT).show()
+            scheduleFocusAfterCaptureDismiss()
         }
     }
 
@@ -1163,6 +1195,8 @@ fun ChatScreen(
     val useGlassAttachmentPopover by voicePrefs.useGlassAttachmentPopoverFlow.collectAsState()
     val useFloatingComposer by voicePrefs.useFloatingComposerFlow.collectAsState()
     val managedQueueMergeEnabled by voicePrefs.managedQueueMergeEnabledFlow.collectAsState()
+    val messageDeliveryStrategy by voicePrefs.messageDeliveryStrategyFlow.collectAsState()
+    val isImmediateDeliveryStrategy = messageDeliveryStrategy == "immediate"
     var isOverviewHubExpanded by remember(cascadeId) { mutableStateOf(false) }
     DisposableEffect(cascadeId, uiState.cascadeId) {
         val activeId = uiState.cascadeId.ifBlank { cascadeId }
@@ -1830,7 +1864,9 @@ fun ChatScreen(
     }
 
     var hasAutoFocusedForSession by remember(cascadeId) { mutableStateOf(false) }
-    var initialKeyboardLatch by remember(cascadeId) { mutableStateOf(effectiveIsNewConversation) }
+    var initialKeyboardLatch by remember(cascadeId) { mutableStateOf(effectiveIsNewConversation && initialLaunchAction == null) }
+    var hasConsumedInitialLaunchAction by remember(cascadeId) { mutableStateOf(false) }
+    val latestOnConsumeInitialLaunchAction by rememberUpdatedState(onConsumeInitialLaunchAction)
 
     LaunchedEffect(isImeVisible, isInputFocused) {
         if (isImeVisible || isInputFocused) {
@@ -1840,8 +1876,9 @@ fun ChatScreen(
 
     LaunchedEffect(cascadeId, isNewConversation) {
         requestSessionEntry().join()
-        // Brand-new empty conversations immediately focus input & pop up keyboard without flicker.
-        if (latestEffectiveIsNewConversation && !latestIsSessionMismatched && latestOwnedUiState.pendingInteraction == null && !hasAutoFocusedForSession) {
+        // Brand-new empty conversations immediately focus input & pop up keyboard without flicker,
+        // unless a one-shot capture launch action (camera / document scanner) is taking over entry.
+        if (initialLaunchAction == null && latestEffectiveIsNewConversation && !latestIsSessionMismatched && latestOwnedUiState.pendingInteraction == null && !hasAutoFocusedForSession) {
             hasAutoFocusedForSession = true
             delay(50)
             if (initialKeyboardLatch && !latestIsSessionMismatched && latestOwnedUiState.messages.isEmpty() && latestOwnedUiState.pendingInteraction == null) {
@@ -1853,6 +1890,48 @@ fun ChatScreen(
                 initialKeyboardLatch = false
             }
         }
+    }
+
+    LaunchedEffect(cascadeId, initialLaunchAction) {
+        val action = initialLaunchAction ?: return@LaunchedEffect
+        if (hasConsumedInitialLaunchAction) return@LaunchedEffect
+        hasAutoFocusedForSession = true
+        initialKeyboardLatch = false
+        requestSessionEntry().join()
+        delay(220)
+        if (hasConsumedInitialLaunchAction) return@LaunchedEffect
+        hasConsumedInitialLaunchAction = true
+        when (action) {
+            com.antigravity.mobile.data.service.HomeScreenQuickAction.ChatLaunchAction.CAMERA -> {
+                if (com.antigravity.mobile.ui.components.isCameraUnavailableOrRestricted(context)) {
+                    android.widget.Toast.makeText(context, "无法打开相机".loc, android.widget.Toast.LENGTH_SHORT).show()
+                    focusInputAfterCaptureDismiss = true
+                    scheduleFocusAfterCaptureDismiss()
+                } else {
+                    focusInputAfterCaptureDismiss = true
+                    val hasCameraPermission = androidx.core.content.ContextCompat.checkSelfPermission(
+                        context,
+                        android.Manifest.permission.CAMERA
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (hasCameraPermission) {
+                        launchCamera()
+                    } else {
+                        cameraPermissionLauncher.launch(android.Manifest.permission.CAMERA)
+                    }
+                }
+            }
+            com.antigravity.mobile.data.service.HomeScreenQuickAction.ChatLaunchAction.DOCUMENT_SCANNER -> {
+                if (isDocumentScannerSupported) {
+                    focusInputAfterCaptureDismiss = true
+                    launchDocumentScanner()
+                } else {
+                    android.widget.Toast.makeText(context, "当前设备暂不支持原生文档扫描".loc, android.widget.Toast.LENGTH_SHORT).show()
+                    focusInputAfterCaptureDismiss = true
+                    scheduleFocusAfterCaptureDismiss()
+                }
+            }
+        }
+        latestOnConsumeInitialLaunchAction()
     }
 
     // 兜底：本页回到前台（RESUMED）时，若共享 ViewModel 装载的仍是别的会话（典型：快速推栈/退栈未触发销毁重组），
@@ -2275,7 +2354,7 @@ fun ChatScreen(
         dismissKeyboard()
         val clean = uri.trim()
         val lower = clean.lowercase()
-        val pathLower = lower.substringBefore('#').substringBefore('?').replace(Regex(""":l?\d+(?:[:-]l?\d+)?$"""), "")
+        val pathLower = lower.substringBefore('#').substringBefore('?').replace(LINE_RANGE_SUFFIX_REGEX, "")
         val uriFileName = com.antigravity.mobile.data.service.FileIconResolver.extractFileNameFromUri(clean)
         val decodedTitle = try {
             URLDecoder.decode(title.replace("+", "%2B"), "UTF-8")
@@ -2288,7 +2367,7 @@ fun ChatScreen(
         // 0. Native Sidecar UI links (sidecar://<id>/...)
         if (lower.startsWith("sidecar://")) {
             val rest = clean.substring("sidecar://".length).trimStart('/')
-            val sidecarId = rest.substringBefore('/').trim()
+            val sidecarId = rest.substringBefore('/').substringBefore('?').substringBefore('#').trim()
             if (sidecarId.equals("swarm", ignoreCase = true) || rest.contains("swarm_board", ignoreCase = true)) {
                 haptic.light()
                 showSwarmSheet = true
@@ -2298,14 +2377,13 @@ fun ChatScreen(
                 showMcpSkillsSheet = true
             } else if (rest.isNotEmpty()) {
                 val base = viewModel.apiClient.currentBaseUrl?.trimEnd('/').orEmpty()
-                if (base.isNotEmpty()) {
+                val safeUnauthed = com.antigravity.mobile.ui.components.buildSafeSidecarGatewayUrl(base, clean)
+                if (safeUnauthed != null) {
                     haptic.light()
-                    val rawTarget = "$base/gateway/sidecar-ui/$rest"
                     coroutineScope.launch {
-                        val authedUrl = viewModel.apiClient.getWsTicket().getOrNull()?.let { ticket ->
-                            val sep = if (rawTarget.contains('?')) "&" else "?"
-                            "${rawTarget}${sep}ticket=${java.net.URLEncoder.encode(ticket, "UTF-8")}"
-                        } ?: rawTarget
+                        val ticket = viewModel.apiClient.getWsTicket().getOrNull()
+                        val authedUrl = com.antigravity.mobile.ui.components.buildSafeSidecarGatewayUrl(base, clean, ticket)
+                            ?: safeUnauthed
                         com.antigravity.mobile.ui.util.InAppBrowserUtils.openUrl(context, authedUrl)
                     }
                 }
@@ -2882,16 +2960,15 @@ fun ChatScreen(
                                     viewModel.setConversationPermissionMode("inherit") { msg -> phase3Notice = msg }
                                 }
                             )
+                            val normalizedSessionMode = if (curSessionMode == "default") "strict" else curSessionMode
                             listOf(
-                                "strict" to "严格审批".loc,
-                                "default" to "默认沙箱".loc,
+                                "strict" to "请求审批 (沙箱)".loc,
                                 "auto" to "智能自动 (沙箱)".loc,
                                 "turbo" to "全自动 (无沙箱)".loc
                             ).forEach { (mode, label) ->
-                                val selected = hasSessionOverride && curSessionMode == mode
+                                val selected = hasSessionOverride && normalizedSessionMode == mode
                                 val selectedTint = when (mode) {
                                     "strict" -> colors.accentIndigo
-                                    "default" -> colors.accentBlue
                                     "turbo" -> colors.accentOrange
                                     else -> colors.accentIndigo
                                 }
@@ -2916,7 +2993,7 @@ fun ChatScreen(
                                     onClick = {
                                         showPermissionMenu = false
                                         pendingTurboModeConfirm = false
-                                        if (mode == "turbo" && !(hasSessionOverride && curSessionMode == "turbo")) {
+                                        if (mode == "turbo" && !(hasSessionOverride && normalizedSessionMode == "turbo")) {
                                             pendingTurboModeConfirm = true
                                         } else {
                                             viewModel.setConversationPermissionMode(mode) { msg -> phase3Notice = msg }
@@ -3956,12 +4033,37 @@ fun ChatScreen(
                     }
                 }
                 if (isStepperVisible) {
+                    val canJumpTop by remember {
+                        derivedStateOf {
+                            currentTurnIndex > 1 ||
+                                listState.firstVisibleItemIndex > 0 ||
+                                listState.firstVisibleItemScrollOffset > 480
+                        }
+                    }
                     com.antigravity.mobile.ui.components.PromptJumpStepper(
                         currentTurn = currentTurnIndex,
                         totalTurns = turns.size,
                         isAtTop = currentTurnIndex <= 1,
                         isAtLastTurn = currentTurnIndex >= turns.size,
                         compactBottomOnly = isInputFocused,
+                        canJumpTop = canJumpTop,
+                        onForceJumpTop = {
+                            stepperAlphaTarget = 1.0f
+                            val firstTurn = turns.firstOrNull()
+                            if (firstTurn != null) {
+                                jumpToTurn(firstTurn)
+                            } else {
+                                activeTurnJumpJob?.cancel()
+                                lockedTurnIndex = null
+                                hasUserInteracted = true
+                                hasUserManuallyScrolledThisVisit = true
+                                coroutineScope.launch {
+                                    programmaticScrollGuard.run(settleDelayMs = 40L) {
+                                        listState.animateScrollToItem(0)
+                                    }
+                                }
+                            }
+                        },
                         onJumpPrevious = {
                             stepperAlphaTarget = 1.0f
                             val targetTurn = (currentTurnIndex - 1).coerceAtLeast(1)
@@ -4875,11 +4977,13 @@ fun ChatScreen(
                                                     ),
                                                 contentAlignment = Alignment.CenterStart
                                             ) {
-                                                val shouldQueueNow = uiState.isRunning
-                                                    || uiState.isAwaitingResponse
-                                                    || uiState.runningTasks.hasBlockingTasks
-                                                    || uiState.subagents.any { it.isRunning }
-                                                    || uiState.queuedMessages.isNotEmpty()
+                                                val shouldQueueNow = !isImmediateDeliveryStrategy && (
+                                                    uiState.isRunning
+                                                        || uiState.isAwaitingResponse
+                                                        || uiState.runningTasks.hasBlockingTasks
+                                                        || uiState.subagents.any { it.isRunning }
+                                                        || uiState.queuedMessages.isNotEmpty()
+                                                    )
                                                 if (inputText.isEmpty()) {
                                                     val placeholderText = when {
                                                         uiState.selectedSlashCommands.any { it.name.equals("btw", ignoreCase = true) } -> "输入旁路提问（不打断主对话）...".loc
@@ -6248,7 +6352,7 @@ fun ChatScreen(
                                 Box(modifier = Modifier.fillMaxSize()) {
                                     if (inputText.isEmpty()) {
                                         Text(
-                                            text = if (overlayActivelyRunning) "向队列添加指令...".loc else "输入较长指令，支持 @ 引用上下文或 / 调用命令...".loc,
+                                            text = if (overlayActivelyRunning && !isImmediateDeliveryStrategy) "向队列添加指令...".loc else "输入较长指令，支持 @ 引用上下文或 / 调用命令...".loc,
                                             color = colors.textMuted,
                                             fontSize = 16.sp,
                                             lineHeight = 24.sp

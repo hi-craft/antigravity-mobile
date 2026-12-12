@@ -330,6 +330,9 @@ fun QuickActionChips(
                     L10n.AppLang.IT -> "Continua"
                     L10n.AppLang.PL -> "Kontynuuj"
                     L10n.AppLang.AR -> "متابعة"
+                    L10n.AppLang.UK -> "Продовжити"
+                    L10n.AppLang.HE -> "המשך"
+                    L10n.AppLang.MS -> "Teruskan"
                     L10n.AppLang.EN -> "Continue"
                 }
                 Icon(
@@ -705,7 +708,7 @@ fun QuickActionChips(
             }
         }
 
-        // 2.1 当前对话权限快捷胶囊（默认关闭，需在「设置 → Agent 权限模式」开启；轻点循环四种权限，长按上滑快捷直选）
+        // 2.1 当前对话权限快捷胶囊（默认关闭，需在「设置 → Agent 权限模式」开启；轻点循环三种权限，长按上滑快捷直选）
         if (showPermissionChip && onSelectPermissionMode != null) {
             ConversationPermissionChip(
                 effectiveMode = effectivePermissionMode,
@@ -925,6 +928,9 @@ fun QuickActionChips(
                         L10n.AppLang.IT -> "Modifiche"
                         L10n.AppLang.PL -> "Zmiany"
                         L10n.AppLang.AR -> "التغييرات"
+                        L10n.AppLang.UK -> "Зміни"
+                        L10n.AppLang.HE -> "שינויים"
+                        L10n.AppLang.MS -> "Perubahan"
                         L10n.AppLang.EN -> "Changes"
                     },
                     color = colors.textPrimary,
@@ -1114,6 +1120,9 @@ private fun SuggestedReplyChip(
                             com.antigravity.mobile.ui.util.L10n.AppLang.IT -> "Chiudi suggerimento"
                             com.antigravity.mobile.ui.util.L10n.AppLang.PL -> "Ukryj podpowiedź"
                             com.antigravity.mobile.ui.util.L10n.AppLang.AR -> "إغلاق الاقتراح"
+                            com.antigravity.mobile.ui.util.L10n.AppLang.UK -> "Приховати підказку"
+                            com.antigravity.mobile.ui.util.L10n.AppLang.HE -> "סגירת הצעה"
+                            com.antigravity.mobile.ui.util.L10n.AppLang.MS -> "Tutup cadangan"
                             com.antigravity.mobile.ui.util.L10n.AppLang.ZH_HANT -> "關閉建議"
                             com.antigravity.mobile.ui.util.L10n.AppLang.ZH -> "关闭建议"
                         },

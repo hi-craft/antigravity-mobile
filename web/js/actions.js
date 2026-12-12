@@ -209,7 +209,28 @@ function isSendTimeoutOrDispatchedError(e) {
     m.includes("نفدت المهلة") ||
     m.includes("وصل الأمر إلى الخادم") ||
     m.includes("وصلت الرسالة إلى الخادم") ||
-    m.includes("وصل الطلب إلى الخادم")
+    m.includes("وصل الطلب إلى الخادم") ||
+    m.includes("час очікування") ||
+    m.includes("вийшов час") ||
+    m.includes("дійшла до сервера") ||
+    m.includes("доставлено на сервер") ||
+    m.includes("команда надійшла на сервер") ||
+    m.includes("запит надійшов на сервер") ||
+    m.includes("תם הזמן") ||
+    m.includes("פג הזמן") ||
+    m.includes("פג זמן") ||
+    m.includes("זמן קצוב") ||
+    m.includes("פג תוקף הזמן") ||
+    m.includes("הגיעה לשרת") ||
+    m.includes("הגיע לשרת") ||
+    m.includes("הפקודה הגיעה לשרת") ||
+    m.includes("הבקשה הגיעה לשרת") ||
+    m.includes("tamat masa") ||
+    m.includes("masa tamat") ||
+    m.includes("masa menunggu") ||
+    m.includes("had masa tamat") ||
+    m.includes("sampai ke pelayan") ||
+    m.includes("mencapai pelayan")
   );
 }
 
@@ -426,6 +447,15 @@ async function sendMessage(options = null) {
         window.MgyDraftsSync?.deleteDraft?.(draftScopeKey, { reason: "sent", force: true });
       }
 
+      if (typeof revokeMediaBlobUrl === "function") {
+        for (const item of imagesToSend) {
+          if (item && item.previewUrl) revokeMediaBlobUrl(item.previewUrl);
+        }
+        for (const item of attachmentsToSend) {
+          if (item && item.previewUrl) revokeMediaBlobUrl(item.previewUrl);
+        }
+      }
+
       currentTrajectories[newCascadeId] = {
         id: newCascadeId,
         annotations: { title: isPure ? (isCloud ? (typeof t === "function" ? t("云端对话") : "云端对话") : "新对话") : sessionToCreate.name },
@@ -519,7 +549,10 @@ async function sendMessage(options = null) {
   const hasActiveBgWork = (typeof RunningTasksManager !== "undefined" && Array.isArray(RunningTasksManager.tasks) && RunningTasksManager.tasks.some((t) => !t.isDaemon))
     || (typeof SubagentManager !== "undefined" && Array.isArray(SubagentManager.list) && SubagentManager.list.some((s) => s && s.status === "running"));
   const hasExistingQueue = typeof LocalQueueManager !== "undefined" && Array.isArray(LocalQueueManager.queue) && LocalQueueManager.queue.length > 0;
-  const shouldQueue = forceImmediate ? false : (isRunning || hasActiveBgWork || hasExistingQueue);
+  const isImmediateStrategy = typeof LocalQueueManager !== "undefined"
+    && typeof LocalQueueManager.isImmediateDeliveryStrategy === "function"
+    && LocalQueueManager.isImmediateDeliveryStrategy();
+  const shouldQueue = (forceImmediate || isImmediateStrategy) ? false : (isRunning || hasActiveBgWork || hasExistingQueue);
   const targetConvScope = window.MgyDraftsSync ? window.MgyDraftsSync.scopeForConversation(activeCascadeId) : "";
 
   const imagesToSend = preserveDraft ? [] : [...pendingImages];
@@ -627,6 +660,14 @@ async function sendMessage(options = null) {
       if (!LocalQueueManager.isCancelled(queueClientMsgId)) {
         LocalQueueManager.markDelivered(queueClientMsgId);
       }
+      if (typeof revokeMediaBlobUrl === "function") {
+        for (const item of imagesToSend) {
+          if (item && item.previewUrl) revokeMediaBlobUrl(item.previewUrl);
+        }
+        for (const item of attachmentsToSend) {
+          if (item && item.previewUrl) revokeMediaBlobUrl(item.previewUrl);
+        }
+      }
     } catch (err) {
       clearPostSendStopGuard();
       if (LocalQueueManager.isCancelled(queueClientMsgId) || err?.name === "AbortError") {
@@ -672,6 +713,14 @@ async function sendMessage(options = null) {
               });
             } else if (restoredText) {
               DraftManager.set(targetCascadeId, restoredText);
+            }
+            if (typeof revokeMediaBlobUrl === "function") {
+              for (const item of imagesToSend) {
+                if (item && item.previewUrl) revokeMediaBlobUrl(item.previewUrl);
+              }
+              for (const item of attachmentsToSend) {
+                if (item && item.previewUrl) revokeMediaBlobUrl(item.previewUrl);
+              }
             }
           }
         }
@@ -771,6 +820,9 @@ async function sendMessage(options = null) {
       model: activeModel,
       items: items
     };
+    if (forceImmediate || (isImmediateStrategy && (isRunning || hasActiveBgWork || hasExistingQueue))) {
+      payload.deliveryStrategy = 1; // MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION
+    }
     if (!preserveDraft && targetConvScope) {
       payload.draftScopeKey = targetConvScope;
     }
@@ -788,6 +840,11 @@ async function sendMessage(options = null) {
     }
 
     await sendUserCascadeMessageWithCloudFallback(payload, cloudDraftDesc, { "X-Client-Message-Id": clientMsgId });
+    if (typeof revokeMediaBlobUrl === "function") {
+      for (const item of attachmentsToSend) {
+        if (item && item.previewUrl) revokeMediaBlobUrl(item.previewUrl);
+      }
+    }
     if (targetCascadeForOptimistic && typeof window.updatePendingOptimisticDeliveryStatus === "function") {
       window.updatePendingOptimisticDeliveryStatus(targetCascadeForOptimistic, tempId, "delivered");
     }
@@ -823,13 +880,23 @@ async function sendMessage(options = null) {
     }
     const tempEl = document.getElementById(tempId);
     if (tempEl) tempEl.remove();
+    const stillOnSameTarget = sendCascadeId
+      ? (activeCascadeId === sendCascadeId)
+      : (!activeCascadeId && (!targetConvScope || (typeof activeDraftSession !== "undefined" && activeDraftSession?.draftScopeKey === targetConvScope)));
+    const willRestoreToComposer = !preserveDraft && stillOnSameTarget;
     if (targetCascadeForOptimistic && typeof window.clearPendingOptimisticSend === "function") {
-      window.clearPendingOptimisticSend(targetCascadeForOptimistic, tempId);
+      window.clearPendingOptimisticSend(targetCascadeForOptimistic, tempId, { revokeBlobs: !willRestoreToComposer });
+    } else if (!willRestoreToComposer && typeof revokeMediaBlobUrl === "function") {
+      for (const item of imagesToSend) {
+        if (item && item.previewUrl) revokeMediaBlobUrl(item.previewUrl);
+      }
+    }
+    if (!willRestoreToComposer && typeof revokeMediaBlobUrl === "function") {
+      for (const item of attachmentsToSend) {
+        if (item && item.previewUrl) revokeMediaBlobUrl(item.previewUrl);
+      }
     }
     if (!preserveDraft) {
-      const stillOnSameTarget = sendCascadeId
-        ? (activeCascadeId === sendCascadeId)
-        : (!activeCascadeId && (!targetConvScope || (typeof activeDraftSession !== "undefined" && activeDraftSession?.draftScopeKey === targetConvScope)));
       if (stillOnSameTarget) {
         if (sentSlashes.length > 0 && typeof slashState !== "undefined" && slashState.selected.length === 0) {
           slashState.selected = [...sentSlashes];

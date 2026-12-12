@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -543,6 +544,84 @@ class VoiceCallManager(private val context: Context) {
                 |- تحقق بعد الإصلاح من عودة اتصال الصوت للعمل بشكل طبيعي.
             """.trimMargin()
 
+            L10n.AppLang.UK -> """
+                |[Завдання] З'ясуй, чому голосовий зв'язок у реальному часі (Gemini Live) не може підключитися або раптово перервався на цьому комп'ютері.
+                |
+                |[Симптоми]
+                |- Голосові дзвінки не підключаються або раптово обриваються (наприклад, "Couldn't connect / Try again").
+                |
+                |[Кроки діагностики (по черзі)]
+                |1. Вхід і дозволи OAuth (Scope):
+                |   - Перевір, чи містить поточний OAuth-токен усі потрібні голосові дозволи; у старіших сесіях їх може бракувати.
+                |   - Якщо потрібна повторна авторизація, повністю закрий Antigravity, перейменуй або перемісти файл `jetski-standalone-oauth-token`, а потім перезапусти застосунок і увійди знову, щоб оновити дозволи.
+                |2. Мережа, брандмауер, VPN і потоки gRPC:
+                |   - Голос у реальному часі потребує постійного двостороннього потоку HTTP/2 / gRPC до `*.googleapis.com`.
+                |   - Перевір, чи не блокують і не обривають з'єднання HTTP/2 / gRPC мережа, VPN, корпоративний брандмауер або проксі.
+                |   - Перевір журнали на наявність перевищення часу очікування або помилок потоку, як-от `context canceled while waiting for connections`.
+                |3. Системний мікрофон:
+                |   - Переконайся, що настільному клієнту надано доступ до мікрофона, а типовий пристрій введення активний і не зайнятий іншою програмою.
+                |4. Канал локального шлюзу:
+                |   - Перевір WebSocket-ретранслятор `/voice/ws` локального шлюзу та журнали `mgy` на наявність помилок вищестоящого сервісу.
+                |   - Якщо `/voice/ws` повертає HTTP 404, голосовий ретранслятор у реальному часі вимкнено на цьому бекенді (наприклад, `agy remote-control serve`).
+                |
+                |[Вимоги до результату]
+                |- Спершу вкажи першопричину з конкретними доказами (журнали або вивід команд), а потім — кроки виправлення.
+                |- Безпечні виправлення застосовуй автоматично; перед зміною конфігурацій, перезапуском служб або повторним входом спершу поясни це.
+                |- Після виправлення підтвердь, що голосове з'єднання знову працює стабільно.
+            """.trimMargin()
+
+            L10n.AppLang.HE -> """
+                |[משימה] אבחן מדוע שיחה קולית בזמן אמת (Gemini Live) אינה מתחברת או התנתקה באופן בלתי צפוי במחשב זה.
+                |
+                |[תסמינים]
+                |- שיחות קוליות נכשלות בהתחברות או מתנתקות בפתאומיות (למשל "Couldn't connect / Try again").
+                |
+                |[שלבי אבחון (לפי הסדר)]
+                |1. התחברות והרשאות OAuth (Scope):
+                |   - בדוק אם אסימון ה-OAuth הנוכחי כולל את כל הרשאות הקול הנדרשות; בסשנים ישנים יותר ייתכן שהן חסרות.
+                |   - אם נדרש אישור מחדש, סגור את Antigravity לחלוטין, שנה שם או העבר את הקובץ `jetski-standalone-oauth-token`, ואז הפעל מחדש והתחבר כדי לרענן הרשאות.
+                |2. רשת, חומת אש, VPN והזרמת gRPC:
+                |   - קול בזמן אמת דורש חיבור הזרמה דו-כיווני מתמשך של HTTP/2 / gRPC אל `*.googleapis.com`.
+                |   - בדוק אם הרשת, ה-VPN, חומת האש הארגונית או שרת הפרוקסי חוסמים או מנתקים חיבורי HTTP/2 / gRPC.
+                |   - בדוק ביומנים שגיאות פסק זמן או הזרמה כגון `context canceled while waiting for connections`.
+                |3. מיקרופון המערכת:
+                |   - ודא שניתנה גישת מיקרופון ליישום שולחן העבודה ושהתקן הקלט ברירת המחדל פעיל ואינו תפוס בלעדית על ידי יישום אחר.
+                |4. חיבור השער המקומי:
+                |   - בדוק את ממסר ה-WebSocket `/voice/ws` בשער המקומי ואת יומני `mgy` לאיתור שגיאות upstream.
+                |   - אם `/voice/ws` מחזיר HTTP 404, ממסר הקול בזמן אמת מושבת ב-backend זה (למשל `agy remote-control serve`).
+                |
+                |[דרישות לפלט]
+                |- דווח תחילה על סיבת השורש עם ראיות קונקרטיות (יומנים או פלט פקודות), ולאחר מכן את שלבי התיקון.
+                |- החל תיקונים בטוחים באופן אוטומטי; הסבר לפני שינוי הגדרות, הפעלה מחדש של שירותים או בקשה להתחברות מחדש.
+                |- אמת לאחר התיקון שחיבור הקול חזר לפעול כרגיל.
+            """.trimMargin()
+
+            L10n.AppLang.MS -> """
+                |[Tugasan] Diagnosis punca suara masa nyata (Gemini Live) gagal disambungkan atau terputus secara tiba-tiba pada komputer ini.
+                |
+                |[Gejala]
+                |- Panggilan suara gagal disambungkan atau terputus secara mengejut (contohnya "Couldn't connect / Try again").
+                |
+                |[Langkah Diagnostik (mengikut urutan)]
+                |1. Log Masuk & Skop OAuth:
+                |   - Semak sama ada token OAuth semasa merangkumi semua skop suara yang diperlukan; sesi lama mungkin kekurangan kebenaran suara.
+                |   - Jika pengesahan semula diperlukan, tutup Antigravity sepenuhnya, namakan semula atau alihkan fail `jetski-standalone-oauth-token`, kemudian lancarkan semula dan log masuk untuk menyegar semula skop.
+                |2. Rangkaian, Tembok Api, VPN & Penstriman gRPC:
+                |   - Suara masa nyata memerlukan penstriman dwiarah HTTP/2 / gRPC berterusan ke `*.googleapis.com`.
+                |   - Semak sama ada rangkaian, VPN, tembok api korporat atau proksi menyekat atau memutuskan sambungan HTTP/2 / gRPC.
+                |   - Periksa log bagi ralat tamat masa atau strim seperti `context canceled while waiting for connections`.
+                |3. Mikrofon Sistem:
+                |   - Pastikan akses mikrofon diberikan kepada klien desktop dan peranti input lalai aktif serta tidak dikunci secara eksklusif oleh apl lain.
+                |4. Pautan Gerbang Tempatan:
+                |   - Semak geganti WebSocket `/voice/ws` gerbang tempatan dan log `mgy` untuk ralat huluan.
+                |   - Jika huluan `/voice/ws` mengembalikan HTTP 404, geganti suara masa nyata dinyahdayakan pada bahagian belakang ini (contohnya `agy remote-control serve`).
+                |
+                |[Keperluan Output]
+                |- Laporkan punca utama beserta bukti kukuh (log atau output arahan) terlebih dahulu, diikuti langkah pembaikan.
+                |- Gunakan pembaikan selamat secara automatik; jelaskan terlebih dahulu sebelum mengubah konfigurasi, memulakan semula perkhidmatan atau meminta log masuk semula.
+                |- Sahkan sama ada sambungan suara pulih seperti biasa selepas pembaikan.
+            """.trimMargin()
+
             L10n.AppLang.EN -> """
                 |[Task] Diagnose why real-time voice (Gemini Live) cannot connect or was unexpectedly interrupted on this computer.
                 |
@@ -579,6 +658,7 @@ class VoiceCallManager(private val context: Context) {
         private const val CHUNK_SAMPLES = 640 // 40ms @ 16kHz
         private const val CHUNK_BYTES = CHUNK_SAMPLES * 2 // 1280 bytes
         private const val MIN_JITTER_BYTES = 7200 // ~150ms @ 24kHz 16-bit mono
+        private const val MAX_JITTER_BYTES = 512 * 1024 // 512 KiB (~10.6s @ 24kHz 16-bit mono) hard cap
         private const val JITTER_TIMEOUT_MS = 120L // 120ms max initial wait
 
         /**
@@ -940,14 +1020,14 @@ class VoiceCallManager(private val context: Context) {
         _activeCallCascadeId.value = ""
     }
 
-    /** Releases owned coroutines and OkHttp resources for non-singleton instances. */
+    /** Releases owned coroutines and active call resources for non-singleton instances. */
     fun release() {
         endCall()
         onCascadeBound = null
         scope.cancel()
         ioScope.cancel()
-        runCatching { client.connectionPool.evictAll() }
-        runCatching { client.dispatcher.executorService.shutdown() }
+        // Never shut down `client.dispatcher` or evict `client.connectionPool` here:
+        // `client` is derived from SharedOkHttpClient and shares its process-wide pool & executor.
     }
 
     fun toggleMicMute() {
@@ -1435,61 +1515,82 @@ class VoiceCallManager(private val context: Context) {
         }
         val wsUrl = uriBuilder.build().toString()
 
-        val reqBuilder = Request.Builder()
-            .url(wsUrl)
-            .header("Sec-WebSocket-Protocol", "jetski-voice-proto")
+        val request = try {
+            val reqBuilder = Request.Builder()
+                .url(wsUrl)
+                .header("Sec-WebSocket-Protocol", "jetski-voice-proto")
 
-        val token = deviceToken?.takeIf { it.isNotBlank() }
-        if (token != null) {
-            reqBuilder.header("Authorization", "Bearer $token")
-            reqBuilder.header("x-device-token", token)
+            val token = deviceToken?.takeIf { it.isNotBlank() }
+            if (token != null) {
+                reqBuilder.header("Authorization", "Bearer $token")
+                reqBuilder.header("x-device-token", token)
+            }
+            reqBuilder.build()
+        } catch (e: Exception) {
+            Log.w("VoiceCallManager", "Invalid voice WS URL: ${e.message}")
+            if (callGen == callGeneration) {
+                _callState.value = VoiceCallState.FAILED
+                _failureEvents.tryEmit(VoiceFailureEvent())
+                endCall()
+            }
+            return
         }
 
-        val openedWs = E2eeWebSocketHelper.openWebSocket(client, reqBuilder.build(), prefs, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (callGen != callGeneration) {
-                    runCatching { webSocket.close(1000, "stale") }
-                    return
-                }
-                isSocketReady = true
-                if (_callState.value == VoiceCallState.CONNECTING) {
-                    _callState.value = VoiceCallState.LISTENING
-                }
-                if (_playbackSpeed.value != 1.0) {
-                    sendSettingsUpdate(planModel = null, playbackSpeed = _playbackSpeed.value)
-                }
-            }
-
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (callGen != callGeneration) return
-                handleServerProtobufFrame(bytes.toByteArray(), callGen)
-            }
-
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(1000, null)
-                if (callGen != callGeneration) return
-                if (!isIntentionallyClosed) {
-                    scope.launch {
-                        if (callGen != callGeneration) return@launch
-                        _failureEvents.tryEmit(VoiceFailureEvent())
-                        endCall()
+        val openedWs = try {
+            E2eeWebSocketHelper.openWebSocket(client, request, prefs, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (callGen != callGeneration) {
+                        runCatching { webSocket.close(1000, "stale") }
+                        return
+                    }
+                    isSocketReady = true
+                    if (_callState.value == VoiceCallState.CONNECTING) {
+                        _callState.value = VoiceCallState.LISTENING
+                    }
+                    if (_playbackSpeed.value != 1.0) {
+                        sendSettingsUpdate(planModel = null, playbackSpeed = _playbackSpeed.value)
                     }
                 }
-            }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                Log.w("VoiceCallManager", "Voice WS failure: ${t.message}")
-                if (callGen != callGeneration) return
-                if (!isIntentionallyClosed) {
-                    scope.launch {
-                        if (callGen != callGeneration) return@launch
-                        _callState.value = VoiceCallState.FAILED
-                        _failureEvents.tryEmit(VoiceFailureEvent())
-                        endCall()
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    if (callGen != callGeneration) return
+                    handleServerProtobufFrame(bytes.toByteArray(), callGen)
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                    if (callGen != callGeneration) return
+                    if (!isIntentionallyClosed) {
+                        scope.launch {
+                            if (callGen != callGeneration) return@launch
+                            _failureEvents.tryEmit(VoiceFailureEvent())
+                            endCall()
+                        }
                     }
                 }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    Log.w("VoiceCallManager", "Voice WS failure: ${t.message}")
+                    if (callGen != callGeneration) return
+                    if (!isIntentionallyClosed) {
+                        scope.launch {
+                            if (callGen != callGeneration) return@launch
+                            _callState.value = VoiceCallState.FAILED
+                            _failureEvents.tryEmit(VoiceFailureEvent())
+                            endCall()
+                        }
+                    }
+                }
+            })
+        } catch (e: Exception) {
+            Log.w("VoiceCallManager", "Failed to open voice WS: ${e.message}")
+            if (callGen == callGeneration) {
+                _callState.value = VoiceCallState.FAILED
+                _failureEvents.tryEmit(VoiceFailureEvent())
+                endCall()
             }
-        })
+            return
+        }
         if (callGen == callGeneration) {
             webSocket = openedWs
         } else {
@@ -1499,6 +1600,7 @@ class VoiceCallManager(private val context: Context) {
 
     private fun enqueuePcm24k(pcmBytes: ByteArray) {
         if (pcmBytes.isEmpty()) return
+        val gen = callGeneration
         val level = computePcm16Rms(pcmBytes, gain = 4.5f).coerceIn(0.16f, 1.0f)
         _isAgentSpeaking.value = true
         pushSoundLevel(level)
@@ -1507,8 +1609,14 @@ class VoiceCallManager(private val context: Context) {
         var writeDirect = false
         synchronized(jitterLock) {
             if (isJitterBuffering) {
-                jitterBuffer.add(pcmBytes)
-                jitterBufferedBytes += pcmBytes.size
+                if (pcmBytes.size <= MAX_JITTER_BYTES) {
+                    while (jitterBufferedBytes + pcmBytes.size > MAX_JITTER_BYTES && jitterBuffer.isNotEmpty()) {
+                        val dropped = jitterBuffer.removeAt(0)
+                        jitterBufferedBytes = (jitterBufferedBytes - dropped.size).coerceAtLeast(0)
+                    }
+                    jitterBuffer.add(pcmBytes)
+                    jitterBufferedBytes += pcmBytes.size
+                }
 
                 if (jitterBufferedBytes >= MIN_JITTER_BYTES) {
                     jitterFlushJob?.cancel()
@@ -1534,6 +1642,7 @@ class VoiceCallManager(private val context: Context) {
         agentSpeakingDecayJob?.cancel()
         agentSpeakingDecayJob = scope.launch {
             delay(320)
+            if (gen != callGeneration) return@launch
             synchronized(jitterLock) {
                 isJitterBuffering = true
             }
@@ -1617,12 +1726,16 @@ class VoiceCallManager(private val context: Context) {
     }
 
     private fun pushSoundLevel(level: Float) {
-        val next = _soundLevels.value.toMutableList()
-        if (next.isNotEmpty()) {
-            next.removeAt(0)
+        _soundLevels.update { cur ->
+            val next = ArrayList<Float>(cur.size.coerceAtLeast(1))
+            if (cur.size > 1) {
+                for (i in 1 until cur.size) {
+                    next.add(cur[i])
+                }
+            }
+            next.add(level)
+            next
         }
-        next.add(level)
-        _soundLevels.value = next
     }
 
     private fun computePcm16Rms(bytes: ByteArray, gain: Float = 5.2f): Float {
@@ -1660,10 +1773,13 @@ class VoiceCallManager(private val context: Context) {
         _liveTranscriptRole.value = role
         _liveTranscriptText.value = normalized
         appendLiveSessionLine(normalized, role)
+        val gen = callGeneration
         transcriptClearJob?.cancel()
         transcriptClearJob = scope.launch {
             delay(3200)
-            _liveTranscriptText.value = ""
+            if (gen == callGeneration) {
+                _liveTranscriptText.value = ""
+            }
         }
     }
 

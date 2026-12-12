@@ -291,6 +291,7 @@ public final class AppSettings {
     private let useGlassAttachmentPopoverKey = "antigravity.use_glass_attachment_popover"
     private let useFloatingComposerKey = "antigravity.use_floating_composer"
     private let managedQueueMergeEnabledKey = "antigravity.managed_queue_merge_enabled"
+    private let messageDeliveryStrategyKey = "antigravity.message_delivery_strategy"
     private let cacheRetentionDaysKey = "antigravity.cache_retention_days"
     private let mediaCacheMaxMBKey = "antigravity.media_cache_max_mb"
 
@@ -394,6 +395,18 @@ public final class AppSettings {
     public var managedQueueMergeEnabled: Bool {
         didSet {
             UserDefaults.standard.set(managedQueueMergeEnabled, forKey: managedQueueMergeEnabledKey)
+        }
+    }
+
+    /// 运行中发送消息策略（与 Antigravity 桌面端 queuedMessageDeliveryStrategy 双向同步："immediate" | "queue"）
+    public var messageDeliveryStrategy: String {
+        didSet {
+            let norm = (messageDeliveryStrategy == "immediate") ? "immediate" : "queue"
+            if norm != messageDeliveryStrategy {
+                messageDeliveryStrategy = norm
+                return
+            }
+            UserDefaults.standard.set(norm, forKey: messageDeliveryStrategyKey)
         }
     }
 
@@ -736,10 +749,19 @@ public final class AppSettings {
         if low == "ar" || low.hasPrefix("ar-") {
             return "ar"
         }
+        if low == "uk" || low.hasPrefix("uk-") {
+            return "uk"
+        }
+        if low == "he" || low.hasPrefix("he-") || low == "iw" || low.hasPrefix("iw-") {
+            return "he"
+        }
+        if low == "ms" || low.hasPrefix("ms-") {
+            return "ms"
+        }
         return "system"
     }
 
-    /// 跨端漫游应用语言偏好："system" | "zh-CN" | "zh-Hant" | "en" | "ja" | "tr" | "vi" | "ko" | "pt-BR" | "ru" | "es" | "de" | "fr" | "id" | "th" | "it" | "pl" | "ar"（与 Gateway / Web / Android 对齐）
+    /// 跨端漫游应用语言偏好："system" | "zh-CN" | "zh-Hant" | "en" | "ja" | "tr" | "vi" | "ko" | "pt-BR" | "ru" | "es" | "de" | "fr" | "id" | "th" | "it" | "pl" | "ar" | "uk" | "he" | "ms"（与 Gateway / Web / Android 对齐）
     public var appLanguage: String {
         didSet {
             let normalized = Self.normalizeAppLanguage(appLanguage)
@@ -752,11 +774,23 @@ public final class AppSettings {
         }
     }
 
-    /// Whether the active app UI language is RTL (strictly Arabic `ar` only; all 16 LTR languages return `false`).
+    /// Whether the active app UI language is RTL (Arabic `ar` or Hebrew `he`; all 18 LTR languages return `false`).
     public var isRTLLanguage: Bool {
-        if appLanguage == "ar" { return true }
-        if appLanguage == "system" { return AppUILanguage.current == .ar }
+        if appLanguage == "ar" || appLanguage == "he" { return true }
+        if appLanguage == "system" { return AppUILanguage.current.isRTL }
         return false
+    }
+
+    /// Locale enforcing Western ASCII digits (`0-9`) when an RTL locale (`ar` / `he`) is active
+    /// while preserving that locale's translations; returns `nil` for all 18 LTR languages.
+    public var rtlWesternDigitsLocale: Locale? {
+        if appLanguage == "ar" || (appLanguage == "system" && AppUILanguage.current == .ar) {
+            return Locale(identifier: "ar-u-nu-latn")
+        }
+        if appLanguage == "he" || (appLanguage == "system" && AppUILanguage.current == .he) {
+            return Locale(identifier: "he-u-nu-latn")
+        }
+        return nil
     }
 
     /// 外观主题模式："system"（跟随系统）、"light"（浅色）、"dark"（深色）
@@ -878,7 +912,17 @@ public final class AppSettings {
     @MainActor
     public func syncUIPreferencesFromGateway(baseURL: URL) async {
         guard !isDemoMode, isPaired else { return }
-        guard let remote = try? await APIClient.shared.fetchUIPreferences(baseURL: baseURL) else { return }
+        async let remoteTask = try? APIClient.shared.fetchUIPreferences(baseURL: baseURL)
+        async let queueStateTask = try? APIClient.shared.fetchQueueModeState(baseURL: baseURL)
+        if let queueState = await queueStateTask {
+            if messageDeliveryStrategy != queueState.deliveryStrategy {
+                messageDeliveryStrategy = queueState.deliveryStrategy
+            }
+            if managedQueueMergeEnabled != queueState.enabled {
+                managedQueueMergeEnabled = queueState.enabled
+            }
+        }
+        guard let remote = await remoteTask else { return }
         if remote.updatedAtMs == 0 {
             let masked = UserDefaults.standard.bool(forKey: "cockpit_email_masked")
             let seed = APIClient.RoamingUIPreferencesPatch(
@@ -2032,6 +2076,7 @@ public final class AppSettings {
         self.useGlassAttachmentPopover = defaults.bool(forKey: useGlassAttachmentPopoverKey)
         self.useFloatingComposer = defaults.bool(forKey: useFloatingComposerKey)
         self.managedQueueMergeEnabled = defaults.bool(forKey: managedQueueMergeEnabledKey)
+        self.messageDeliveryStrategy = (defaults.string(forKey: messageDeliveryStrategyKey) == "immediate") ? "immediate" : "queue"
         let savedRetention = defaults.integer(forKey: cacheRetentionDaysKey)
         self.cacheRetentionDays = (savedRetention >= 1 && savedRetention <= 30) ? savedRetention : 2
         let savedMediaCap = defaults.integer(forKey: mediaCacheMaxMBKey)

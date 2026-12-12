@@ -268,7 +268,7 @@ extension ChatView {
                         }
                     )
 
-                    // 2.1 当前对话 Agent 审核模式快捷胶囊（默认关闭，需在「设置 → Agent 权限模式」中开启；轻点单会话循环四种权限，长按上滑快捷直选）
+                    // 2.1 当前对话 Agent 审核模式快捷胶囊（默认关闭，需在「设置 → Agent 权限模式」中开启；轻点单会话循环三种权限，长按上滑快捷直选）
                     if AppSettings.shared.showInputBarPermissionChip {
                         PermissionChipButton(
                             effectiveMode: viewModel.effectiveConversationPermissionMode,
@@ -2292,6 +2292,9 @@ private struct ChatExpandedComposerOverlay: View {
             case .it: return "Scegli"
             case .pl: return "Wybierz"
             case .ar: return "اختيار"
+            case .uk: return "Вибрати"
+            case .he: return "בחירה"
+            case .ms: return "Pilih"
             case .tr: return "Seç"
             case .en: return "Select"
             }
@@ -2311,6 +2314,9 @@ private struct ChatExpandedComposerOverlay: View {
             case .it: return "Ragiona"
             case .pl: return "Myśl"
             case .ar: return "تفكير"
+            case .uk: return "Думати"
+            case .he: return "חשיבה"
+            case .ms: return "Fikir"
             case .tr: return "Düşün"
             case .en: return "Think"
             }

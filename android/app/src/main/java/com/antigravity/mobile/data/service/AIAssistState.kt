@@ -40,11 +40,15 @@ data class AIAssistPrefsPayload(
     val focusTranslateEnabled: Boolean = false,
     val stepDetailTranslateEnabled: Boolean = false,
     val swarmTranslateEnabled: Boolean = false,
+    val voiceSummaryTranslateEnabled: Boolean = false,
     val nextPromptEnabled: Boolean = false,
     val postCompactRehydrateEnabled: Boolean = false,
     val engineMode: String = "",
     val customBaseUrl: String = "",
     val customModel: String = "",
+    val translateEngineMode: String = "",
+    val translateCustomBaseUrl: String = "",
+    val translateCustomModel: String = "",
     val nextPromptEngineMode: String = "",
     val nextPromptCustomBaseUrl: String = "",
     val nextPromptCustomModel: String = ""
@@ -52,6 +56,13 @@ data class AIAssistPrefsPayload(
     /** Unified "实时状态翻译" toggle combining live focus status + step plan checklist. */
     val liveStatusTranslateEnabled: Boolean
         get() = focusTranslateEnabled || stepPlanTranslateEnabled
+
+    /** True when Smart Translation has not overridden the engine ("" / "inherit"), following the primary AI Assist engine. */
+    val translateFollowsPrimary: Boolean
+        get() {
+            val raw = translateEngineMode.trim().lowercase(Locale.ROOT)
+            return raw.isEmpty() || raw == "inherit"
+        }
 }
 
 @Serializable
@@ -100,6 +111,7 @@ data class AIAssistEngineProfile(
 
 @Serializable
 data class AIAssistStatusPayload(
+    val engineSchemaVersion: Int = 1,
     val prefs: AIAssistPrefsPayload = AIAssistPrefsPayload(),
     val modelId: String = "",
     val modelName: String = "Gemini 3.8 Flash",
@@ -111,9 +123,16 @@ data class AIAssistStatusPayload(
     val maskedApiKey: String = "",
     val savedKeySlots: Map<String, String> = emptyMap(),
     val providerProfiles: Map<String, AIAssistEngineProfile> = emptyMap(),
+    val translateProviderProfiles: Map<String, AIAssistEngineProfile> = emptyMap(),
     val nextPromptProviderProfiles: Map<String, AIAssistEngineProfile> = emptyMap(),
     val slotProfiles: Map<String, AIAssistEngineProfile> = emptyMap(),
     val usingCustomEngine: Boolean = false,
+    val translateModelId: String = "",
+    val translateModelName: String = "",
+    val translateAvailable: Boolean? = null,
+    val translateHasCustomApiKey: Boolean? = null,
+    val translateMaskedApiKey: String = "",
+    val translateUsingCustomEngine: Boolean? = null,
     val nextPromptModelId: String = "",
     val nextPromptModelName: String = "",
     val nextPromptAvailable: Boolean = true,
@@ -124,7 +143,22 @@ data class AIAssistStatusPayload(
     val testOk: Boolean? = null,
     val testMessage: String = "",
     val testLatencyMs: Long = 0L
-)
+) {
+    val effectiveTranslateAvailable: Boolean
+        get() = translateAvailable ?: available
+
+    val effectiveTranslateUsingCustomEngine: Boolean
+        get() = translateUsingCustomEngine ?: usingCustomEngine
+
+    val effectiveTranslateHasCustomApiKey: Boolean
+        get() = translateHasCustomApiKey ?: hasCustomApiKey
+
+    val effectiveTranslateMaskedApiKey: String
+        get() = if (translateAvailable != null) translateMaskedApiKey else maskedApiKey
+
+    val effectiveTranslateModelName: String
+        get() = if (translateAvailable != null) translateModelName.ifBlank { translateModelId } else modelName
+}
 
 @Serializable
 data class TranslationLogSample(
@@ -197,7 +231,7 @@ data class AIAssistTranslateResponse(
 /**
  * Resolves the user's true device/app language for adaptive Smart Translation UI:
  * - English (`en*`): Smart Translation module is hidden.
- * - Chinese (`zh-Hans` / `zh-Hant`), Japanese (`ja`), Turkish (`tr`), Vietnamese (`vi`), Korean (`ko`), Brazilian Portuguese (`pt-BR`), Russian (`ru`), Spanish (`es`), German (`de`), French (`fr`), Indonesian (`id`), Thai (`th`), Italian (`it`), Polish (`pl`), & Arabic (`ar`): native localized menu.
+ * - Chinese (`zh-Hans` / `zh-Hant`), Japanese (`ja`), Turkish (`tr`), Vietnamese (`vi`), Korean (`ko`), Brazilian Portuguese (`pt-BR`), Russian (`ru`), Spanish (`es`), German (`de`), French (`fr`), Indonesian (`id`), Thai (`th`), Italian (`it`), Polish (`pl`), Arabic (`ar`), Ukrainian (`uk`), Hebrew (`he`), & Malay (`ms`): native localized menu.
  * - Other non-English languages (`nl`, `sv`, ...): English UI dynamically naming the language.
  */
 data class DeviceTitleTargetLanguage(
@@ -223,6 +257,9 @@ data class DeviceTitleTargetLanguage(
         ITALIAN,
         POLISH,
         ARABIC,
+        UKRAINIAN,
+        HEBREW,
+        MALAY,
         OTHER_NON_ENGLISH
     }
 
@@ -256,6 +293,12 @@ data class DeviceTitleTargetLanguage(
                     return DeviceTitleTargetLanguage(Kind.POLISH, "pl", "Polish")
                 appPref == "ar" || appPref.startsWith("ar-") || appPref == "ara" || appPref == "arabic" || appPref == "العربية" ->
                     return DeviceTitleTargetLanguage(Kind.ARABIC, "ar", "Arabic")
+                appPref == "uk" || appPref.startsWith("uk-") || appPref == "ukr" || appPref == "ukrainian" || appPref == "українська" ->
+                    return DeviceTitleTargetLanguage(Kind.UKRAINIAN, "uk", "Ukrainian")
+                appPref == "he" || appPref.startsWith("he-") || appPref == "iw" || appPref.startsWith("iw-") || appPref == "heb" || appPref == "hebrew" || appPref == "עברית" ->
+                    return DeviceTitleTargetLanguage(Kind.HEBREW, "he", "Hebrew")
+                appPref == "ms" || appPref.startsWith("ms-") || appPref == "msa" || appPref == "may" || appPref == "zsm" || appPref == "malay" || appPref == "bahasa melayu" ->
+                    return DeviceTitleTargetLanguage(Kind.MALAY, "ms", "Malay")
             }
 
             val locale = Locale.getDefault()
@@ -322,6 +365,15 @@ data class DeviceTitleTargetLanguage(
             if (lang == "ar" || lower == "ar" || lower.startsWith("ar-")) {
                 return DeviceTitleTargetLanguage(Kind.ARABIC, "ar", "Arabic")
             }
+            if (lang == "uk" || lower == "uk" || lower.startsWith("uk-")) {
+                return DeviceTitleTargetLanguage(Kind.UKRAINIAN, "uk", "Ukrainian")
+            }
+            if (lang == "he" || lang == "iw" || lower == "he" || lower.startsWith("he-") || lower == "iw" || lower.startsWith("iw-")) {
+                return DeviceTitleTargetLanguage(Kind.HEBREW, "he", "Hebrew")
+            }
+            if (lang == "ms" || lower == "ms" || lower.startsWith("ms-")) {
+                return DeviceTitleTargetLanguage(Kind.MALAY, "ms", "Malay")
+            }
 
             val display = locale.getDisplayLanguage(Locale.ENGLISH).trim().ifEmpty { rawTag }
             val capitalized = display.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ENGLISH) else it.toString() }
@@ -383,6 +435,7 @@ data class MarkdownProseTranslationPlan(
     companion object {
         private val urlOnlyRegex = Regex("""^(?:<)?(?:https?|file)://\S+(?:>)?$""", RegexOption.IGNORE_CASE)
         private val mdLinkUrlOnlyRegex = Regex("""^\[(?:https?|file)://[^\]]+]\((?:https?|file)://[^)]+\)$""", RegexOption.IGNORE_CASE)
+        private val windowsDrivePathRegex = Regex("""^[A-Za-z]:\\.*""")
 
         fun build(
             markdown: String,
@@ -555,7 +608,7 @@ data class MarkdownProseTranslationPlan(
             if (cleanCore.none { it.isWhitespace() }) {
                 if (cleanCore.startsWith("/") || cleanCore.startsWith("./") || cleanCore.startsWith("../") ||
                     cleanCore.startsWith("~/") || cleanCore.contains("/Users/") || cleanCore.contains("/home/") ||
-                    cleanCore.matches(Regex("""^[A-Za-z]:\\.*"""))
+                    windowsDrivePathRegex.matches(cleanCore)
                 ) {
                     return true
                 }
@@ -782,6 +835,9 @@ object AIAssistCache {
                 L10n.AppLang.IT -> "Integrato Antigravity"
                 L10n.AppLang.PL -> "Wbudowany Antigravity"
                 L10n.AppLang.AR -> "مدمج في Antigravity"
+                L10n.AppLang.UK -> "Вбудований Antigravity"
+                L10n.AppLang.HE -> "מובנה ב-Antigravity"
+                L10n.AppLang.MS -> "Terbina dalam Antigravity"
                 L10n.AppLang.ZH_HANT -> "Antigravity 內建"
                 L10n.AppLang.ZH -> "Antigravity 内置"
             }
@@ -805,6 +861,9 @@ object AIAssistCache {
                 L10n.AppLang.IT -> "API compatibile con OpenAI"
                 L10n.AppLang.PL -> "API zgodne z OpenAI"
                 L10n.AppLang.AR -> "واجهة API متوافقة مع OpenAI"
+                L10n.AppLang.UK -> "OpenAI-сумісний API"
+                L10n.AppLang.HE -> "API תואם OpenAI"
+                L10n.AppLang.MS -> "API Serasi OpenAI"
                 L10n.AppLang.ZH_HANT -> "OpenAI 相容 API"
                 L10n.AppLang.ZH -> "OpenAI 兼容接口"
             }
@@ -856,7 +915,7 @@ object AIAssistCache {
         providers: List<AIAssistProviderSpec>
     ): String {
         val m = mode.trim().lowercase(Locale.ROOT).ifEmpty { "openai" }
-        if (m == "builtin") return ""
+        if (m == "builtin" || m == "inherit") return ""
         val fallbackUrl = providers.firstOrNull { it.id == m }?.defaultBaseUrl ?: when (m) {
             "gemini" -> "https://generativelanguage.googleapis.com"
             "openai" -> "https://api.openai.com/v1"
@@ -881,18 +940,32 @@ object AIAssistCache {
         }
     }
 
-    fun savedMaskedKey(status: AIAssistStatusPayload, mode: String, baseUrl: String): String? {
+    fun savedMaskedKey(
+        status: AIAssistStatusPayload,
+        mode: String,
+        baseUrl: String,
+        isTranslationTarget: Boolean = false
+    ): String? {
         val slot = originSlotKey(mode, baseUrl, availableProviders(status))
         if (slot.isNotEmpty()) {
             val masked = status.savedKeySlots[slot]?.trim()
             if (!masked.isNullOrEmpty()) return masked
         }
         // Backward compatibility with gateways that only return legacy hasCustomApiKey/maskedApiKey
-        if (status.savedKeySlots.isEmpty() && status.hasCustomApiKey) {
-            val activeMode = status.prefs.engineMode.trim().lowercase(Locale.ROOT).ifEmpty { "openai" }
-            val activeSlot = originSlotKey(activeMode, status.prefs.customBaseUrl, availableProviders(status))
-            if (slot.isNotEmpty() && slot == activeSlot) {
-                return status.maskedApiKey.ifBlank { "••••••••" }
+        if (status.savedKeySlots.isEmpty()) {
+            if (isTranslationTarget && status.effectiveTranslateHasCustomApiKey) {
+                val activeMode = status.prefs.translateEngineMode.trim().lowercase(Locale.ROOT)
+                val activeSlot = originSlotKey(activeMode, status.prefs.translateCustomBaseUrl, availableProviders(status))
+                if (slot.isNotEmpty() && slot == activeSlot) {
+                    return status.effectiveTranslateMaskedApiKey.ifBlank { "••••••••" }
+                }
+            }
+            if (status.hasCustomApiKey) {
+                val activeMode = status.prefs.engineMode.trim().lowercase(Locale.ROOT).ifEmpty { "openai" }
+                val activeSlot = originSlotKey(activeMode, status.prefs.customBaseUrl, availableProviders(status))
+                if (slot.isNotEmpty() && slot == activeSlot) {
+                    return status.maskedApiKey.ifBlank { "••••••••" }
+                }
             }
         }
         return null
@@ -901,20 +974,20 @@ object AIAssistCache {
     fun savedProfile(
         status: AIAssistStatusPayload,
         mode: String,
-        isNextPromptTarget: Boolean
+        isTranslationTarget: Boolean
     ): AIAssistEngineProfile? {
         val m = mode.trim().lowercase(Locale.ROOT)
         if (m.isEmpty() || m == "builtin" || m == "inherit") return null
-        if (isNextPromptTarget) {
-            val activeNPMode = status.prefs.nextPromptEngineMode.trim().lowercase(Locale.ROOT)
-            if (activeNPMode == m) {
-                val u = status.prefs.nextPromptCustomBaseUrl.trim()
-                val mod = status.prefs.nextPromptCustomModel.trim()
+        if (isTranslationTarget) {
+            val activeTrMode = status.prefs.translateEngineMode.trim().lowercase(Locale.ROOT)
+            if (activeTrMode == m) {
+                val u = status.prefs.translateCustomBaseUrl.trim()
+                val mod = status.prefs.translateCustomModel.trim()
                 if (u.isNotEmpty() || mod.isNotEmpty()) {
                     return AIAssistEngineProfile(baseUrl = u, model = mod)
                 }
             }
-            status.nextPromptProviderProfiles[m]?.takeIf { it.hasAnyValue }?.let { return it }
+            status.translateProviderProfiles[m]?.takeIf { it.hasAnyValue }?.let { return it }
             status.providerProfiles[m]?.takeIf { it.hasAnyValue }?.let { return it }
             return null
         }
@@ -933,14 +1006,14 @@ object AIAssistCache {
         status: AIAssistStatusPayload,
         mode: String,
         baseUrl: String,
-        isNextPromptTarget: Boolean
+        isTranslationTarget: Boolean
     ): AIAssistEngineProfile? {
         val m = mode.trim().lowercase(Locale.ROOT)
         if (m.isEmpty() || m == "builtin" || m == "inherit") return null
         val providers = availableProviders(status)
         val slot = originSlotKey(m, baseUrl, providers)
         if (slot.isEmpty()) return null
-        savedProfile(status, m, isNextPromptTarget)?.let { channelProf ->
+        savedProfile(status, m, isTranslationTarget)?.let { channelProf ->
             if (originSlotKey(m, channelProf.baseUrl, providers) == slot) {
                 return channelProf
             }
@@ -969,6 +1042,9 @@ object AIAssistCache {
                     L10n.AppLang.IT -> "API personalizzata"
                     L10n.AppLang.PL -> "Własne API"
                     L10n.AppLang.AR -> "API مخصصة"
+                    L10n.AppLang.UK -> "Власний API"
+                    L10n.AppLang.HE -> "API מותאם אישית"
+                    L10n.AppLang.MS -> "API Tersuai"
                     L10n.AppLang.ZH_HANT -> "自訂 API"
                     L10n.AppLang.ZH -> "自有 API"
                 }
@@ -992,6 +1068,9 @@ object AIAssistCache {
                 L10n.AppLang.IT -> "Integrato Antigravity"
                 L10n.AppLang.PL -> "Wbudowany Antigravity"
                 L10n.AppLang.AR -> "مدمج في Antigravity"
+                L10n.AppLang.UK -> "Вбудований Antigravity"
+                L10n.AppLang.HE -> "מובנה ב-Antigravity"
+                L10n.AppLang.MS -> "Terbina dalam Antigravity"
                 L10n.AppLang.ZH_HANT -> "Antigravity 內建"
                 L10n.AppLang.ZH -> "Antigravity 内置"
             }
@@ -1012,33 +1091,43 @@ object AIAssistCache {
             L10n.AppLang.IT -> "API non configurata"
             L10n.AppLang.PL -> "API nieskonfigurowane"
             L10n.AppLang.AR -> "API غير مهيأة"
+            L10n.AppLang.UK -> "API не налаштовано"
+            L10n.AppLang.HE -> "ה-API לא הוגדר"
+            L10n.AppLang.MS -> "API Belum Dikonfigurasikan"
             L10n.AppLang.ZH_HANT -> "未設定 API"
             L10n.AppLang.ZH -> "未配置 API"
         }
     }
 
-    fun nextPromptEngineSummaryLabel(status: AIAssistStatusPayload): String {
-        val rawMode = status.prefs.nextPromptEngineMode.trim().lowercase(Locale.ROOT)
+    fun translateEngineSummaryLabel(
+        status: AIAssistStatusPayload,
+        includeResolved: Boolean = false
+    ): String {
+        val rawMode = status.prefs.translateEngineMode.trim().lowercase(Locale.ROOT)
         if (rawMode.isEmpty() || rawMode == "inherit") {
-            return when (L10n.currentLang) {
-                L10n.AppLang.EN -> "Follow Translation"
-                L10n.AppLang.JA -> "翻訳エンジンに追従"
-                L10n.AppLang.TR -> "Çeviri Kanalını İzle"
-                L10n.AppLang.VI -> "Theo kênh dịch"
-                L10n.AppLang.KO -> "번역 엔진 따르기"
-                L10n.AppLang.PT_BR -> "Seguir Tradução"
-                L10n.AppLang.RU -> "Как для перевода"
-                L10n.AppLang.ES -> "Seguir traducción"
-                L10n.AppLang.DE -> "Wie Übersetzung"
-                L10n.AppLang.FR -> "Suivre la traduction"
-                L10n.AppLang.ID -> "Ikuti Terjemahan"
-                L10n.AppLang.TH -> "ใช้ตามการแปล"
-                L10n.AppLang.IT -> "Segui traduzione"
-                L10n.AppLang.PL -> "Jak tłumaczenie"
-                L10n.AppLang.AR -> "تبعاً للترجمة"
-                L10n.AppLang.ZH_HANT -> "跟隨翻譯通道"
-                L10n.AppLang.ZH -> "跟随翻译通道"
+            val followShort = when (L10n.currentLang) {
+                L10n.AppLang.EN -> "Follow AI Assist"
+                L10n.AppLang.JA -> "AI アシストに追従"
+                L10n.AppLang.TR -> "AI Yardımı İzle"
+                L10n.AppLang.VI -> "Theo Trợ lý AI"
+                L10n.AppLang.KO -> "AI 어시스트 따름"
+                L10n.AppLang.PT_BR -> "Seguir IA"
+                L10n.AppLang.RU -> "Как у ИИ"
+                L10n.AppLang.ES -> "Seguir a IA"
+                L10n.AppLang.DE -> "Wie KI-Assistent"
+                L10n.AppLang.FR -> "Suit Assistant IA"
+                L10n.AppLang.ID -> "Ikuti Asisten AI"
+                L10n.AppLang.TH -> "ตามผู้ช่วย AI"
+                L10n.AppLang.IT -> "Segue AI"
+                L10n.AppLang.PL -> "Jak Asystent AI"
+                L10n.AppLang.AR -> "يتبع مساعد AI"
+                L10n.AppLang.UK -> "Як у ШІ"
+                L10n.AppLang.HE -> "עוקב אחר AI"
+                L10n.AppLang.MS -> "Ikut Pembantu AI"
+                L10n.AppLang.ZH_HANT -> "跟隨智慧輔助"
+                L10n.AppLang.ZH -> "跟随智能辅助"
             }
+            return if (includeResolved) "$followShort · ${engineSummaryLabel(status)}" else followShort
         }
         if (rawMode == "builtin") {
             return when (L10n.currentLang) {
@@ -1057,14 +1146,17 @@ object AIAssistCache {
                 L10n.AppLang.IT -> "Integrato Antigravity"
                 L10n.AppLang.PL -> "Wbudowany Antigravity"
                 L10n.AppLang.AR -> "مدمج في Antigravity"
+                L10n.AppLang.UK -> "Вбудований Antigravity"
+                L10n.AppLang.HE -> "מובנה ב-Antigravity"
+                L10n.AppLang.MS -> "Terbina dalam Antigravity"
                 L10n.AppLang.ZH_HANT -> "Antigravity 內建"
                 L10n.AppLang.ZH -> "Antigravity 内置"
             }
         }
-        if (status.nextPromptUsingCustomEngine) {
-            val rawModel = status.prefs.nextPromptCustomModel.trim()
+        if (status.effectiveTranslateUsingCustomEngine) {
+            val rawModel = status.prefs.translateCustomModel.trim()
             if (rawModel.isNotEmpty()) return rawModel
-            if (status.nextPromptModelName.isNotBlank()) return status.nextPromptModelName
+            if (status.effectiveTranslateModelName.isNotBlank()) return status.effectiveTranslateModelName
             return when (L10n.currentLang) {
                 L10n.AppLang.EN -> "Custom API"
                 L10n.AppLang.JA -> "カスタム API"
@@ -1081,6 +1173,9 @@ object AIAssistCache {
                 L10n.AppLang.IT -> "API personalizzata"
                 L10n.AppLang.PL -> "Własne API"
                 L10n.AppLang.AR -> "API مخصصة"
+                L10n.AppLang.UK -> "Власний API"
+                L10n.AppLang.HE -> "API מותאם"
+                L10n.AppLang.MS -> "API Tersuai"
                 L10n.AppLang.ZH_HANT -> "自訂 API"
                 L10n.AppLang.ZH -> "自有 API"
             }
@@ -1101,6 +1196,9 @@ object AIAssistCache {
             L10n.AppLang.IT -> "API non configurata"
             L10n.AppLang.PL -> "API nieskonfigurowane"
             L10n.AppLang.AR -> "API غير مهيأة"
+            L10n.AppLang.UK -> "API не налаштовано"
+            L10n.AppLang.HE -> "ה-API לא הוגדר"
+            L10n.AppLang.MS -> "API Belum Dikonfigurasikan"
             L10n.AppLang.ZH_HANT -> "未設定 API"
             L10n.AppLang.ZH -> "未配置 API"
         }
@@ -1115,7 +1213,7 @@ object AIAssistCache {
         val client = ApiClient.defaultInstance
         if (client == null || client.currentBaseUrl.isNullOrBlank()) return false
         val dev = DeviceTitleTargetLanguage.current()
-        return dev.shouldShowSmartTranslation && status.available && status.prefs.stepDetailTranslateEnabled
+        return dev.shouldShowSmartTranslation && status.effectiveTranslateAvailable && status.prefs.stepDetailTranslateEnabled
     }
 
     /**
@@ -1127,7 +1225,19 @@ object AIAssistCache {
         val client = ApiClient.defaultInstance
         if (client == null || client.currentBaseUrl.isNullOrBlank()) return false
         val dev = DeviceTitleTargetLanguage.current()
-        return dev.shouldShowSmartTranslation && status.available && status.prefs.swarmTranslateEnabled
+        return dev.shouldShowSmartTranslation && status.effectiveTranslateAvailable && status.prefs.swarmTranslateEnabled
+    }
+
+    /**
+     * Strict single gate for lazy Voice Call Summary translation (only triggered when user expands a voice call bubble):
+     * when disabled (default OFF), demo mode, unpaired, unavailable, or English device -> zero calls.
+     */
+    fun isVoiceSummaryTranslateActive(status: AIAssistStatusPayload = _statusFlow.value): Boolean {
+        if (DemoGateway.isEnabled) return false
+        val client = ApiClient.defaultInstance
+        if (client == null || client.currentBaseUrl.isNullOrBlank()) return false
+        val dev = DeviceTitleTargetLanguage.current()
+        return dev.shouldShowSmartTranslation && status.effectiveTranslateAvailable && status.prefs.voiceSummaryTranslateEnabled
     }
 
     /**
@@ -1138,7 +1248,7 @@ object AIAssistCache {
         val client = ApiClient.defaultInstance
         if (client == null || client.currentBaseUrl.isNullOrBlank()) return false
         val dev = DeviceTitleTargetLanguage.current()
-        return dev.shouldShowSmartTranslation && status.available && status.prefs.liveStatusTranslateEnabled
+        return dev.shouldShowSmartTranslation && status.effectiveTranslateAvailable && status.prefs.liveStatusTranslateEnabled
     }
 
     /**
@@ -1150,7 +1260,7 @@ object AIAssistCache {
         if (client == null || client.currentBaseUrl.isNullOrBlank()) return false
         val dev = DeviceTitleTargetLanguage.current()
         return dev.shouldShowSmartTranslation &&
-            status.available &&
+            status.effectiveTranslateAvailable &&
             (status.prefs.stepDetailTranslateEnabled || status.prefs.liveStatusTranslateEnabled)
     }
 
@@ -1162,7 +1272,7 @@ object AIAssistCache {
         val client = ApiClient.defaultInstance
         if (client == null || client.currentBaseUrl.isNullOrBlank()) return false
         val dev = DeviceTitleTargetLanguage.current()
-        return dev.shouldShowSmartTranslation && status.available
+        return dev.shouldShowSmartTranslation && status.effectiveTranslateAvailable
     }
 
     /**
@@ -1212,6 +1322,7 @@ object AIAssistCache {
         var cyrillicCount = 0
         var thaiCount = 0
         var arabicCount = 0
+        var hebrewCount = 0
         for (ch in t) {
             val v = ch.code
             when {
@@ -1222,7 +1333,7 @@ object AIAssistCache {
                 v in 0x0400..0x04FF -> cyrillicCount++
                 v in 0x0E00..0x0E7F -> thaiCount++
                 v in 0x0600..0x06FF || v in 0x0750..0x077F || v in 0x08A0..0x08FF -> arabicCount++
-                v in 0x0590..0x05FF -> otherForeignCount++
+                v in 0x0590..0x05FF -> hebrewCount++
             }
         }
 
@@ -1230,33 +1341,39 @@ object AIAssistCache {
             DeviceTitleTargetLanguage.Kind.ENGLISH -> false
             DeviceTitleTargetLanguage.Kind.SIMPLIFIED_CHINESE,
             DeviceTitleTargetLanguage.Kind.TRADITIONAL_CHINESE -> {
-                if (kanaCount >= 2 || hangulCount >= 2 || cyrillicCount >= 3 || thaiCount >= 3 || arabicCount >= 3 || otherForeignCount >= 3) return true
+                if (kanaCount >= 2 || hangulCount >= 2 || cyrillicCount >= 3 || thaiCount >= 3 || arabicCount >= 3 || hebrewCount >= 3 || otherForeignCount >= 3) return true
                 if (hanCount > 0 && hanCount * 3 >= (hanCount + latinCount)) return false
                 latinCount >= 4
             }
             DeviceTitleTargetLanguage.Kind.JAPANESE -> {
-                if (hangulCount >= 2 || cyrillicCount >= 3 || thaiCount >= 3 || arabicCount >= 3 || otherForeignCount >= 3) return true
+                if (hangulCount >= 2 || cyrillicCount >= 3 || thaiCount >= 3 || arabicCount >= 3 || hebrewCount >= 3 || otherForeignCount >= 3) return true
                 if (kanaCount >= 2 && (kanaCount + hanCount) * 3 >= (kanaCount + hanCount + latinCount)) return false
                 latinCount >= 4 || hanCount >= 2
             }
             DeviceTitleTargetLanguage.Kind.KOREAN -> {
-                if (hanCount >= 2 || kanaCount >= 2 || cyrillicCount >= 3 || thaiCount >= 3 || arabicCount >= 3 || otherForeignCount >= 3) return true
+                if (hanCount >= 2 || kanaCount >= 2 || cyrillicCount >= 3 || thaiCount >= 3 || arabicCount >= 3 || hebrewCount >= 3 || otherForeignCount >= 3) return true
                 if (hangulCount > 0 && hangulCount * 3 >= (hangulCount + latinCount)) return false
                 latinCount >= 4
             }
-            DeviceTitleTargetLanguage.Kind.RUSSIAN -> {
-                if (hanCount >= 2 || kanaCount >= 2 || hangulCount >= 2 || thaiCount >= 3 || arabicCount >= 3 || otherForeignCount >= 3) return true
+            DeviceTitleTargetLanguage.Kind.RUSSIAN,
+            DeviceTitleTargetLanguage.Kind.UKRAINIAN -> {
+                if (hanCount >= 2 || kanaCount >= 2 || hangulCount >= 2 || thaiCount >= 3 || arabicCount >= 3 || hebrewCount >= 3 || otherForeignCount >= 3) return true
                 if (cyrillicCount > 0 && cyrillicCount * 3 >= (cyrillicCount + latinCount)) return false
                 latinCount >= 4
             }
             DeviceTitleTargetLanguage.Kind.THAI -> {
-                if (hanCount >= 2 || kanaCount >= 2 || hangulCount >= 2 || cyrillicCount >= 3 || arabicCount >= 3 || otherForeignCount >= 3) return true
+                if (hanCount >= 2 || kanaCount >= 2 || hangulCount >= 2 || cyrillicCount >= 3 || arabicCount >= 3 || hebrewCount >= 3 || otherForeignCount >= 3) return true
                 if (thaiCount > 0 && thaiCount * 3 >= (thaiCount + latinCount)) return false
                 latinCount >= 4
             }
             DeviceTitleTargetLanguage.Kind.ARABIC -> {
-                if (hanCount >= 2 || kanaCount >= 2 || hangulCount >= 2 || cyrillicCount >= 3 || thaiCount >= 3 || otherForeignCount >= 3) return true
+                if (hanCount >= 2 || kanaCount >= 2 || hangulCount >= 2 || cyrillicCount >= 3 || thaiCount >= 3 || hebrewCount >= 3 || otherForeignCount >= 3) return true
                 if (arabicCount > 0 && arabicCount * 3 >= (arabicCount + latinCount)) return false
+                latinCount >= 4
+            }
+            DeviceTitleTargetLanguage.Kind.HEBREW -> {
+                if (hanCount >= 2 || kanaCount >= 2 || hangulCount >= 2 || cyrillicCount >= 3 || thaiCount >= 3 || arabicCount >= 3 || otherForeignCount >= 3) return true
+                if (hebrewCount > 0 && hebrewCount * 3 >= (hebrewCount + latinCount)) return false
                 latinCount >= 4
             }
             DeviceTitleTargetLanguage.Kind.TURKISH,
@@ -1268,8 +1385,9 @@ object AIAssistCache {
             DeviceTitleTargetLanguage.Kind.INDONESIAN,
             DeviceTitleTargetLanguage.Kind.ITALIAN,
             DeviceTitleTargetLanguage.Kind.POLISH,
+            DeviceTitleTargetLanguage.Kind.MALAY,
             DeviceTitleTargetLanguage.Kind.OTHER_NON_ENGLISH ->
-                latinCount >= 4 || hanCount >= 2 || kanaCount >= 2 || hangulCount >= 2 || cyrillicCount >= 3 || thaiCount >= 3 || arabicCount >= 3 || otherForeignCount >= 3
+                latinCount >= 4 || hanCount >= 2 || kanaCount >= 2 || hangulCount >= 2 || cyrillicCount >= 3 || thaiCount >= 3 || arabicCount >= 3 || hebrewCount >= 3 || otherForeignCount >= 3
         }
     }
 
@@ -1322,10 +1440,12 @@ object AIAssistCache {
         allowAnyContentGate: Boolean = false,
         allowLiveStatusGate: Boolean = false,
         allowSwarmGate: Boolean = false,
+        allowVoiceSummaryGate: Boolean = false,
         allowManualGate: Boolean = false
     ): Map<String, String> {
         val gateOpen = when {
             allowManualGate -> isManualTranslateAvailable()
+            allowVoiceSummaryGate -> isVoiceSummaryTranslateActive()
             allowSwarmGate -> isSwarmTranslateActive()
             allowLiveStatusGate -> isLiveStatusTranslateActive()
             allowAnyContentGate -> isAnyContentTranslateActive()
@@ -1410,6 +1530,7 @@ object AIAssistCache {
                     currentCoroutineContext().ensureActive()
                     val stillOpen = when {
                         allowManualGate -> isManualTranslateAvailable()
+                        allowVoiceSummaryGate -> isVoiceSummaryTranslateActive()
                         allowSwarmGate -> isSwarmTranslateActive()
                         allowLiveStatusGate -> isLiveStatusTranslateActive()
                         allowAnyContentGate -> isAnyContentTranslateActive()
@@ -1687,5 +1808,58 @@ object AIAssistCache {
             if (!force) inFlightProseRequests.remove(wholeKey, deferred)
             if (!deferred.isCompleted) deferred.complete(null)
         }
+    }
+
+    /**
+     * Synchronous 0ms cache lookup for a voice call summary sentence/bullet gated strictly by `voiceSummaryTranslateEnabled`.
+     */
+    fun cachedVoiceSummaryTranslation(
+        text: String,
+        status: AIAssistStatusPayload = _statusFlow.value
+    ): String? {
+        if (!isVoiceSummaryTranslateActive(status)) return null
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        return cachedStepDetailTranslation("voice_summary", clean)
+    }
+
+    /**
+     * Lazily translates a voice call's summary lead and bullet points in a single batch when expanded by the user.
+     */
+    suspend fun translateVoiceSummaryOnDemand(
+        lead: String?,
+        points: List<String>,
+        sourceModule: String = "android.voice_summary_expand",
+        cascadeId: String? = null,
+        force: Boolean = false
+    ): Pair<String?, Map<String, String>> {
+        if (!isVoiceSummaryTranslateActive()) return null to emptyMap()
+        val reqItems = mutableListOf<AIAssistTranslateItem>()
+        val cleanLead = lead?.trim().orEmpty()
+        if (cleanLead.isNotEmpty() && needsStepDetailTranslation(cleanLead)) {
+            reqItems.add(AIAssistTranslateItem(id = "lead", kind = "voice_summary", text = cleanLead))
+        }
+        val pointById = mutableListOf<Pair<String, String>>()
+        points.forEachIndexed { idx, pt ->
+            val clean = pt.trim()
+            if (clean.isNotEmpty() && needsStepDetailTranslation(clean)) {
+                val id = "pt_$idx"
+                reqItems.add(AIAssistTranslateItem(id = id, kind = "voice_summary", text = clean))
+                pointById.add(id to clean)
+            }
+        }
+        if (reqItems.isEmpty()) return null to emptyMap()
+        val resolved = translateStepDetailsOnDemand(
+            items = reqItems,
+            force = force,
+            sourceModule = sourceModule,
+            cascadeId = cascadeId,
+            allowVoiceSummaryGate = true
+        )
+        val translatedPoints = LinkedHashMap<String, String>()
+        for ((id, orig) in pointById) {
+            resolved[id]?.takeIf { it.isNotBlank() }?.let { translatedPoints[orig] = it }
+        }
+        return resolved["lead"]?.takeIf { it.isNotBlank() } to translatedPoints
     }
 }

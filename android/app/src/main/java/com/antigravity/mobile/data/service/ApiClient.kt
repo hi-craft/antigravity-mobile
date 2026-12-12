@@ -75,6 +75,7 @@ class ApiClient(
     private val connectionManager: ConnectionManager? = null
 ) {
     companion object {
+        private const val MAX_MESSAGES_ETAG_ENTRIES = 16
         const val IMAGE_PREVIEW_THUMB = "thumb"
         const val IMAGE_PREVIEW_FULL = "1"
         const val SEND_MESSAGE_DEFAULT_TIMEOUT_SECONDS = 30L
@@ -460,15 +461,38 @@ class ApiClient(
     }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val messagesEtagCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, StreamUpdatePayload>>()
+    private val messagesEtagLock = Any()
+    private val messagesEtagCache = object : LinkedHashMap<String, Pair<String, StreamUpdatePayload>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, StreamUpdatePayload>>?): Boolean {
+            return size > MAX_MESSAGES_ETAG_ENTRIES
+        }
+    }
 
     fun invalidateMessagesEtagCache(cascadeId: String) {
         if (cascadeId.isBlank()) {
-            messagesEtagCache.clear()
+            invalidateAllMessagesEtagCache()
             return
         }
         val encoded = runCatching { URLEncoder.encode(cascadeId, "UTF-8") }.getOrDefault(cascadeId)
-        messagesEtagCache.keys.removeIf { it.contains("cascadeId=$encoded") || it.contains("cascadeId=$cascadeId") }
+        synchronized(messagesEtagLock) {
+            val iter = messagesEtagCache.entries.iterator()
+            while (iter.hasNext()) {
+                val key = iter.next().key
+                if (key.contains("cascadeId=$encoded") || key.contains("cascadeId=$cascadeId")) {
+                    iter.remove()
+                }
+            }
+        }
+    }
+
+    fun invalidateAllMessagesEtagCache() {
+        synchronized(messagesEtagLock) {
+            messagesEtagCache.clear()
+        }
+    }
+
+    fun trimMemory() {
+        invalidateAllMessagesEtagCache()
     }
 
     init {
@@ -1121,6 +1145,46 @@ class ApiClient(
         }
     }
 
+    /**
+     * Redeem one banked quota reset for the currently active Antigravity account.
+     */
+    suspend fun claimBankedQuotaReset(
+        resetId: String,
+        requestId: String
+    ): Result<CockpitQuotaResponse> = withContext(Dispatchers.IO) {
+        val baseUrl = currentBaseUrl ?: return@withContext Result.failure(IllegalStateException("未配置网关地址".loc))
+        val url = "$baseUrl/api/v1/cockpit/claim-banked-reset"
+
+        val body = buildJsonObject {
+            put("reset_id", resetId)
+            put("request_id", requestId)
+        }.toString().toRequestBody(jsonMediaType)
+
+        try {
+            val req = buildAuthorizedRequest(url).post(body).build()
+            clientWithTimeoutSeconds(20L).newCall(req).await().use { response ->
+                val bodyStr = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val parsedMsg = try {
+                        val obj = json.parseToJsonElement(bodyStr).jsonObject
+                        obj["error"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    } catch (_: Exception) {
+                        null
+                    }
+                    return@withContext Result.failure(
+                        RuntimeException(parsedMsg ?: "暂时无法重置额度，请稍后重试。".loc)
+                    )
+                }
+                val quotaResp = json.decodeFromString<CockpitQuotaResponse>(bodyStr.ifBlank { "{}" })
+                Result.success(quotaResp)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchAutoSwitchConfig(): Result<AutoSwitchResponse> = withContext(Dispatchers.IO) {
         val baseUrl = currentBaseUrl ?: return@withContext Result.failure(IllegalStateException("未配置网关地址".loc))
         val url = "$baseUrl/api/v1/cockpit/auto-switch"
@@ -1199,6 +1263,62 @@ class ApiClient(
             throw ce
         } catch (e: Exception) {
             Log.e("ApiClient", "fetchProjects error: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetch archived projects from gateway (?archived=only)
+     */
+    suspend fun fetchArchivedProjects(): Result<List<ProjectItem>> = withContext(Dispatchers.IO) {
+        val baseUrl = currentBaseUrl ?: return@withContext Result.failure(IllegalStateException("未配置网关地址".loc))
+        val url = "$baseUrl/gateway/projects?archived=only"
+        try {
+            val req = buildAuthorizedRequest(url).get().build()
+            client.newCall(req).await().use { response ->
+                if (!response.isSuccessful) {
+                    val friendly = formatHttpError(response, "获取已归档项目失败".loc)
+                    return@withContext Result.failure(RuntimeException(friendly))
+                }
+                val bodyStr = response.body?.string() ?: "[]"
+                val list = json.decodeFromString<List<ProjectItem>>(bodyStr)
+                Result.success(list)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.e("ApiClient", "fetchArchivedProjects error: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Archive or unarchive a project via Antigravity 2.40.0 SetProjectArchived bridge
+     */
+    suspend fun setProjectArchived(projectId: String, archived: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        val baseUrl = currentBaseUrl ?: return@withContext Result.failure(IllegalStateException("未配置网关地址".loc))
+        val cleanId = projectId.trim()
+        if (cleanId.isEmpty()) return@withContext Result.failure(IllegalArgumentException("缺少项目 ID".loc))
+        val url = "$baseUrl/gateway/projects/archive"
+        val payload = buildJsonObject {
+            put("id", cleanId)
+            put("archived", archived)
+        }
+        try {
+            val req = buildAuthorizedRequest(url)
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).await().use { response ->
+                if (response.isSuccessful) {
+                    Result.success(Unit)
+                } else {
+                    val friendly = formatHttpError(response, if (archived) "归档项目失败".loc else "取消归档项目失败".loc)
+                    Result.failure(RuntimeException(friendly))
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -1849,7 +1969,7 @@ class ApiClient(
 
         try {
             val urlStr = urlBuilder.toString()
-            val cached = messagesEtagCache[urlStr]
+            val cached = synchronized(messagesEtagLock) { messagesEtagCache[urlStr] }
             val reqBuilder = buildAuthorizedRequest(urlStr).get()
             if (cached != null && cached.first.isNotBlank()) {
                 reqBuilder.header("If-None-Match", cached.first)
@@ -1869,10 +1989,9 @@ class ApiClient(
                 val payload = json.decodeFromString<StreamUpdatePayload>(bodyStr)
                 val etag = response.header("ETag")?.trim()
                 if (!etag.isNullOrEmpty()) {
-                    if (messagesEtagCache.size >= 32 && !messagesEtagCache.containsKey(urlStr)) {
-                        messagesEtagCache.clear()
+                    synchronized(messagesEtagLock) {
+                        messagesEtagCache[urlStr] = etag to payload
                     }
-                    messagesEtagCache[urlStr] = etag to payload
                 }
                 Result.success(payload)
             }
@@ -2060,7 +2179,12 @@ class ApiClient(
         }
     }
 
-    suspend fun fetchManagedQueueEnabled(): Result<Boolean> = withContext(Dispatchers.IO) {
+    data class QueueModeState(
+        val deliveryStrategy: String,
+        val enabled: Boolean
+    )
+
+    suspend fun fetchQueueModeState(): Result<QueueModeState> = withContext(Dispatchers.IO) {
         val baseUrl = currentBaseUrl ?: return@withContext Result.failure(IllegalStateException("未配置网关地址".loc))
         val url = "$baseUrl/gateway/queue-mode"
         try {
@@ -2068,10 +2192,11 @@ class ApiClient(
             client.newCall(req).await().use { response ->
                 if (response.isSuccessful) {
                     val bodyStr = response.body?.string().orEmpty()
-                    val enabled = runCatching {
-                        json.parseToJsonElement(bodyStr).jsonObject["enabled"]?.jsonPrimitive?.booleanOrNull
-                    }.getOrNull() ?: false
-                    Result.success(enabled)
+                    val obj = runCatching { json.parseToJsonElement(bodyStr).jsonObject }.getOrNull()
+                    val rawStrategy = obj?.get("deliveryStrategy")?.jsonPrimitive?.contentOrNull
+                    val strategy = if (rawStrategy == "immediate") "immediate" else "queue"
+                    val enabled = obj?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: false
+                    Result.success(QueueModeState(deliveryStrategy = strategy, enabled = enabled))
                 } else {
                     Result.failure(RuntimeException("HTTP ${response.code}"))
                 }
@@ -2082,6 +2207,43 @@ class ApiClient(
             Result.failure(e)
         }
     }
+
+    suspend fun setMessageDeliveryStrategy(strategy: String): Result<QueueModeState> = withContext(Dispatchers.IO) {
+        val baseUrl = currentBaseUrl ?: return@withContext Result.failure(IllegalStateException("未配置网关地址".loc))
+        val url = "$baseUrl/gateway/queue-mode"
+        val normalized = if (strategy == "immediate") "immediate" else "queue"
+        val payload = buildJsonObject {
+            put("deliveryStrategy", normalized)
+        }
+        try {
+            val req = buildAuthorizedRequest(url)
+                .put(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).await().use { response ->
+                if (response.isSuccessful) {
+                    val bodyStr = response.body?.string().orEmpty()
+                    val obj = runCatching { json.parseToJsonElement(bodyStr).jsonObject }.getOrNull()
+                    val rawStrategy = obj?.get("deliveryStrategy")?.jsonPrimitive?.contentOrNull
+                    val confirmedStrategy = when (rawStrategy) {
+                        "immediate" -> "immediate"
+                        "queue" -> "queue"
+                        else -> normalized
+                    }
+                    val enabled = obj?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: false
+                    Result.success(QueueModeState(deliveryStrategy = confirmedStrategy, enabled = enabled))
+                } else {
+                    Result.failure(RuntimeException("HTTP ${response.code}"))
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchManagedQueueEnabled(): Result<Boolean> =
+        fetchQueueModeState().map { it.enabled }
 
     suspend fun setManagedQueueEnabled(enabled: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
         val baseUrl = currentBaseUrl ?: return@withContext Result.failure(IllegalStateException("未配置网关地址".loc))
@@ -3424,7 +3586,7 @@ class ApiClient(
             put("token", token)
             put("fcm_token", token)
             put("lang", currentPushLangCode())
-            put("notifications_enabled", prefs.enableLiveNotifications)
+            put("notifications_enabled", prefs.enablePushNotifications)
             put("sound_complete", prefs.notificationCompleteSound)
             put("sound_action", prefs.notificationActionSound)
             put("sound_error", prefs.notificationErrorSound)
@@ -3484,7 +3646,7 @@ class ApiClient(
             put("lang", currentPushLangCode())
             put("show_gateway_label", showGatewayLabel)
             put("gateway_label", gatewayLabel)
-            put("notifications_enabled", prefs.enableLiveNotifications)
+            put("notifications_enabled", prefs.enablePushNotifications)
             put("sound_complete", prefs.notificationCompleteSound)
             put("sound_action", prefs.notificationActionSound)
             put("sound_error", prefs.notificationErrorSound)
@@ -3533,7 +3695,7 @@ class ApiClient(
                     put("token_type", "preferences")
                     put("platform", "android")
                     put("lang", currentPushLangCode())
-                    put("notifications_enabled", prefs.enableLiveNotifications)
+                    put("notifications_enabled", prefs.enablePushNotifications)
                     put("sound_complete", prefs.notificationCompleteSound)
                     put("sound_action", prefs.notificationActionSound)
                     put("sound_error", prefs.notificationErrorSound)
@@ -3571,7 +3733,7 @@ class ApiClient(
             put("token_type", "preferences")
             put("platform", "android")
             put("lang", currentPushLangCode())
-            put("notifications_enabled", prefs.enableLiveNotifications)
+            put("notifications_enabled", prefs.enablePushNotifications)
             put("sound_complete", prefs.notificationCompleteSound)
             put("sound_action", prefs.notificationActionSound)
             put("sound_error", prefs.notificationErrorSound)
@@ -4492,12 +4654,18 @@ class ApiClient(
             val request = buildAuthorizedRequest("$baseUrl/gateway/plugins/install")
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
-            client.newCall(request).await().use { response ->
+            clientWithTimeoutSeconds(60).newCall(request).await().use { response ->
                 val respStr = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return@withContext Result.failure(RuntimeException("HTTP ${response.code}"))
+                    return@withContext Result.failure(RuntimeException(extractGatewayErrorMessage(respStr, response.code)))
                 }
-                Result.success(json.decodeFromString<PluginInstallResponse>(respStr))
+                val parsed = json.decodeFromString<PluginInstallResponse>(respStr)
+                if (!parsed.success && !parsed.installed) {
+                    return@withContext Result.failure(
+                        RuntimeException(parsed.message.ifBlank { "安装插件失败".loc })
+                    )
+                }
+                Result.success(parsed)
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -4580,6 +4748,33 @@ class ApiClient(
             client.newCall(request).await().use { response ->
                 if (response.isSuccessful) Result.success(Unit)
                 else Result.failure(RuntimeException(formatHttpError(response, "更新未读状态失败".loc)))
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun moveConversationToProject(cascadeId: String, projectId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val baseUrl = currentBaseUrl ?: return@withContext Result.failure(IllegalStateException("未配置网关地址".loc))
+        val url = "$baseUrl/api/exa.language_server_pb.LanguageServerService/UpdateConversationAnnotations"
+        val targetPid = projectId.trim().ifEmpty { "outside-of-project" }
+        val payload = buildJsonObject {
+            put("cascadeIds", buildJsonArray { add(JsonPrimitive(cascadeId)) })
+            put("annotations", buildJsonObject {
+                put("projectId", targetPid)
+            })
+            put("mergeAnnotations", true)
+        }
+        try {
+            val request = buildAuthorizedRequest(url)
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .header("Connect-Protocol-Version", "1")
+                .build()
+            client.newCall(request).await().use { response ->
+                if (response.isSuccessful) Result.success(Unit)
+                else Result.failure(RuntimeException(formatHttpError(response, "移动会话到项目失败".loc)))
             }
         } catch (ce: CancellationException) {
             throw ce

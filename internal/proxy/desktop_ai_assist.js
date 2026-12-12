@@ -4,7 +4,7 @@
 
   const RAW_UI_LANG = String(window.__MGY_DESKTOP_LANG__ || "zh").trim();
   const UI_LANG_NORM = RAW_UI_LANG.toLowerCase().replace(/_/g, "-");
-  const UI_LANG = (UI_LANG_NORM === "in" || UI_LANG_NORM.startsWith("in-")) ? "id" : RAW_UI_LANG;
+  const UI_LANG = (UI_LANG_NORM === "in" || UI_LANG_NORM.startsWith("in-")) ? "id" : ((UI_LANG_NORM === "iw" || UI_LANG_NORM.startsWith("iw-")) ? "he" : RAW_UI_LANG);
   const IS_ZH = UI_LANG_NORM === "zh" || UI_LANG_NORM === "zh-hans" || UI_LANG_NORM === "zh-cn";
   const IS_ZH_HANT = UI_LANG_NORM === "zh-hant" || UI_LANG_NORM.startsWith("zh-tw") || UI_LANG_NORM.startsWith("zh-hk") || UI_LANG_NORM.startsWith("zh-mo");
   const IS_JA = UI_LANG_NORM === "ja" || UI_LANG_NORM.startsWith("ja-");
@@ -21,7 +21,11 @@
   const IS_IT = UI_LANG_NORM === "it" || UI_LANG_NORM.startsWith("it-");
   const IS_PL = UI_LANG_NORM === "pl" || UI_LANG_NORM.startsWith("pl-");
   const IS_AR = UI_LANG_NORM === "ar" || UI_LANG_NORM.startsWith("ar-");
-  const IS_EN = !IS_ZH && !IS_ZH_HANT && !IS_JA && !IS_TR && !IS_VI && !IS_KO && !IS_PT_BR && !IS_RU && !IS_ES && !IS_DE && !IS_FR && !IS_ID && !IS_TH && !IS_IT && !IS_PL && !IS_AR;
+  const IS_UK = UI_LANG_NORM === "uk" || UI_LANG_NORM.startsWith("uk-");
+  const IS_HE = UI_LANG_NORM === "he" || UI_LANG_NORM.startsWith("he-") || UI_LANG_NORM === "iw" || UI_LANG_NORM.startsWith("iw-");
+  const IS_MS = UI_LANG_NORM === "ms" || UI_LANG_NORM.startsWith("ms-");
+  const IS_RTL = IS_AR || IS_HE;
+  const IS_EN = !IS_ZH && !IS_ZH_HANT && !IS_JA && !IS_TR && !IS_VI && !IS_KO && !IS_PT_BR && !IS_RU && !IS_ES && !IS_DE && !IS_FR && !IS_ID && !IS_TH && !IS_IT && !IS_PL && !IS_AR && !IS_UK && !IS_HE && !IS_MS;
   const plPlural = (n, one, few, many) => {
     const a = Math.abs(Math.trunc(Number(n) || 0));
     if (a === 1) return one;
@@ -36,6 +40,19 @@
     const m100 = a % 100;
     if (m100 >= 3 && m100 <= 10) return few;
     if (m100 >= 11 && m100 <= 99) return many;
+    return other;
+  };
+  const ukPlural = (n, one, few, many) => {
+    const a = Math.abs(Math.trunc(Number(n) || 0));
+    const m10 = a % 10, m100 = a % 100;
+    if (m10 === 1 && m100 !== 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+    return many;
+  };
+  const hePlural = (n, one, two, other) => {
+    const a = Math.abs(Math.trunc(Number(n) || 0));
+    if (a === 1) return one;
+    if (a === 2 && two) return two;
     return other;
   };
 
@@ -57,6 +74,8 @@
     tChapterSub: "Generates and translates section chapter titles in the Conversation Outline drawer.",
     tSwarm: "Swarm board translation",
     tSwarmSub: "Translates English Swarm titles, goals, threads, statuses, and board posts across mobile & web dashboards.",
+    tVoiceSummary: "Call summary translation",
+    tVoiceSummarySub: "Translates the English voice call summary on demand when you expand a voice call bubble.",
     tNextPrompt: "Next-prompt suggestion chips",
     tNextPromptSub: "Shows AI-predicted follow-up prompt chips above the input box after a turn completes.",
     tRehydrate: "Post-compact context rehydration",
@@ -121,6 +140,8 @@
     tChapterSub: "Sohbet Anahattı çekmecesinde bölüm başlıklarını otomatik oluşturur ve çevirir.",
     tSwarm: "Swarm arayüzü çevirisi",
     tSwarmSub: "Swarm panosundaki İngilizce başlıkları, hedefleri, akışları, durumları ve pano mesajlarını çevirir.",
+    tVoiceSummary: "Arama özeti çevirisi",
+    tVoiceSummarySub: "Sesli arama balonunu genişlettiğinizde İngilizce arama özetini isteğe bağlı olarak Türkçeye çevirir.",
     tNextPrompt: "Sonraki istem öneri çipleri",
     tNextPromptSub: "Bir tur tamamlandıktan sonra giriş kutusunun üstünde AI destekli takip önerileri gösterir.",
     tRehydrate: "Sıkıştırma sonrası bağlam yenileme",
@@ -185,6 +206,8 @@
     tChapterSub: "Tự động tạo và dịch tiêu đề chương trong ngăn Dàn ý hội thoại.",
     tSwarm: "Dịch bảng Swarm",
     tSwarmSub: "Dịch tiêu đề, mục tiêu, luồng, trạng thái và bài đăng bảng Swarm tiếng Anh trên di động & web.",
+    tVoiceSummary: "Dịch tóm tắt cuộc gọi",
+    tVoiceSummarySub: "Dịch tóm tắt cuộc gọi thoại tiếng Anh sang tiếng Việt theo yêu cầu khi bạn mở rộng bong bóng cuộc gọi.",
     tNextPrompt: "Thẻ gợi ý câu lệnh tiếp theo",
     tNextPromptSub: "Hiển thị thẻ gợi ý câu hỏi tiếp theo do AI dự đoán phía trên ô nhập sau mỗi lượt.",
     tRehydrate: "Bổ sung ngữ cảnh sau khi nén",
@@ -249,6 +272,8 @@
     tChapterSub: "대화 개요 서랍의 섹션 챕터 제목을 자동 생성하고 번역합니다.",
     tSwarm: "Swarm 보드 번역",
     tSwarmSub: "모바일 및 웹 대시보드에서 Swarm 보드의 영어 제목, 목표, 스레드, 상태 및 게시물을 번역합니다.",
+    tVoiceSummary: "통화 요약 번역",
+    tVoiceSummarySub: "음성 통화 말풍선을 펼칠 때 영어 통화 요약을 한국어로 번역합니다.",
     tNextPrompt: "다음 프롬프트 제안 칩",
     tNextPromptSub: "턴 완료 후 입력창 위에 AI가 예측한 후속 프롬프트 제안을 표시합니다.",
     tRehydrate: "압축 후 컨텍스트 복원",
@@ -313,6 +338,8 @@
     tChapterSub: "Gera e traduz títulos de capítulos na gaveta de Sumário da Conversa.",
     tSwarm: "Tradução do painel Swarm",
     tSwarmSub: "Traduz títulos, objetivos, threads, status e postagens em inglês do painel Swarm no mobile e na web.",
+    tVoiceSummary: "Tradução do resumo da chamada",
+    tVoiceSummarySub: "Traduz sob demanda o resumo em inglês da chamada de voz para português ao expandir o balão.",
     tNextPrompt: "Sugestões de próximo prompt",
     tNextPromptSub: "Mostra chips de prompts de acompanhamento previstos por IA acima do campo de entrada após cada turno.",
     tRehydrate: "Re-hidratação de contexto pós-compact",
@@ -377,6 +404,8 @@
     tChapterSub: "Создаёт и переводит названия разделов в панели структуры диалога.",
     tSwarm: "Перевод доски Swarm",
     tSwarmSub: "Переводит английские заголовки, цели, ветки, статусы и сообщения Swarm в мобильном и веб-интерфейсе.",
+    tVoiceSummary: "Перевод сводки звонка",
+    tVoiceSummarySub: "Переводит английскую сводку голосового звонка на русский при раскрытии карточки звонка.",
     tNextPrompt: "Подсказки следующего промпта",
     tNextPromptSub: "Показывает над полем ввода чипы с предсказанием следующего вопроса после завершения хода.",
     tRehydrate: "Восстановление контекста после сжатия",
@@ -441,6 +470,8 @@
     tChapterSub: "Genera y traduce títulos de capítulos en el panel de esquema de conversación.",
     tSwarm: "Traducción del tablero Swarm",
     tSwarmSub: "Traduce títulos, objetivos, hilos, estados y publicaciones en inglés del tablero Swarm en móvil y web.",
+    tVoiceSummary: "Traducción del resumen de llamada",
+    tVoiceSummarySub: "Traduce bajo demanda el resumen en inglés de la llamada de voz al español al expandir la burbuja.",
     tNextPrompt: "Sugerencias del siguiente prompt",
     tNextPromptSub: "Muestra chips de seguimiento sugeridos por IA sobre el campo de entrada al finalizar cada turno.",
     tRehydrate: "Rehidratación de contexto tras /compact",
@@ -505,6 +536,8 @@
     tChapterSub: "Erzeugt und übersetzt Kapiteltitel in der Unterhaltungsgliederung.",
     tSwarm: "Swarm-Board-Übersetzung",
     tSwarmSub: "Übersetzt englische Swarm-Titel, Ziele, Threads, Statuszeilen und Board-Beiträge mobil und im Web.",
+    tVoiceSummary: "Anrufzusammenfassung übersetzen",
+    tVoiceSummarySub: "Übersetzt die englische Zusammenfassung eines Sprachanrufs beim Aufklappen der Anrufblase ins Deutsche.",
     tNextPrompt: "Vorschläge für nächsten Prompt",
     tNextPromptSub: "Zeigt nach jedem Zug KI-Vorschläge für Folge-Prompts über dem Eingabefeld an.",
     tRehydrate: "Kontext-Wiederherstellung nach /compact",
@@ -569,6 +602,8 @@
     tChapterSub: "Génère et traduit les titres de chapitres dans le panneau Plan de la conversation.",
     tSwarm: "Traduction du tableau Swarm",
     tSwarmSub: "Traduit les titres, objectifs, fils, statuts et messages en anglais du tableau Swarm sur mobile et web.",
+    tVoiceSummary: "Traduction du résumé d'appel",
+    tVoiceSummarySub: "Traduit à la demande le résumé anglais de l'appel vocal en français lorsque vous dépliez la bulle.",
     tNextPrompt: "Suggestions de prompt suivant",
     tNextPromptSub: "Affiche des suggestions de suivi générées par l'IA au-dessus du champ de saisie après chaque tour.",
     tRehydrate: "Restauration du contexte après /compact",
@@ -633,6 +668,8 @@
     tChapterSub: "Membuat dan menerjemahkan judul bab bagian di panel Kerangka Percakapan.",
     tSwarm: "Terjemahan papan Swarm",
     tSwarmSub: "Menerjemahkan judul, tujuan, utas, status, dan kiriman papan Swarm berbahasa Inggris di dasbor seluler & web.",
+    tVoiceSummary: "Terjemahan ringkasan panggilan",
+    tVoiceSummarySub: "Menerjemahkan ringkasan panggilan suara berbahasa Inggris ke bahasa Indonesia saat gelembung panggilan dibuka.",
     tNextPrompt: "Saran prompt berikutnya",
     tNextPromptSub: "Menampilkan saran tindak lanjut berbasis AI di atas kotak input setelah giliran selesai.",
     tRehydrate: "Pemulihan konteks pasca-/compact",
@@ -697,6 +734,8 @@
     tChapterSub: "สร้างและแปลหัวข้อบทในแถบสารบัญแชทโดยอัตโนมัติ",
     tSwarm: "แปลบอร์ด Swarm",
     tSwarmSub: "แปลหัวข้อ เป้าหมาย เธรด สถานะ และข้อความบนบอร์ด Swarm ที่เป็นภาษาอังกฤษทั้งบนมือถือและเว็บ",
+    tVoiceSummary: "แปลสรุปการโทร",
+    tVoiceSummarySub: "แปลสรุปการโทรด้วยเสียงภาษาอังกฤษเป็นภาษาไทยเมื่อคุณกดขยายการ์ดการโทร",
     tNextPrompt: "แนะนำคำสั่งถัดไป",
     tNextPromptSub: "แสดงคำแนะนำคำสั่งถัดไปจาก AI เหนือช่องพิมพ์หลังจบรอบสนทนา",
     tRehydrate: "กู้คืนบริบทหลัง /compact",
@@ -761,6 +800,8 @@
     tChapterSub: "Genera e traduce i titoli dei capitoli nel pannello Struttura della conversazione.",
     tSwarm: "Traduzione bacheca Swarm",
     tSwarmSub: "Traduce titoli, obiettivi, thread, stati e post in inglese della bacheca Swarm su mobile e web.",
+    tVoiceSummary: "Traduzione riepilogo chiamata",
+    tVoiceSummarySub: "Traduce su richiesta il riepilogo in inglese della chiamata vocale in italiano quando espandi la bolla.",
     tNextPrompt: "Suggerimenti per il prompt successivo",
     tNextPromptSub: "Mostra suggerimenti di follow-up generati dall'AI sopra la casella di input al termine di un turno.",
     tRehydrate: "Ripristino contesto dopo /compact",
@@ -825,6 +866,8 @@
     tChapterSub: "Generuje i tłumaczy tytuły sekcji w panelu konspektu rozmowy.",
     tSwarm: "Tłumaczenie tablicy Swarm",
     tSwarmSub: "Tłumaczy angielskie tytuły, cele, wątki, statusy i wpisy tablicy Swarm na urządzeniach mobilnych i w przeglądarce.",
+    tVoiceSummary: "Tłumaczenie podsumowania rozmowy",
+    tVoiceSummarySub: "Tłumaczy angielskie podsumowanie rozmowy głosowej na polski dopiero po rozwinięciu dymka połączenia.",
     tNextPrompt: "Propozycje kolejnego promptu",
     tNextPromptSub: "Wyświetla podpowiedzi kolejnych kroków generowane przez AI nad polem wprowadzania po zakończeniu tury.",
     tRehydrate: "Odtwarzanie kontekstu po /compact",
@@ -889,6 +932,8 @@
     tChapterSub: "ينشئ ويترجم عناوين الأقسام في لوحة مخطط المحادثة.",
     tSwarm: "ترجمة لوحة Swarm",
     tSwarmSub: "يترجم العناوين والأهداف والخيوط والحالات والمنشورات الإنجليزية في لوحة Swarm على الجوال والويب.",
+    tVoiceSummary: "ترجمة ملخص المكالمة",
+    tVoiceSummarySub: "يترجم ملخص المكالمة الصوتية بالإنجليزية إلى العربية عند توسيع فقاعة المكالمة فقط.",
     tNextPrompt: "اقتراحات الموجّه التالي",
     tNextPromptSub: "يعرض اقتراحات متابعة مولّدة بالذكاء الاصطناعي فوق مربع الإدخال بعد انتهاء الدورة.",
     tRehydrate: "استعادة السياق بعد /compact",
@@ -935,6 +980,204 @@
     hookReady: "Hook جاهز",
     hookPending: "Hook غير نشط",
     peekTip: "انقر نقراً مزدوجاً للتبديل بين الأصل / الترجمة"
+  } : IS_UK ? {
+    btnLabel: "ШІ-переклад",
+    modalTitle: "ШІ-помічник і журнал перекладів",
+    tabSettings: "Налаштування й рушій",
+    tabLogs: "Журнал перекладів",
+    secToggles: "Перемикачі перекладу та допомоги",
+    tTitle: "Автопереклад нових заголовків розмов",
+    tTitleSub: "Перекладає нові англомовні заголовки розмов у фоновому режимі (наявна історія не змінюється).",
+    tStepPlan: "Живий переклад плану кроків",
+    tStepPlanSub: "Автоматично перекладає англомовні пункти списку кроків у вікні розмови.",
+    tFocus: "Живий переклад статусу / фокусу",
+    tFocusSub: "Перекладає текст статусу активності агента в реальному часі.",
+    tDetail: "Переклад міркувань і підсумків інструментів за запитом",
+    tDetailSub: "Перекладає блоки міркувань лише під час розгортання та заголовки груп інструментів. Вивід інструментів НІКОЛИ не перекладається автоматично.",
+    tChapter: "Переклад заголовків розділів плану",
+    tChapterSub: "Створює та перекладає заголовки розділів на панелі структури розмови.",
+    tSwarm: "Переклад панелі Swarm",
+    tSwarmSub: "Перекладає англомовні заголовки, цілі, гілки, статуси й дописи Swarm на мобільних і вебпанелях.",
+    tVoiceSummary: "Переклад підсумку дзвінка",
+    tVoiceSummarySub: "Перекладає англомовний підсумок голосового дзвінка українською лише після розгортання картки дзвінка.",
+    tNextPrompt: "Підказки наступного промпта",
+    tNextPromptSub: "Показує згенеровані ШІ чіпи наступного промпта над полем вводу після завершення ходу.",
+    tRehydrate: "Відновлення контексту після /compact",
+    tRehydrateSub: "Встановлює легкий локальний PreInvocation-хук, який одноразово відновлює недавні цілі, змінені файли та відкриті завдання після /compact.",
+    tLang: "Цільова мова перекладу",
+    secEngine: "Канали інференсу (переклад і наступний промпт)",
+    engineTabTranslate: "Рушій перекладу",
+    engineTabNextPrompt: "Рушій наступного промпта",
+    optInheritTranslate: "Як у рушія перекладу",
+    provider: "Провайдер",
+    builtinNotice: "Примітка: вбудований Antigravity викликає легку модель через локальний GetModelResponse RPC у language_server і споживає невелику частку квоти підписки Antigravity. Якщо хочете заощадити квоту, оберіть власний рушій інференсу/перекладу (OpenAI-сумісний, Gemini або Anthropic).",
+    presets: "Швидкі пресети",
+    baseUrl: "Base URL",
+    apiKey: "API-ключ",
+    apiKeySaved: "Збережено: ",
+    apiKeyClear: "Очистити ключ",
+    modelId: "ID моделі",
+    fetchModels: "Отримати віддалені моделі",
+    fetching: "Отримання...",
+    saveBtn: "Зберегти налаштування",
+    testBtn: "Перевірити переклад зараз",
+    testPromptBtn: "Перевірити рушій промптів",
+    testing: "Перевірка...",
+    savedOk: "Успішно збережено",
+    logsFilterAll: "Усі модулі",
+    logsStatusAll: "Усі статуси",
+    logsStatusErr: "Лише помилки",
+    logsStatusCache: "З кешу",
+    logsRefresh: "Оновити",
+    logsClear: "Очистити журнал",
+    logsEmpty: "Записів перекладу ще немає.",
+    logsNote: "Фіксує клієнт, модуль, провайдера/модель, затримку, влучання в кеш, помилки та приклади оригінал -> переклад (API-ключі ніколи не записуються).",
+    pillTranslate: "Перекласти",
+    pillTranslating: "Переклад...",
+    pillOriginal: "Оригінал",
+    pillTranslated: "Переклад",
+    close: "Закрити",
+    langAuto: "Як у системі / Авто",
+    curEnginePrefix: "Активний рушій: ",
+    targetLangPrefix: "Мова: ",
+    noTranslationReturned: "Переклад не повернуто — відкрийте вкладку журналу для деталей.",
+    loadingLogs: "Завантаження журналу...",
+    logMetaTr: (tr, req, cacheHits) => `${tr}/${req} ${ukPlural(tr, "перекладений", "перекладені", "перекладених")}` + (cacheHits ? ` (${cacheHits} з кешу)` : ""),
+    hookReady: "Хук активний",
+    hookPending: "Хук неактивний",
+    peekTip: "Подвійний клік, щоб перемкнути оригінал / переклад"
+  } : IS_HE ? {
+    btnLabel: "תרגום AI",
+    modalTitle: "עוזר AI ויומן תרגומים",
+    tabSettings: "הגדרות ומנוע",
+    tabLogs: "יומן תרגומים",
+    secToggles: "מתגי תרגום ועזרה",
+    tTitle: "תרגום אוטומטי של כותרות שיחה חדשות",
+    tTitleSub: "מתרגם ברקע כותרות שיחה חדשות באנגלית (ההיסטוריה הקיימת אינה משתנה).",
+    tStepPlan: "תרגום חי של תוכנית שלבים",
+    tStepPlanSub: "מתרגם אוטומטית שלבי רשימת משימות באנגלית בתצוגת השיחה.",
+    tFocus: "תרגום חי של סטטוס / מיקוד",
+    tFocusSub: "מתרגם בזמן אמת את טקסט מצב הפעילות של הסוכן.",
+    tDetail: "תרגום חשיבה וסיכומי כלים לפי דרישה",
+    tDetailSub: "מתרגם בלוקי חשיבה רק בעת הרחבה וכותרות קבוצות כלים. פלט כלים לעולם אינו מתורגם אוטומטית.",
+    tChapter: "תרגום כותרות פרקי המתאר",
+    tChapterSub: "יוצר ומתרגם כותרות פרקים בחלונית מתאר השיחה.",
+    tSwarm: "תרגום לוח Swarm",
+    tSwarmSub: "מתרגם כותרות, מטרות, שרשורים, סטטוסים ופרסומים באנגלית בלוח Swarm בנייד ובווב.",
+    tVoiceSummary: "תרגום סיכום שיחה",
+    tVoiceSummarySub: "מתרגם את סיכום השיחה הקולית באנגלית לעברית לפי דרישה בעת הרחבת בועת השיחה.",
+    tNextPrompt: "הצעות לפרומפט הבא",
+    tNextPromptSub: "מציג הצעות המשך שנוצרו ב-AI מעל שדה הקלט לאחר סיום תור.",
+    tRehydrate: "שחזור הקשר לאחר /compact",
+    tRehydrateSub: "מתקין Hook מקומי קל (PreInvocation) המשחזר פעם אחת מטרות אחרונות, קבצים שנערכו ופריטים פתוחים לאחר /compact.",
+    tLang: "שפת יעד לתרגום",
+    secEngine: "ערוצי הסקה (תרגום ופרומפט הבא)",
+    engineTabTranslate: "מנוע תרגום",
+    engineTabNextPrompt: "מנוע הפרומפט הבא",
+    optInheritTranslate: "לפי מנוע התרגום",
+    provider: "ספק",
+    builtinNotice: "הערה: Antigravity מובנה מפעיל מודל קל דרך ה-GetModelResponse RPC המקומי ב-language_server וצורך כמות קטנה ממכסת המנוי של Antigravity. אם ברצונך לשמור על המכסה, בחר מנוע הסקה/תרגום מותאם אישית (תואם OpenAI, Gemini או Anthropic).",
+    presets: "הגדרות מהירות",
+    baseUrl: "Base URL",
+    apiKey: "מפתח API",
+    apiKeySaved: "שמור: ",
+    apiKeyClear: "נקה מפתח",
+    modelId: "מזהה מודל",
+    fetchModels: "טען מודלים מרוחקים",
+    fetching: "טוען...",
+    saveBtn: "שמור הגדרות",
+    testBtn: "בדוק תרגום כעת",
+    testPromptBtn: "בדוק מנוע פרומפטים",
+    testing: "בודק...",
+    savedOk: "נשמר בהצלחה",
+    logsFilterAll: "כל המודולים",
+    logsStatusAll: "כל הסטטוסים",
+    logsStatusErr: "שגיאות בלבד",
+    logsStatusCache: "מטמון",
+    logsRefresh: "רענן",
+    logsClear: "נקה יומן",
+    logsEmpty: "טרם נרשמו יומני תרגום.",
+    logsNote: "מתעד לקוח, מודול מפעיל, ספק/מודל, השהיה, פגיעות מטמון, שגיאות ודוגמאות מקור -> תרגום (לעולם אינו שומר מפתחות API).",
+    pillTranslate: "תרגם",
+    pillTranslating: "מתרגם...",
+    pillOriginal: "מקור",
+    pillTranslated: "מתורגם",
+    close: "סגור",
+    langAuto: "לפי המערכת / אוטומטי",
+    curEnginePrefix: "מנוע פעיל: ",
+    targetLangPrefix: "יעד: ",
+    noTranslationReturned: "לא הוחזר תרגום — עבור ללשונית היומן לפרטים.",
+    loadingLogs: "טוען יומן...",
+    logMetaTr: (tr, req, cacheHits) => `${tr}/${req} ${hePlural(tr, "מתורגם", "מתורגמים", "מתורגמים")}` + (cacheHits ? ` (${cacheHits} במטמון)` : ""),
+    hookReady: "Hook פעיל",
+    hookPending: "Hook לא פעיל",
+    peekTip: "לחץ לחיצה כפולה להחלפה בין מקור / תרגום"
+  } : IS_MS ? {
+    btnLabel: "Terjemahan AI",
+    modalTitle: "Pembantu AI & Log Terjemahan",
+    tabSettings: "Tetapan & Enjin",
+    tabLogs: "Log Terjemahan",
+    secToggles: "Togol Terjemahan & Pembantu",
+    tTitle: "Auto-terjemah tajuk perbualan baharu",
+    tTitleSub: "Menterjemah tajuk perbualan bahasa Inggeris yang baharu dicipta di latar belakang (sejarah sedia ada tidak berubah).",
+    tStepPlan: "Terjemahan langsung pelan langkah",
+    tStepPlanSub: "Menterjemah langkah senarai semak bahasa Inggeris secara automatik dalam paparan perbualan.",
+    tFocus: "Terjemahan langsung status / fokus",
+    tFocusSub: "Menterjemah teks status aktiviti ejen secara masa nyata.",
+    tDetail: "Terjemahan pemikiran & ringkasan alat atas permintaan",
+    tDetailSub: "Menterjemah blok pemikiran hanya apabila dikembangkan dan pengepala kumpulan alat. Output alat TIDAK PERNAH diterjemahkan secara automatik.",
+    tChapter: "Terjemahan tajuk bab rangka",
+    tChapterSub: "Menjana dan menterjemah tajuk bab bahagian dalam laci Rangka Perbualan.",
+    tSwarm: "Terjemahan papan Swarm",
+    tSwarmSub: "Menterjemah tajuk, matlamat, bebenang, status dan siaran bahasa Inggeris pada papan Swarm merentas papan pemuka mudah alih & web.",
+    tVoiceSummary: "Terjemahan ringkasan panggilan",
+    tVoiceSummarySub: "Menterjemah ringkasan panggilan suara bahasa Inggeris ke Bahasa Melayu apabila anda mengembangkan gelembung panggilan.",
+    tNextPrompt: "Cip cadangan prom seterusnya",
+    tNextPromptSub: "Memaparkan cip prom susulan janaan AI di atas kotak input selepas satu giliran selesai.",
+    tRehydrate: "Pemulihan konteks selepas /compact",
+    tRehydrateSub: "Memasang cangkuk PreInvocation setempat yang ringan untuk memulihkan matlamat terkini, fail yang disunting dan item terbuka sekali selepas /compact.",
+    tLang: "Bahasa sasaran terjemahan",
+    secEngine: "Saluran Inferens (Terjemahan & Prom Seterusnya)",
+    engineTabTranslate: "Enjin Terjemahan",
+    engineTabNextPrompt: "Enjin Prom Seterusnya",
+    optInheritTranslate: "Ikut Enjin Terjemahan",
+    provider: "Penyedia",
+    builtinNotice: "Nota: Antigravity Terbina Dalam memanggil model ringan melalui GetModelResponse RPC setempat dalam language_server dan menggunakan sedikit kuota langganan Antigravity anda. Jika anda ingin menjimatkan kuota, pilih enjin inferens/terjemahan tersuai (serasi OpenAI, Gemini atau Anthropic).",
+    presets: "Pratetap Pantas",
+    baseUrl: "Base URL",
+    apiKey: "Kunci API",
+    apiKeySaved: "Disimpan: ",
+    apiKeyClear: "Kosongkan Kunci",
+    modelId: "ID Model",
+    fetchModels: "Ambil Model Jauh",
+    fetching: "Mengambil...",
+    saveBtn: "Simpan Tetapan",
+    testBtn: "Uji Terjemahan Sekarang",
+    testPromptBtn: "Uji Enjin Prom",
+    testing: "Menguji...",
+    savedOk: "Berjaya disimpan",
+    logsFilterAll: "Semua Modul",
+    logsStatusAll: "Semua Status",
+    logsStatusErr: "Ralat Sahaja",
+    logsStatusCache: "Capaian Cache",
+    logsRefresh: "Muat semula",
+    logsClear: "Kosongkan Log",
+    logsEmpty: "Belum ada log terjemahan direkodkan.",
+    logsNote: "Merekodkan klien, modul pencetus, penyedia/model, kependaman, capaian cache, ralat dan sampel asal -> terjemahan (tidak pernah merekodkan kunci API).",
+    pillTranslate: "Terjemah",
+    pillTranslating: "Menterjemah...",
+    pillOriginal: "Asal",
+    pillTranslated: "Diterjemah",
+    close: "Tutup",
+    langAuto: "Ikut Sistem / Auto",
+    curEnginePrefix: "Enjin aktif: ",
+    targetLangPrefix: "Sasaran: ",
+    noTranslationReturned: "Tiada terjemahan dikembalikan — tukar ke tab Log untuk butiran.",
+    loadingLogs: "Memuatkan log...",
+    logMetaTr: (tr, req, cacheHits) => `${tr}/${req} diterjemah` + (cacheHits ? ` (${cacheHits} daripada cache)` : ""),
+    hookReady: "Hook Aktif",
+    hookPending: "Hook Tidak Aktif",
+    peekTip: "Dwiklik untuk togol asal / terjemahan"
   } : IS_JA ? {
     btnLabel: "AI 翻訳",
     modalTitle: "AI アシスト・翻訳ログ",
@@ -953,6 +1196,8 @@
     tChapterSub: "会話アウトラインドロワーのセクション見出しを自動生成・翻訳します。",
     tSwarm: "スウォーム画面の翻訳",
     tSwarmSub: "スウォームボードの英語タイトル・目標・スレッド・状況・ボード投稿を翻訳します。",
+    tVoiceSummary: "通話要約の翻訳",
+    tVoiceSummarySub: "音声通話バブルを展開した時に、英語の通話要約を日本語にオンデマンド翻訳します。",
     tNextPrompt: "次のプロンプト提案チップ",
     tNextPromptSub: "応答完了後に入力欄の上に次の質問・指示候補を表示します。",
     tRehydrate: "圧縮後のコンテキスト再注入",
@@ -1017,6 +1262,8 @@
     tChapterSub: "在右側對話大綱抽屜中自動產生並翻譯階段章節標題。",
     tSwarm: "蜂群介面翻譯",
     tSwarmSub: "開啟蜂群看板時將英文標題、目標、工作流主題、狀態與協作板訊息翻譯為繁體中文。",
+    tVoiceSummary: "通話摘要翻譯",
+    tVoiceSummarySub: "展開語音通話氣泡時，將英文通話摘要按需翻譯為繁體中文。",
     tNextPrompt: "下一步提示詞建議氣泡",
     tNextPromptSub: "每輪對話完成後在輸入框上方顯示快捷後續指令建議。",
     tRehydrate: "壓縮後自動補回關鍵記憶",
@@ -1081,6 +1328,8 @@
     tChapterSub: "在右侧「第 X/Y 轮」大纲抽屉中自动生成并翻译阶段章节标题。",
     tSwarm: "蜂群界面翻译",
     tSwarmSub: "打开蜂群看板时将英文标题、目标、工作流主题、状态与协作板消息翻译为简体中文。",
+    tVoiceSummary: "通话摘要翻译",
+    tVoiceSummarySub: "展开语音通话气泡时，将英文通话摘要按需翻译为简体中文。",
     tNextPrompt: "下一步提示词建议气泡",
     tNextPromptSub: "每轮对话完成后在输入框上方挂载快捷追问与后续指令建议。",
     tRehydrate: "压缩后自动补回关键记忆",
@@ -1132,6 +1381,7 @@
   const state = {
     loaded: false,
     status: null,
+    engineSchemaVersion: 2,
     prefs: {
       titleTranslateEnabled: false,
       titleTranslateLang: "",
@@ -1140,30 +1390,34 @@
       stepDetailTranslateEnabled: false,
       chapterTitleTranslateEnabled: false,
       swarmTranslateEnabled: false,
+      voiceSummaryTranslateEnabled: false,
       nextPromptEnabled: false,
       postCompactRehydrateEnabled: false,
       engineMode: "",
       customBaseUrl: "",
       customModel: "",
-      nextPromptEngineMode: "",
-      nextPromptCustomBaseUrl: "",
-      nextPromptCustomModel: ""
+      translateEngineMode: "",
+      translateCustomBaseUrl: "",
+      translateCustomModel: ""
     },
     resolvedLang: UI_LANG === "zh" ? "zh-Hans" : UI_LANG,
     providers: [],
+    available: false,
     usingCustomEngine: false,
     hasCustomApiKey: false,
     maskedApiKey: "",
     savedKeySlots: {},
     providerProfiles: {},
-    nextPromptProviderProfiles: {},
+    translateProviderProfiles: {},
     slotProfiles: {},
     modelName: "",
-    nextPromptUsingCustomEngine: false,
-    nextPromptHasCustomApiKey: false,
-    nextPromptMaskedApiKey: "",
-    nextPromptModelName: "",
-    engineTarget: "translate",
+    translateAvailable: false,
+    translateUsingCustomEngine: false,
+    translateHasCustomApiKey: false,
+    translateMaskedApiKey: "",
+    translateModelName: "",
+    engineTarget: "assist",
+    translateSubtab: "settings",
     cache: new Map(), // key = normKind + "|" + lang + "|" + orig -> translated
     inFlight: new Set(),
     failedUntil: new Map(),
@@ -1300,7 +1554,7 @@
     const prose = stripNonProseTokens(t);
     if (!prose) return false;
 
-    let han = 0, kana = 0, hangul = 0, cyrillic = 0, thai = 0, latin = 0;
+    let han = 0, kana = 0, hangul = 0, cyrillic = 0, thai = 0, arabic = 0, hebrew = 0, latin = 0;
     for (let i = 0; i < prose.length; i++) {
       const c = prose.charCodeAt(i);
       if ((c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3400 && c <= 0x4dbf)) han++;
@@ -1308,36 +1562,48 @@
       else if ((c >= 0xac00 && c <= 0xd7a3) || (c >= 0x1100 && c <= 0x11ff) || (c >= 0x3130 && c <= 0x318f)) hangul++;
       else if (c >= 0x0400 && c <= 0x04ff) cyrillic++;
       else if (c >= 0x0e00 && c <= 0x0e7f) thai++;
+      else if (c >= 0x0600 && c <= 0x06ff) arabic++;
+      else if (c >= 0x0590 && c <= 0x05ff) hebrew++;
       else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) latin++;
     }
     const base = String(targetLang || "").toLowerCase().replace(/_/g, "-").split("-")[0];
     if (base === "zh") {
-      if (kana >= 2 || hangul >= 2 || cyrillic >= 2 || thai >= 2) return true;
+      if (kana >= 2 || hangul >= 2 || cyrillic >= 2 || thai >= 2 || arabic >= 2 || hebrew >= 2) return true;
       if (han > 0 && han * 3 >= (han + latin)) return false;
       if (han >= 2 && !RE_GLUE_WORDS.test(prose)) return false;
       return latin >= 4;
     }
     if (base === "ja") {
-      if (hangul >= 2 || cyrillic >= 2 || thai >= 2) return true;
+      if (hangul >= 2 || cyrillic >= 2 || thai >= 2 || arabic >= 2 || hebrew >= 2) return true;
       if (kana >= 2 && (kana + han) * 3 >= (kana + han + latin)) return false;
       return latin >= 4 || han >= 2;
     }
     if (base === "ko") {
-      if (kana >= 2 || cyrillic >= 2 || thai >= 2) return true;
+      if (kana >= 2 || cyrillic >= 2 || thai >= 2 || arabic >= 2 || hebrew >= 2) return true;
       if (hangul >= 2 && hangul * 3 >= (hangul + latin)) return false;
       return latin >= 4 || han >= 2;
     }
-    if (base === "ru") {
-      if (kana >= 2 || hangul >= 2 || thai >= 2) return true;
+    if (base === "ru" || base === "uk") {
+      if (kana >= 2 || hangul >= 2 || thai >= 2 || arabic >= 2 || hebrew >= 2) return true;
       if (cyrillic >= 2 && cyrillic * 3 >= (cyrillic + latin)) return false;
       return latin >= 4 || han >= 2;
     }
     if (base === "th") {
-      if (kana >= 2 || hangul >= 2 || cyrillic >= 2) return true;
+      if (kana >= 2 || hangul >= 2 || cyrillic >= 2 || arabic >= 2 || hebrew >= 2) return true;
       if (thai >= 2 && thai * 3 >= (thai + latin)) return false;
       return latin >= 4 || han >= 2;
     }
-    return latin >= 4 || han >= 2 || kana >= 2 || hangul >= 2 || cyrillic >= 2 || thai >= 2;
+    if (base === "ar") {
+      if (kana >= 2 || hangul >= 2 || cyrillic >= 2 || thai >= 2 || hebrew >= 2) return true;
+      if (arabic >= 2 && arabic * 3 >= (arabic + latin)) return false;
+      return latin >= 4 || han >= 2;
+    }
+    if (base === "he" || base === "iw") {
+      if (kana >= 2 || hangul >= 2 || cyrillic >= 2 || thai >= 2 || arabic >= 2) return true;
+      if (hebrew >= 2 && hebrew * 3 >= (hebrew + latin)) return false;
+      return latin >= 4 || han >= 2;
+    }
+    return latin >= 4 || han >= 2 || kana >= 2 || hangul >= 2 || cyrillic >= 2 || thai >= 2 || arabic >= 2 || hebrew >= 2;
   }
 
   function isInsideProtectedTag(node) {
@@ -1357,6 +1623,54 @@
   const FAIL_BACKOFF_MS = 10 * 60 * 1000;
   const NETWORK_FAIL_BACKOFF_MS = 5 * 60 * 1000;
 
+  function pruneFailedUntil(now) {
+    const tsNow = typeof now === "number" ? now : Date.now();
+    for (const [fk, ts] of state.failedUntil.entries()) {
+      if (ts <= tsNow) state.failedUntil.delete(fk);
+    }
+    while (state.failedUntil.size > 500) {
+      const oldest = state.failedUntil.keys().next().value;
+      if (oldest === undefined) break;
+      state.failedUntil.delete(oldest);
+    }
+  }
+
+  function recordFailedUntil(ck, ttlMs) {
+    if (!ck) return;
+    const now = Date.now();
+    if (state.failedUntil.has(ck)) state.failedUntil.delete(ck);
+    state.failedUntil.set(ck, now + ttlMs);
+    if (state.failedUntil.size > 500) {
+      pruneFailedUntil(now);
+    }
+  }
+
+  function pruneDetachedDomTracking() {
+    for (const node of Array.from(state.translatedTextNodes)) {
+      if (!node || !node.isConnected) {
+        state.translatedTextNodes.delete(node);
+      }
+    }
+    for (const blk of Array.from(state.translatedBlocks)) {
+      if (!blk || !blk.isConnected) {
+        state.translatedBlocks.delete(blk);
+      }
+    }
+    for (const panelEl of Array.from(state.thoughtPanels)) {
+      if (!panelEl || !panelEl.isConnected) {
+        const st = state.thoughtStates.get(panelEl);
+        if (st) {
+          if (st.sealedTimer) { clearTimeout(st.sealedTimer); st.sealedTimer = null; }
+          if (st.tailTimer) { clearTimeout(st.tailTimer); st.tailTimer = null; }
+        }
+        state.thoughtPanels.delete(panelEl);
+      }
+    }
+    if (state.failedUntil.size > 0) {
+      pruneFailedUntil(Date.now());
+    }
+  }
+
   function setCache(key, val) {
     if (state.cache.has(key)) state.cache.delete(key);
     state.cache.set(key, val);
@@ -1365,10 +1679,7 @@
       state.cache.delete(oldest);
     }
     if (state.failedUntil.size > 500) {
-      const now = Date.now();
-      for (const [fk, ts] of state.failedUntil.entries()) {
-        if (ts <= now) state.failedUntil.delete(fk);
-      }
+      pruneFailedUntil(Date.now());
     }
   }
 
@@ -1385,18 +1696,19 @@
   }
 
   function isDomTranslationActive() {
-    if (!state.loaded) return false;
+    if (!state.loaded || IS_EN || !state.translateAvailable) return false;
     if (isEnglishTarget(effectiveTargetLang())) return false;
     return !!(state.prefs.stepDetailTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepPlanTranslateEnabled);
   }
 
   function isKindEnabled(kind) {
-    if (!state.loaded || isEnglishTarget(effectiveTargetLang())) return false;
+    if (!state.loaded || IS_EN || !state.translateAvailable || isEnglishTarget(effectiveTargetLang())) return false;
     const k = String(kind || "").toLowerCase().trim();
     if (k === "step_plan") return !!state.prefs.stepPlanTranslateEnabled;
     if (k === "focus") return !!(state.prefs.focusTranslateEnabled || state.prefs.stepDetailTranslateEnabled);
     if (k === "tool_title") return !!(state.prefs.stepDetailTranslateEnabled || state.prefs.focusTranslateEnabled);
     if (k === "thought" || k === "artifact") return !!state.prefs.stepDetailTranslateEnabled;
+    if (k === "voice_summary") return !!state.prefs.voiceSummaryTranslateEnabled;
     if (k === "title" || k === "task") return !!(state.prefs.focusTranslateEnabled || state.prefs.stepPlanTranslateEnabled);
     if (k === "subagent") {
       return !!(state.prefs.stepDetailTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepPlanTranslateEnabled);
@@ -1537,23 +1849,27 @@
   function applyStatusPayload(data) {
     if (!data || typeof data !== "object") return;
     state.status = data;
+    state.engineSchemaVersion = Number(data.engineSchemaVersion || 1);
     if (data.prefs && typeof data.prefs === "object") {
       state.prefs = Object.assign({}, state.prefs, data.prefs);
     }
     state.resolvedLang = data.resolvedLang || state.resolvedLang;
     state.providers = Array.isArray(data.providers) ? data.providers : state.providers;
+    state.available = Boolean(data.available);
     state.usingCustomEngine = !!data.usingCustomEngine;
     state.hasCustomApiKey = !!data.hasCustomApiKey;
     state.maskedApiKey = data.maskedApiKey || "";
     state.savedKeySlots = (data.savedKeySlots && typeof data.savedKeySlots === "object") ? data.savedKeySlots : {};
     state.providerProfiles = (data.providerProfiles && typeof data.providerProfiles === "object") ? data.providerProfiles : {};
-    state.nextPromptProviderProfiles = (data.nextPromptProviderProfiles && typeof data.nextPromptProviderProfiles === "object") ? data.nextPromptProviderProfiles : {};
+    state.translateProviderProfiles = (data.translateProviderProfiles && typeof data.translateProviderProfiles === "object") ? data.translateProviderProfiles : {};
     state.slotProfiles = (data.slotProfiles && typeof data.slotProfiles === "object") ? data.slotProfiles : {};
     state.modelName = data.modelName || data.modelId || "";
-    state.nextPromptUsingCustomEngine = !!data.nextPromptUsingCustomEngine;
-    state.nextPromptHasCustomApiKey = !!data.nextPromptHasCustomApiKey;
-    state.nextPromptMaskedApiKey = data.nextPromptMaskedApiKey || "";
-    state.nextPromptModelName = data.nextPromptModelName || data.nextPromptModelId || "";
+    const hasV2Tr = typeof data.translateAvailable === "boolean";
+    state.translateAvailable = hasV2Tr ? !!data.translateAvailable : state.available;
+    state.translateUsingCustomEngine = hasV2Tr ? !!data.translateUsingCustomEngine : state.usingCustomEngine;
+    state.translateHasCustomApiKey = hasV2Tr ? !!data.translateHasCustomApiKey : state.hasCustomApiKey;
+    state.translateMaskedApiKey = hasV2Tr ? (data.translateMaskedApiKey || "") : state.maskedApiKey;
+    state.translateModelName = hasV2Tr ? (data.translateModelName || data.translateModelId || state.modelName) : state.modelName;
   }
 
   let lastTitleKickAt = 0;
@@ -1561,7 +1877,7 @@
   let newConvoKickTimers = [];
 
   function maybeKickTitleSync(force) {
-    if (!state.prefs.titleTranslateEnabled) return;
+    if (IS_EN || !state.translateAvailable || !state.prefs.titleTranslateEnabled) return;
     const now = Date.now();
     if (!force && now - lastTitleKickAt < 45000) return;
     lastTitleKickAt = now;
@@ -1583,9 +1899,10 @@
     const cid = getActiveCascadeId();
     if (!cid || cid === lastSeenCascadeId) return;
     lastSeenCascadeId = cid;
+    pruneDetachedDomTracking();
     newConvoKickTimers.forEach((t) => clearTimeout(t));
     newConvoKickTimers = [];
-    if (!state.prefs.titleTranslateEnabled) return;
+    if (IS_EN || !state.translateAvailable || !state.prefs.titleTranslateEnabled) return;
     // Antigravity generates the initial English title a few seconds after the first message;
     // kick title sync shortly after entering a conversation so new titles translate promptly.
     newConvoKickTimers.push(setTimeout(() => maybeKickTitleSync(true), 4500));
@@ -2014,6 +2331,45 @@
       "Preparing": "جارٍ التحضير", "Executing": "جارٍ التنفيذ", "Validating": "جارٍ التحقق",
       "Building": "جارٍ البناء", "Testing": "جارٍ الاختبار", "Planning": "جارٍ التخطيط",
       "Reviewing": "جارٍ المراجعة", "Completed": "مكتمل", "Failed": "فشل", "Done": "تم"
+    },
+    "uk": {
+      Reading: "Читання", Read: "Прочитано", Editing: "Редагування", Edited: "Відредаговано",
+      Writing: "Запис", Wrote: "Записано", Creating: "Створення", Created: "Створено",
+      Deleting: "Видалення", Deleted: "Видалено", Viewing: "Перегляд", Viewed: "Переглянуто",
+      Listing: "Перелік", Listed: "Отримано перелік", Searching: "Пошук", Searched: "Знайдено",
+      Analyzing: "Аналіз", Analyzed: "Проаналізовано", Checking: "Перевірка", Checked: "Перевірено",
+      "Running command": "Виконання команди", "Exploring": "Дослідження", "Explored": "Досліджено",
+      "Working": "Працює", "Thinking": "Міркує", "Compacting": "Стиснення",
+      "Generating": "Генерація", "Loading": "Завантаження", "Waiting": "Очікування",
+      "Preparing": "Підготовка", "Executing": "Виконання", "Validating": "Перевірка",
+      "Building": "Збирання", "Testing": "Тестування", "Planning": "Планування",
+      "Reviewing": "Перевірка", "Completed": "Завершено", "Failed": "Помилка", "Done": "Готово"
+    },
+    "he": {
+      Reading: "קורא", Read: "נקרא", Editing: "עורך", Edited: "נערך",
+      Writing: "כותב", Wrote: "נכתב", Creating: "יוצר", Created: "נוצר",
+      Deleting: "מוחק", Deleted: "נמחק", Viewing: "מציג", Viewed: "נצפה",
+      Listing: "מפרט", Listed: "פורט", Searching: "מחפש", Searched: "נמצא",
+      Analyzing: "מנתח", Analyzed: "נותח", Checking: "בודק", Checked: "נבדק",
+      "Running command": "מריץ פקודה", "Exploring": "חוקר", "Explored": "נחקר",
+      "Working": "עובד", "Thinking": "חושב", "Compacting": "דוחס",
+      "Generating": "מייצר", "Loading": "טוען", "Waiting": "ממתין",
+      "Preparing": "מכין", "Executing": "מבצע", "Validating": "מאמת",
+      "Building": "בונה", "Testing": "בודק", "Planning": "מתכנן",
+      "Reviewing": "סוקר", "Completed": "הושלם", "Failed": "נכשל", "Done": "בוצע"
+    },
+    "ms": {
+      Reading: "Membaca", Read: "Dibaca", Editing: "Menyunting", Edited: "Disunting",
+      Writing: "Menulis", Wrote: "Ditulis", Creating: "Mencipta", Created: "Dicipta",
+      Deleting: "Memadam", Deleted: "Dipadam", Viewing: "Melihat", Viewed: "Dilihat",
+      Listing: "Menyenaraikan", Listed: "Disenaraikan", Searching: "Mencari", Searched: "Dicari",
+      Analyzing: "Menganalisis", Analyzed: "Dianalisis", Checking: "Menyemak", Checked: "Disemak",
+      "Running command": "Menjalankan arahan", "Exploring": "Meneroka", "Explored": "Diteroka",
+      "Working": "Sedang bekerja", "Thinking": "Sedang berfikir", "Compacting": "Memadatkan",
+      "Generating": "Menjana", "Loading": "Memuatkan", "Waiting": "Menunggu",
+      "Preparing": "Menyediakan", "Executing": "Melaksanakan", "Validating": "Mengesahkan",
+      "Building": "Membina", "Testing": "Menguji", "Planning": "Merancang",
+      "Reviewing": "Menyemak", "Completed": "Selesai", "Failed": "Gagal", "Done": "Selesai"
     }
   };
 
@@ -2036,7 +2392,10 @@
     "th": { worked: "ทำงานแล้ว", thought: "คิดแล้ว", thinking: "กำลังคิด", running: "กำลังรัน", searched: "ค้นหาแล้ว", analyzed: "วิเคราะห์แล้ว", explored: "สำรวจแล้ว" },
     "it": { worked: "Lavoro:", thought: "Riflessione:", thinking: "Riflessione:", running: "Esecuzione:", searched: "Ricerca:", analyzed: "Analisi:", explored: "Esplorazione:" },
     "pl": { worked: "Praca:", thought: "Myślenie:", thinking: "Myśli:", running: "Wykonywanie:", searched: "Wyszukiwanie:", analyzed: "Analiza:", explored: "Eksploracja:" },
-    "ar": { worked: "عمل لمدة", thought: "فكّر لمدة", thinking: "يفكر منذ", running: "قيد التشغيل لمدة", searched: "بحث لمدة", analyzed: "حلّل لمدة", explored: "استكشف لمدة" }
+    "ar": { worked: "عمل لمدة", thought: "فكّر لمدة", thinking: "يفكر منذ", running: "قيد التشغيل لمدة", searched: "بحث لمدة", analyzed: "حلّل لمدة", explored: "استكشف لمدة" },
+    "uk": { worked: "Робота:", thought: "Міркування:", thinking: "Міркує:", running: "Виконання:", searched: "Пошук:", analyzed: "Аналіз:", explored: "Дослідження:" },
+    "he": { worked: "עבד במשך", thought: "חשב במשך", thinking: "חושב כבר", running: "פועל במשך", searched: "חיפש במשך", analyzed: "ניתח במשך", explored: "חקר במשך" },
+    "ms": { worked: "Bekerja selama", thought: "Berfikir selama", thinking: "Berfikir", running: "Berjalan selama", searched: "Mencari selama", analyzed: "Menganalisis selama", explored: "Meneroka selama" }
   };
 
   const LOCAL_COUNT_NOUN = {
@@ -2102,7 +2461,13 @@
                                 ? "it"
                                 : (lowerLang === "pl" || lowerLang.startsWith("pl-")
                                   ? "pl"
-                                  : (lowerLang === "ar" || lowerLang.startsWith("ar-") ? "ar" : "")))))))))))))));
+                                  : (lowerLang === "ar" || lowerLang.startsWith("ar-")
+                                    ? "ar"
+                                    : (lowerLang === "uk" || lowerLang.startsWith("uk-")
+                                      ? "uk"
+                                      : (lowerLang === "he" || lowerLang.startsWith("he-") || lowerLang === "iw" || lowerLang.startsWith("iw-")
+                                        ? "he"
+                                        : (lowerLang === "ms" || lowerLang.startsWith("ms-") ? "ms" : ""))))))))))))))))));
     if (!mapKey) return null;
     const dict = LOCAL_VERB_MAPS[mapKey];
     if (dict[t]) return dict[t];
@@ -2332,14 +2697,14 @@
                 });
               }
             } else {
-              state.failedUntil.set(it.ck, Date.now() + FAIL_BACKOFF_MS);
+              recordFailedUntil(it.ck, FAIL_BACKOFF_MS);
             }
           }
         })
         .catch(() => {
           for (const it of batchItems) {
             state.inFlight.delete(it.ck);
-            state.failedUntil.set(it.ck, Date.now() + NETWORK_FAIL_BACKOFF_MS);
+            recordFailedUntil(it.ck, NETWORK_FAIL_BACKOFF_MS);
           }
         });
     }
@@ -2568,7 +2933,7 @@
           if (tr && tr.trim()) {
             setCache(ck, tr.trim());
           } else {
-            state.failedUntil.set(ck, Date.now() + FAIL_BACKOFF_MS);
+            recordFailedUntil(ck, FAIL_BACKOFF_MS);
           }
         }
       }
@@ -2577,7 +2942,7 @@
       }
     } catch (_) {
       for (const it of items) {
-        state.failedUntil.set(ckById.get(it.id), Date.now() + NETWORK_FAIL_BACKOFF_MS);
+        recordFailedUntil(ckById.get(it.id), NETWORK_FAIL_BACKOFF_MS);
       }
     } finally {
       for (const it of items) {
@@ -2959,6 +3324,39 @@
     engineOff: "متوقف",
     engineUnset: "غير مضبوط",
     engineBuiltin: "مدمج"
+  } : IS_UK ? {
+    title: "Квота моделей",
+    titleShort: "Квота",
+    refresh: "Оновити квоту",
+    loading: "Завантаження квоти...",
+    unavailable: "Квота недоступна",
+    w5h: "5год",
+    wWeek: "Тижд.",
+    engineOff: "Вимк.",
+    engineUnset: "Не задано",
+    engineBuiltin: "Вбуд."
+  } : IS_HE ? {
+    title: "מכסת מודלים",
+    titleShort: "מכסה",
+    refresh: "רענן מכסה",
+    loading: "טוען מכסה...",
+    unavailable: "מכסה לא זמינה",
+    w5h: "5ש׳",
+    wWeek: "שבועי",
+    engineOff: "כבוי",
+    engineUnset: "לא הוגדר",
+    engineBuiltin: "מובנה"
+  } : IS_MS ? {
+    title: "Kuota Model",
+    titleShort: "Kuota",
+    refresh: "Muat semula kuota",
+    loading: "Memuatkan kuota...",
+    unavailable: "Kuota tidak tersedia",
+    w5h: "5j",
+    wWeek: "Minggu",
+    engineOff: "Mati",
+    engineUnset: "Belum ditetapkan",
+    engineBuiltin: "Terbina dalam"
   } : IS_JA ? {
     title: "残りクォータ",
     titleShort: "残枠",
@@ -2995,20 +3393,24 @@
   };
 
   function shortEngineTag() {
-    const anyOn = !!(state.prefs.titleTranslateEnabled || state.prefs.stepPlanTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepDetailTranslateEnabled || state.prefs.chapterTitleTranslateEnabled || state.prefs.swarmTranslateEnabled || state.prefs.nextPromptEnabled);
-    if (!anyOn) return QL.engineOff;
-    if (!state.usingCustomEngine) {
-      return String(state.prefs.engineMode || "").toLowerCase() === "builtin" ? QL.engineBuiltin : QL.engineUnset;
+    const transOn = !IS_EN && !!(state.prefs.titleTranslateEnabled || state.prefs.stepPlanTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepDetailTranslateEnabled || state.prefs.chapterTitleTranslateEnabled || state.prefs.swarmTranslateEnabled || state.prefs.voiceSummaryTranslateEnabled);
+    const assistOn = !!(state.prefs.nextPromptEnabled || state.prefs.postCompactRehydrateEnabled);
+    if (!transOn && !assistOn) return QL.engineOff;
+    const useTr = transOn && !state.prefs.nextPromptEnabled && String(state.prefs.translateEngineMode || "").trim() !== "";
+    const isCustom = useTr ? state.translateUsingCustomEngine : state.usingCustomEngine;
+    const modeStr = String(useTr ? (state.prefs.translateEngineMode || "") : (state.prefs.engineMode || "")).toLowerCase();
+    if (!isCustom) {
+      return modeStr === "builtin" ? QL.engineBuiltin : QL.engineUnset;
     }
-    const base = String(state.prefs.customBaseUrl || "").toLowerCase();
-    const mdl = String(state.prefs.customModel || state.modelName || "");
+    const base = String(useTr ? (state.prefs.translateCustomBaseUrl || "") : (state.prefs.customBaseUrl || "")).toLowerCase();
+    const mdl = String(useTr ? (state.prefs.translateCustomModel || state.translateModelName || "") : (state.prefs.customModel || state.modelName || ""));
     if (base.includes("deepseek") || mdl.toLowerCase().includes("deepseek")) return "DeepSeek";
     if (base.includes("openrouter")) return "OpenRouter";
     if (base.includes("dashscope") || mdl.toLowerCase().includes("qwen")) return "Qwen";
     if (base.includes("siliconflow")) return "SiliconFlow";
     if (base.includes("127.0.0.1") || base.includes("localhost")) return "Ollama";
-    if (state.prefs.engineMode === "anthropic") return "Claude";
-    if (state.prefs.engineMode === "gemini") return "Gemini";
+    if (modeStr === "anthropic") return "Claude";
+    if (modeStr === "gemini") return "Gemini";
     return mdl ? mdl.slice(0, 12) : "Custom";
   }
 
@@ -3024,12 +3426,14 @@
       if (tag) tag.textContent = "";
       return;
     }
-    const anyOn = !!(state.prefs.titleTranslateEnabled || state.prefs.stepPlanTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepDetailTranslateEnabled || state.prefs.chapterTitleTranslateEnabled || state.prefs.swarmTranslateEnabled || state.prefs.nextPromptEnabled);
-    const isBuiltin = String(state.prefs.engineMode || "").toLowerCase() === "builtin";
+    const transOn = !IS_EN && !!(state.prefs.titleTranslateEnabled || state.prefs.stepPlanTranslateEnabled || state.prefs.focusTranslateEnabled || state.prefs.stepDetailTranslateEnabled || state.prefs.chapterTitleTranslateEnabled || state.prefs.swarmTranslateEnabled || state.prefs.voiceSummaryTranslateEnabled);
+    const anyOn = transOn || !!state.prefs.nextPromptEnabled;
+    const isBuiltin = String(state.prefs.engineMode || "").toLowerCase() === "builtin" || (transOn && String(state.prefs.translateEngineMode || "").toLowerCase() === "builtin");
+    const anyCustom = state.usingCustomEngine || (transOn && state.translateUsingCustomEngine);
     if (rightWrap) {
       rightWrap.style.display = anyOn ? "inline-flex" : "none";
     }
-    dot.style.background = !anyOn ? "#64748b" : (state.usingCustomEngine ? "#22c55e" : (isBuiltin ? "#38bdf8" : "#f59e0b"));
+    dot.style.background = !anyOn ? "#64748b" : (anyCustom ? "#22c55e" : (isBuiltin ? "#38bdf8" : "#f59e0b"));
     if (tag) tag.textContent = anyOn ? ("AI · " + shortEngineTag()) : "";
     btn.title = L.modalTitle + (state.modelName ? (" (" + state.modelName + ")") : "");
   }
@@ -3053,9 +3457,9 @@
     const days = Math.floor(diffSec / 86400);
     const hours = Math.floor((diffSec % 86400) / 3600);
     const mins = Math.floor((diffSec % 3600) / 60);
-    const uDay = (IS_EN || IS_PT_BR || IS_ES || IS_PL) ? "d" : (IS_AR ? "ي" : (IS_FR ? "j" : (IS_ID ? "hr" : (IS_TH ? "วัน" : (IS_RU ? "д" : (IS_DE ? "T" : ((IS_TR || IS_IT) ? "g" : (IS_VI ? "ng" : (IS_KO ? "일" : (IS_JA ? "日" : "天"))))))))));
-    const uHour = (IS_EN || IS_PT_BR || IS_ES || IS_DE || IS_FR || IS_IT) ? "h" : (IS_AR ? "س" : (IS_ID ? "j" : (IS_TH ? "ชม." : (IS_RU ? "ч" : (IS_TR ? "sa" : ((IS_VI || IS_PL) ? "g" : (IS_KO ? "시간" : (IS_JA ? "時間" : (IS_ZH_HANT ? "時" : "时")))))))));
-    const uMin = (IS_EN || IS_DE || IS_PL) ? "m" : (IS_AR ? "د" : ((IS_PT_BR || IS_ES || IS_FR || IS_IT) ? "min" : (IS_ID ? "mnt" : (IS_TH ? "น." : (IS_RU ? "м" : (IS_TR ? "dk" : (IS_VI ? "p" : (IS_KO ? "분" : "分"))))))));
+    const uDay = (IS_EN || IS_PT_BR || IS_ES || IS_PL) ? "d" : (IS_AR ? "ي" : (IS_HE ? "י׳" : (IS_FR ? "j" : ((IS_ID || IS_MS) ? "hr" : (IS_TH ? "วัน" : ((IS_RU || IS_UK) ? "д" : (IS_DE ? "T" : ((IS_TR || IS_IT) ? "g" : (IS_VI ? "ng" : (IS_KO ? "일" : (IS_JA ? "日" : "天")))))))))));
+    const uHour = (IS_EN || IS_PT_BR || IS_ES || IS_DE || IS_FR || IS_IT) ? "h" : (IS_AR ? "س" : (IS_HE ? "ש׳" : ((IS_ID || IS_MS) ? "j" : (IS_TH ? "ชม." : (IS_RU ? "ч" : (IS_UK ? "год" : (IS_TR ? "sa" : ((IS_VI || IS_PL) ? "g" : (IS_KO ? "시간" : (IS_JA ? "時間" : (IS_ZH_HANT ? "時" : "时")))))))))));
+    const uMin = (IS_EN || IS_DE || IS_PL) ? "m" : (IS_AR ? "د" : (IS_HE ? "ד׳" : ((IS_PT_BR || IS_ES || IS_FR || IS_IT || IS_MS) ? "min" : (IS_ID ? "mnt" : (IS_TH ? "น." : (IS_RU ? "м" : (IS_UK ? "хв" : (IS_TR ? "dk" : (IS_VI ? "p" : (IS_KO ? "분" : "分"))))))))));
     if (days > 0) return days + uDay + (hours > 0 ? (hours + uHour) : "");
     if (hours > 0) return hours + uHour + (mins > 0 ? (mins + uMin) : "");
     return mins + uMin;
@@ -3602,7 +4006,7 @@
     btn.id = "mgy-desktop-ai-btn";
     btn.type = "button";
 
-    const settingsCenterLabel = IS_EN ? "Multigravity Center" : (IS_TR ? "Multigravity Merkezi" : (IS_VI ? "Trung tâm Multigravity" : (IS_KO ? "Multigravity 센터" : (IS_PT_BR ? "Central Multigravity" : (IS_RU ? "Центр Multigravity" : (IS_ES ? "Centro Multigravity" : (IS_DE ? "Multigravity-Zentrale" : (IS_FR ? "Centre Multigravity" : (IS_ID ? "Pusat Multigravity" : (IS_TH ? "ศูนย์ควบคุม Multigravity" : (IS_IT ? "Centro Multigravity" : (IS_PL ? "Centrum Multigravity" : (IS_AR ? "مركز Multigravity" : (IS_JA ? "Multigravity 設定" : (IS_ZH_HANT ? "Multigravity 設定中心" : "Multigravity 设置中心")))))))))))))));
+    const settingsCenterLabel = IS_EN ? "Multigravity Center" : (IS_TR ? "Multigravity Merkezi" : (IS_VI ? "Trung tâm Multigravity" : (IS_KO ? "Multigravity 센터" : (IS_PT_BR ? "Central Multigravity" : (IS_RU ? "Центр Multigravity" : (IS_ES ? "Centro Multigravity" : (IS_DE ? "Multigravity-Zentrale" : (IS_FR ? "Centre Multigravity" : (IS_ID ? "Pusat Multigravity" : (IS_TH ? "ศูนย์ควบคุม Multigravity" : (IS_IT ? "Centro Multigravity" : (IS_PL ? "Centrum Multigravity" : (IS_AR ? "مركز Multigravity" : (IS_UK ? "Центр Multigravity" : (IS_HE ? "מרכז Multigravity" : (IS_MS ? "Pusat Multigravity" : (IS_JA ? "Multigravity 設定" : (IS_ZH_HANT ? "Multigravity 設定中心" : "Multigravity 设置中心"))))))))))))))))));
     const leftWrap = document.createElement("span");
     leftWrap.style.cssText = "display:inline-flex;align-items:center;gap:8px;min-width:0;";
     leftWrap.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:0 0 auto;opacity:0.78;"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>`;
@@ -3717,10 +4121,56 @@
 
   let fallbackEscHandler = null;
 
+  function pick20D(zh, zhHant, en, ja, tr, vi, ko, ptBR, ru, es, de, fr, id, th, it, pl, ar, uk, he, ms) {
+    return IS_ZH ? zh
+      : IS_ZH_HANT ? zhHant
+      : IS_JA ? ja
+      : IS_TR ? tr
+      : IS_VI ? vi
+      : IS_KO ? ko
+      : IS_PT_BR ? ptBR
+      : IS_RU ? ru
+      : IS_ES ? es
+      : IS_DE ? de
+      : IS_FR ? fr
+      : IS_ID ? id
+      : IS_TH ? th
+      : IS_IT ? it
+      : IS_PL ? pl
+      : IS_AR ? ar
+      : IS_UK ? uk
+      : IS_HE ? he
+      : IS_MS ? ms
+      : en;
+  }
+
+  const L2 = {
+    secAssist: pick20D("智能辅助功能", "智慧輔助功能", "AI Assist Capabilities", "AI アシスト機能", "AI Yardım Özellikleri", "Tính năng Trợ lý AI", "AI 어시스트 기능", "Recursos do Assistente de IA", "Функции ИИ-ассистента", "Funciones del asistente IA", "KI-Assistent-Funktionen", "Fonctions de l'assistant IA", "Fitur Asisten AI", "ความสามารถผู้ช่วย AI", "Funzioni Assistente AI", "Funkcje Asystenta AI", "قدرات مساعد AI", "Функції ШІ-помічника", "יכולות עוזר AI", "Keupayaan Pembantu AI"),
+    secTranslate: pick20D("智能翻译开关", "智慧翻譯開關", "Smart Translation Toggles", "スマート翻訳スイッチ", "Akıllı Çeviri Anahtarları", "Công tắc Dịch thông minh", "스마트 번역 스위치", "Opções de Tradução Inteligente", "Переключатели умного перевода", "Opciones de traducción inteligente", "Schalter für intelligente Übersetzung", "Options de traduction intelligente", "Sakelar Terjemahan Cerdas", "สวิตช์แปลภาษาอัจฉริยะ", "Interruttori traduzione intelligente", "Przełączniki inteligentnego tłumaczenia", "مفاتيح الترجمة الذكية", "Перемикачі розумного перекладу", "מתגי תרגום חכם", "Togol Terjemahan Pintar"),
+    secAssistEngine: pick20D("智能辅助主引擎（用于预测提示词，翻译默认跟随）", "智慧輔助主引擎（用於預測提示詞，翻譯預設跟隨）", "Primary AI Assist Engine (Next-Prompt; Translation follows by default)", "メイン AI アシストエンジン（プロンプト提案用・翻訳も既定で追従）", "Ana AI Yardım Motoru (İstem önerisi; çeviri varsayılan olarak izler)", "Động cơ chính Trợ lý AI (gợi ý lệnh; dịch mặc định theo)", "기본 AI 어시스트 엔진 (프롬프트 제안용 · 번역 기본 따름)", "Motor Principal de IA (Próximo Prompt; tradução segue por padrão)", "Основной движок ИИ-ассистента (подсказки; перевод по умолчанию следует за ним)", "Motor principal de IA (sugerencias; la traducción lo sigue por defecto)", "Haupt-KI-Engine (Folge-Prompts; Übersetzung folgt standardmäßig)", "Moteur principal d'IA (suggestions ; la traduction le suit par défaut)", "Mesin Utama Asisten AI (saran prompt; terjemahan mengikuti secara default)", "เอนจินหลักผู้ช่วย AI (แนะนำพรอมต์ และการแปลจะใช้ตามค่าเริ่มต้น)", "Motore principale AI (suggerimenti; la traduzione lo segue di default)", "Główny silnik Asystenta AI (podpowiedzi; tłumaczenie domyślnie podąża)", "المحرك الرئيسي لمساعد AI (لاقتراح الأوامر؛ تتبعه الترجمة افتراضياً)", "Основний рушій ШІ-помічника (підказки; переклад слідує типово)", "מנוע עוזר AI ראשי (הצעות פרומפט; תרגום עוקב כברירת מחדל)", "Enjin Utama Pembantu AI (cadangan prom; terjemahan ikut secara lalai)"),
+    secTranslateEngine: pick20D("翻译推理通道", "翻譯推論通道", "Translation Engine", "翻訳推論チャネル", "Çeviri Motoru", "Động cơ dịch", "번역 추론 채널", "Motor de Tradução", "Движок перевода", "Motor de traducción", "Übersetzungs-Engine", "Moteur de traduction", "Mesin Terjemahan", "เอนจินแปลภาษา", "Motore di traduzione", "Silnik tłumaczenia", "محرك الترجمة", "Рушій перекладу", "מנוע תרגום", "Enjin Terjemahan"),
+    optFollowAssist: pick20D("跟随智能辅助引擎", "跟隨智慧輔助引擎", "Follow AI Assist Engine", "AI アシストエンジンに追従", "AI Yardım Motorunu İzle", "Theo động cơ Trợ lý AI", "AI 어시스트 엔진 따르기", "Seguir Motor do Assistente de IA", "Как у ИИ-ассистента", "Seguir motor del asistente IA", "KI-Assistent-Engine übernehmen", "Suivre le moteur de l'assistant IA", "Ikuti Mesin Asisten AI", "ใช้ตามเอนจินผู้ช่วย AI", "Segui motore Assistente AI", "Jak silnik Asystenta AI", "متابعة محرك مساعد AI", "Як у ШІ-помічника", "עקוב אחר מנוע עוזר AI", "Ikut Enjin Pembantu AI"),
+    followActiveHint: pick20D("当前翻译跟随「智能辅助」主引擎运行，无需重复填写 API Key。", "目前翻譯跟隨「智慧輔助」主引擎運作，無需重複填寫 API Key。", "Translation is following the primary AI Assist engine — no duplicate API key needed.", "翻訳は「AI アシスト」のメインエンジンに追従して動作します。", "Çeviri ana AI Yardımcı motorunu izliyor; API anahtarını tekrar girmeniz gerekmez.", "Dịch thuật đang theo động cơ chính của Trợ lý AI, không cần nhập lại API Key.", "번역이 AI 어시스트 기본 엔진을 따르므로 API 키를 중복 입력할 필요가 없어요.", "A tradução segue o motor principal do Assistente de IA, sem precisar repetir a chave de API.", "Перевод использует основной движок ИИ-ассистента — повторно вводить API-ключ не нужно.", "La traducción sigue el motor principal del asistente IA sin duplicar la clave API.", "Übersetzung nutzt die Haupt-Engine des KI-Assistenten — kein doppelter API-Key nötig.", "La traduction suit le moteur principal de l'assistant IA sans ressaisir la clé API.", "Terjemahan mengikuti mesin utama Asisten AI tanpa perlu mengisi ulang API Key.", "การแปลกำลังใช้เอนจินหลักของผู้ช่วย AI ไม่ต้องกรอก API Key ซ้ำ", "La traduzione segue il motore principale dell'Assistente AI senza reinserire la chiave API.", "Tłumaczenie korzysta z głównego silnika Asystenta AI bez powtarzania klucza API.", "تتبع الترجمة المحرك الرئيسي لمساعد AI دون الحاجة لإعادة إدخال API Key.", "Переклад використовує основний рушій ШІ-помічника без повторного введення API Key.", "התרגום עוקב אחר המנוע הראשי של עוזר AI ללא הזנה כפולה של מפתח API.", "Terjemahan mengikuti enjin utama Pembantu AI tanpa perlu mengisi semula API Key."),
+    followUnsetHint: pick20D("当前翻译跟随「智能辅助」主引擎，但主引擎尚未配置。您可以前往「智能辅助」配置主引擎，或直接在此处选择独立翻译服务商。", "目前翻譯跟隨「智慧輔助」主引擎，但主引擎尚未設定。您可以前往「智慧輔助」設定主引擎，或直接在此處選擇獨立翻譯服務商。", "Translation is set to follow the primary AI Assist engine, which is not configured yet. Configure the primary engine in AI Assist or select an independent provider here.", "翻訳はメインの AI アシストエンジンに追従設定ですが未構成です。AI アシストでメインエンジンを設定するか、ここで専用プロバイダーを選択してください。", "Çeviri ana AI Yardımcı motorunu izleyecek şekilde ayarlı ancak ana motor henüz yapılandırılmadı. Ana motoru yapılandırın veya burada ayrı bir sağlayıcı seçin.", "Dịch đang theo động cơ chính Trợ lý AI nhưng động cơ chính chưa cấu hình. Hãy cấu hình ở Trợ lý AI hoặc chọn nhà cung cấp riêng tại đây.", "번역이 기본 AI 어시스트 엔진을 따르도록 설정되어 있으나 기본 엔진이 아직 미설정 상태예요. AI 어시스트에서 설정하거나 여기서 독립 제공자를 선택하세요.", "A tradução segue o motor principal de IA, mas ele ainda não foi configurado. Configure o motor principal ou escolha um provedor independente aqui.", "Перевод настроен на основной движок ИИ-ассистента, но он ещё не настроен. Настройте основной движок или выберите отдельного провайдера здесь.", "La traducción sigue el motor principal de IA, pero aún no está configurado. Configura el motor principal o elige un proveedor independiente aquí.", "Die Übersetzung folgt der Haupt-KI-Engine, die noch nicht eingerichtet ist. Richte sie im KI-Assistenten ein oder wähle hier einen eigenen Anbieter.", "La traduction suit le moteur principal d'IA, non encore configuré. Configurez-le dans Assistant IA ou choisissez un fournisseur dédié ici.", "Terjemahan mengikuti mesin utama Asisten AI yang belum dikonfigurasi. Atur di Asisten AI atau pilih penyedia mandiri di sini.", "การแปลตั้งค่าให้ใช้ตามเอนจินหลักผู้ช่วย AI ซึ่งยังไม่ได้ตั้งค่า กรุณาตั้งค่าเอนจินหลักหรือเลือกผู้ให้บริการอิสระที่นี่", "La traduzione segue il motore principale AI non ancora configurato. Configuralo in Assistente AI o scegli un provider dedicato qui.", "Tłumaczenie podąża za głównym silnikiem Asystenta AI, który nie jest skonfigurowany. Skonfiguruj go lub wybierz osobnego dostawcę tutaj.", "الترجمة مضبوطة لمتابعة المحرك الرئيسي لمساعد AI لكنه غير مهيأ بعد. قم بتهيئته في مساعد AI أو اختر مزوداً مستقلاً هنا.", "Переклад слідує за основним рушієм ШІ-помічника, який ще не налаштовано. Налаштуйте його або виберіть окремого провайдера тут.", "התרגום עוקב אחר המנוע הראשי של עוזר AI שטרם הוגדר. הגדירו אותו בעוזר AI או בחרו ספק נפרד כאן.", "Terjemahan mengikut enjin utama Pembantu AI yang belum dikonfigurasi. Tetapkan di Pembantu AI atau pilih pembekal berasingan di sini."),
+    goAssistEngineBtn: pick20D("前往配置智能辅助主引擎 →", "前往設定智慧輔助主引擎 →", "Configure Primary AI Assist Engine →", "メイン AI エンジンを設定 →", "Ana AI Motorunu Yapılandır →", "Cấu hình động cơ chính Trợ lý AI →", "AI 어시스트 기본 엔진 설정 →", "Configurar Motor Principal de IA →", "Настроить основной движок ИИ →", "Configurar motor principal de IA →", "Haupt-KI-Engine einrichten →", "Configurer le moteur principal IA →", "Atur Mesin Utama Asisten AI →", "ไปตั้งค่าเอนจินหลักผู้ช่วย AI →", "Configura motore principale AI →", "Skonfiguruj główny silnik AI →", "تهيئة المحرك الرئيسي لمساعد AI →", "Налаштувати основний рушій ШІ →", "הגדרת המנוע הראשי של עוזר AI →", "Konfigurasi Enjin Utama Pembantu AI →"),
+    testAssistBtn: pick20D("测试主引擎", "測試主引擎", "Test Primary Engine", "メインエンジンをテスト", "Ana Motoru Test Et", "Kiểm tra động cơ chính", "기본 엔진 테스트", "Testar Motor Principal", "Проверить основной движок", "Probar motor principal", "Haupt-Engine testen", "Tester le moteur principal", "Uji Mesin Utama", "ทดสอบเอนจินหลัก", "Testa motore principale", "Testuj główny silnik", "اختبار المحرك الرئيسي", "Перевірити основний рушій", "בדוק מנוע ראשי", "Uji Enjin Utama"),
+    tabTrSettings: pick20D("翻译设置与引擎", "翻譯設定與引擎", "Translation & Engine", "翻訳設定とエンジン", "Çeviri ve Motor", "Cài đặt & Động cơ dịch", "번역 설정 및 엔진", "Tradução e Motor", "Настройки и движок", "Traducción y motor", "Übersetzung & Engine", "Traduction et moteur", "Pengaturan & Mesin", "การตั้งค่าและเอนจิน", "Traduzione e motore", "Tłumaczenie i silnik", "إعدادات الترجمة والمحرك", "Налаштування й рушій", "הגדרות תרגום ומנוע", "Tetapan & Enjin Terjemahan"),
+    tabTrLogs: pick20D("翻译日志与诊断", "翻譯日誌與診斷", "Translation Logs", "翻訳ログと診断", "Çeviri Günlükleri", "Nhật ký dịch thuật", "번역 로그 및 진단", "Logs de Tradução", "Журнал переводов", "Registros de traducción", "Übersetzungsprotokolle", "Journaux de traduction", "Log Terjemahan", "บันทึกการแปล", "Log di traduzione", "Logi tłumaczeń", "سجلات الترجمة", "Журнал перекладів", "יומני תרגום", "Log Terjemahan"),
+    followPrefix: pick20D("跟随主引擎", "跟隨主引擎", "Following primary", "メインに追従", "Ana motoru izliyor", "Theo động cơ chính", "기본 엔진 따름", "Seguindo principal", "Как основной", "Siguiendo al principal", "Folgt Haupt-Engine", "Suit le moteur principal", "Mengikuti utama", "ใช้ตามเอนจินหลัก", "Segue principale", "Jak główny", "يتبع الرئيسي", "Як основний", "עוקב אחר הראשי", "Ikut utama")
+  };
+
   window.__mgyMountAIAssistTab = function (containerEl, mode) {
     if (!containerEl) return;
     ensureModalStyles();
-    state.activeTab = mode === "logs" ? "logs" : "settings";
+    if (mode === "translate_logs" || mode === "logs") {
+      state.activeTab = IS_EN ? "assist" : "translate";
+      state.translateSubtab = "logs";
+    } else if (mode === "translate") {
+      state.activeTab = IS_EN ? "assist" : "translate";
+      state.translateSubtab = "settings";
+    } else {
+      state.activeTab = "assist";
+    }
     state.pendingClearKey = false;
     renderModalBody(containerEl);
     loadPrefs().then(() => {
@@ -3754,7 +4204,7 @@
     modal.className = isDarkTheme() ? "dark" : "light";
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
-    if (IS_AR) modal.setAttribute("dir", "rtl");
+    if (IS_RTL) modal.setAttribute("dir", "rtl");
 
     const hdr = document.createElement("div");
     hdr.className = "mgy-ai-hdr";
@@ -3770,34 +4220,41 @@
 
     const tabs = document.createElement("div");
     tabs.className = "mgy-ai-tabs";
-    const tabSettings = document.createElement("button");
-    tabSettings.type = "button";
-    tabSettings.className = "mgy-ai-tab" + (state.activeTab === "settings" ? " active" : "");
-    tabSettings.textContent = L.tabSettings;
-    const tabLogs = document.createElement("button");
-    tabLogs.type = "button";
-    tabLogs.className = "mgy-ai-tab" + (state.activeTab === "logs" ? " active" : "");
-    tabLogs.textContent = L.tabLogs;
+    const tabAssist = document.createElement("button");
+    tabAssist.type = "button";
+    tabAssist.className = "mgy-ai-tab" + (state.activeTab === "assist" ? " active" : "");
+    tabAssist.textContent = pick20D("智能辅助", "智慧輔助", "AI Assist", "AI アシスト", "AI Yardımcı", "Trợ lý AI", "AI 어시스트", "Assistente de IA", "ИИ-ассистент", "Asistente IA", "KI-Assistent", "Assistant IA", "Asisten AI", "ผู้ช่วย AI", "Assistente AI", "Asystent AI", "مساعد AI", "ШІ-помічник", "עוזר AI", "Pembantu AI");
 
     const body = document.createElement("div");
     body.className = "mgy-ai-body";
     body.id = "mgy-ai-modal-body";
 
-    tabSettings.addEventListener("click", () => {
-      state.activeTab = "settings";
-      tabSettings.classList.add("active");
-      tabLogs.classList.remove("active");
+    const syncFallbackTabs = () => {
+      tabAssist.classList.toggle("active", state.activeTab === "assist");
+      if (tabTranslate) tabTranslate.classList.toggle("active", state.activeTab === "translate");
+    };
+    let tabTranslate = null;
+    tabAssist.addEventListener("click", () => {
+      state.activeTab = "assist";
+      syncFallbackTabs();
       renderModalBody(body);
     });
-    tabLogs.addEventListener("click", () => {
-      state.activeTab = "logs";
-      tabLogs.classList.add("active");
-      tabSettings.classList.remove("active");
-      renderModalBody(body);
-    });
-
-    tabs.appendChild(tabSettings);
-    tabs.appendChild(tabLogs);
+    tabs.appendChild(tabAssist);
+    if (!IS_EN) {
+      tabTranslate = document.createElement("button");
+      tabTranslate.type = "button";
+      tabTranslate.className = "mgy-ai-tab" + (state.activeTab === "translate" ? " active" : "");
+      tabTranslate.textContent = pick20D("智能翻译", "智慧翻譯", "Smart Translation", "スマート翻訳", "Akıllı Çeviri", "Dịch thông minh", "스마트 번역", "Tradução Inteligente", "Умный перевод", "Traducción inteligente", "Intelligente Übersetzung", "Traduction intelligente", "Terjemahan Cerdas", "แปลภาษาอัจฉริยะ", "Traduzione intelligente", "Inteligentne tłumaczenie", "الترجمة الذكية", "Розумний переклад", "תרגום חכם", "Terjemahan Pintar");
+      tabTranslate.addEventListener("click", () => {
+        state.activeTab = "translate";
+        syncFallbackTabs();
+        renderModalBody(body);
+      });
+      tabs.appendChild(tabTranslate);
+    } else {
+      state.activeTab = "assist";
+      syncFallbackTabs();
+    }
     modal.appendChild(hdr);
     modal.appendChild(tabs);
     modal.appendChild(body);
@@ -3811,7 +4268,7 @@
 
     loadPrefs().then(() => {
       const sub = document.getElementById("mgy-ai-active-engine-sub");
-      if (sub) sub.textContent = state.modelName ? (L.curEnginePrefix + state.modelName + " · " + L.targetLangPrefix + effectiveTargetLang()) : "";
+      if (sub) sub.textContent = state.modelName ? (L.curEnginePrefix + state.modelName + (!IS_EN ? (" · " + L.targetLangPrefix + effectiveTargetLang()) : "")) : "";
       if (state.modalOpen) renderModalBody(body);
     });
     renderModalBody(body);
@@ -3831,12 +4288,15 @@
     return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
-  function effectiveEngineDisplayLabel(forNextPrompt) {
-    if (forNextPrompt) {
-      const npMode = String(state.prefs.nextPromptEngineMode || "").toLowerCase();
-      if (!npMode || npMode === "inherit") return effectiveEngineDisplayLabel(false);
-      if (state.nextPromptUsingCustomEngine) return state.nextPromptModelName || QL.engineUnset;
-      if (npMode === "builtin") return state.nextPromptModelName || QL.engineBuiltin;
+  function effectiveEngineDisplayLabel(forTranslate) {
+    if (forTranslate) {
+      const trMode = String(state.prefs.translateEngineMode || "").toLowerCase();
+      if (!trMode || trMode === "inherit") {
+        const base = effectiveEngineDisplayLabel(false);
+        return L2.followPrefix + " · " + base;
+      }
+      if (state.translateUsingCustomEngine) return state.translateModelName || QL.engineUnset;
+      if (trMode === "builtin") return state.translateModelName || QL.engineBuiltin;
       return QL.engineUnset;
     }
     if (state.usingCustomEngine) return state.modelName || QL.engineUnset;
@@ -3849,32 +4309,16 @@
     body.textContent = "";
     const sub = document.getElementById("mgy-ai-active-engine-sub");
     if (sub) {
-      sub.textContent = effectiveEngineDisplayLabel(false) + " · " + effectiveTargetLang();
+      sub.textContent = effectiveEngineDisplayLabel(state.activeTab === "translate") + (!IS_EN && state.activeTab === "translate" ? (" · " + effectiveTargetLang()) : "");
     }
-    if (state.activeTab === "logs") {
-      renderLogsTab(body);
+    if (!IS_EN && state.activeTab === "translate") {
+      renderTranslateTab(body);
     } else {
-      renderSettingsTab(body);
+      renderAssistTab(body);
     }
   }
 
-  function renderSettingsTab(body) {
-    // 1. Toggles Card
-    const card1 = document.createElement("div");
-    card1.className = "mgy-ai-card";
-    card1.innerHTML = `<div style="font-weight:600;font-size:12.5px;opacity:0.8;">${escHtml(L.secToggles)}</div>`;
-
-    const toggleDefs = [
-      ["titleTranslateEnabled", L.tTitle, L.tTitleSub],
-      ["stepPlanTranslateEnabled", L.tStepPlan, L.tStepPlanSub],
-      ["focusTranslateEnabled", L.tFocus, L.tFocusSub],
-      ["stepDetailTranslateEnabled", L.tDetail, L.tDetailSub],
-      ["chapterTitleTranslateEnabled", L.tChapter, L.tChapterSub],
-      ["swarmTranslateEnabled", L.tSwarm, L.tSwarmSub],
-      ["nextPromptEnabled", L.tNextPrompt, L.tNextPromptSub],
-      ["postCompactRehydrateEnabled", L.tRehydrate, L.tRehydrateSub]
-    ];
-
+  function appendToggleRows(card, toggleDefs) {
     toggleDefs.forEach(([key, title, subText]) => {
       const row = document.createElement("div");
       row.className = "mgy-ai-row";
@@ -3916,21 +4360,79 @@
             }
           }
           if (typeof window.__mgyFlashCenterSyncPill === "function") {
-            window.__mgyFlashCenterSyncPill(IS_EN ? "Synced" : IS_TR ? "Eşitlendi" : IS_VI ? "Đã đồng bộ" : IS_KO ? "동기화됨" : IS_PT_BR ? "Sincronizado" : IS_RU ? "Синхронизировано" : IS_ES ? "Sincronizado" : IS_DE ? "Synchronisiert" : IS_FR ? "Synchronisé" : IS_ID ? "Tersinkron" : IS_TH ? "ซิงค์แล้ว" : IS_IT ? "Sincronizzato" : IS_PL ? "Zsynchronizowano" : IS_AR ? "تمت المزامنة" : IS_JA ? "同期済み" : IS_ZH_HANT ? "已同步" : "已同步", false);
+            window.__mgyFlashCenterSyncPill(IS_EN ? "Synced" : IS_TR ? "Eşitlendi" : IS_VI ? "Đã đồng bộ" : IS_KO ? "동기화됨" : IS_PT_BR ? "Sincronizado" : IS_RU ? "Синхронизировано" : IS_ES ? "Sincronizado" : IS_DE ? "Synchronisiert" : IS_FR ? "Synchronisé" : IS_ID ? "Tersinkron" : IS_TH ? "ซิงค์แล้ว" : IS_IT ? "Sincronizzato" : IS_PL ? "Zsynchronizowano" : IS_AR ? "تمت المزامنة" : IS_UK ? "Синхронізовано" : IS_HE ? "סונכרן" : IS_MS ? "Disegerakkan" : IS_JA ? "同期済み" : IS_ZH_HANT ? "已同步" : "已同步", false);
           }
         } catch (_) {
           sw.setAttribute("aria-checked", prevVal ? "true" : "false");
           if (typeof window.__mgyFlashCenterSyncPill === "function") {
-            window.__mgyFlashCenterSyncPill(IS_EN ? "Save failed" : IS_TR ? "Kaydetme başarısız" : IS_VI ? "Lưu thất bại" : IS_KO ? "저장 실패" : IS_PT_BR ? "Falha ao salvar" : IS_RU ? "Ошибка сохранения" : IS_ES ? "Error al guardar" : IS_DE ? "Speichern fehlgeschlagen" : IS_FR ? "Échec de l'enregistrement" : IS_ID ? "Gagal menyimpan" : IS_TH ? "บันทึกไม่สำเร็จ" : IS_IT ? "Salvataggio non riuscito" : IS_PL ? "Zapisywanie nie powiodło się" : IS_AR ? "فشل الحفظ" : IS_JA ? "保存失敗" : IS_ZH_HANT ? "儲存失敗" : "保存失败", true);
+            window.__mgyFlashCenterSyncPill(IS_EN ? "Save failed" : IS_TR ? "Kaydetme başarısız" : IS_VI ? "Lưu thất bại" : IS_KO ? "저장 실패" : IS_PT_BR ? "Falha ao salvar" : IS_RU ? "Ошибка сохранения" : IS_ES ? "Error al guardar" : IS_DE ? "Speichern fehlgeschlagen" : IS_FR ? "Échec de l'enregistrement" : IS_ID ? "Gagal menyimpan" : IS_TH ? "บันทึกไม่สำเร็จ" : IS_IT ? "Salvataggio non riuscito" : IS_PL ? "Zapisywanie nie powiodło się" : IS_AR ? "فشل الحفظ" : IS_UK ? "Помилка збереження" : IS_HE ? "השמירה נכשלה" : IS_MS ? "Gagal menyimpan" : IS_JA ? "保存失敗" : IS_ZH_HANT ? "儲存失敗" : "保存失败", true);
           }
         }
       });
       row.appendChild(left);
       row.appendChild(sw);
-      card1.appendChild(row);
+      card.appendChild(row);
     });
+  }
 
-    // Target language selector
+  function renderAssistTab(body) {
+    const card1 = document.createElement("div");
+    card1.className = "mgy-ai-card";
+    card1.innerHTML = `<div style="font-weight:600;font-size:12.5px;opacity:0.8;">${escHtml(L2.secAssist)}</div>`;
+    appendToggleRows(card1, [
+      ["nextPromptEnabled", L.tNextPrompt, L.tNextPromptSub],
+      ["postCompactRehydrateEnabled", L.tRehydrate, L.tRehydrateSub]
+    ]);
+    body.appendChild(card1);
+
+    const card2 = document.createElement("div");
+    card2.className = "mgy-ai-card";
+    body.appendChild(card2);
+    renderEngineCardInto(card2, "assist", body);
+  }
+
+  function renderTranslateTab(body) {
+    // Subtab switcher inside Smart Translation: Translation & Engine | Translation Logs
+    const subBar = document.createElement("div");
+    subBar.className = "mgy-ai-chips";
+    subBar.style.marginBottom = "2px";
+    [
+      ["settings", L2.tabTrSettings],
+      ["logs", L2.tabTrLogs]
+    ].forEach(([stKey, stLabel]) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mgy-ai-chip" + (state.translateSubtab === stKey ? " active" : "");
+      btn.textContent = stLabel;
+      btn.addEventListener("click", () => {
+        if (state.translateSubtab === stKey) return;
+        state.translateSubtab = stKey;
+        renderModalBody(body);
+      });
+      subBar.appendChild(btn);
+    });
+    body.appendChild(subBar);
+
+    if (state.translateSubtab === "logs") {
+      renderLogsTab(body);
+      return;
+    }
+
+    // 1. Translation Toggles Card
+    const card1 = document.createElement("div");
+    card1.className = "mgy-ai-card";
+    card1.innerHTML = `<div style="font-weight:600;font-size:12.5px;opacity:0.8;">${escHtml(L2.secTranslate)}</div>`;
+    appendToggleRows(card1, [
+      ["titleTranslateEnabled", L.tTitle, L.tTitleSub],
+      ["stepPlanTranslateEnabled", L.tStepPlan, L.tStepPlanSub],
+      ["focusTranslateEnabled", L.tFocus, L.tFocusSub],
+      ["stepDetailTranslateEnabled", L.tDetail, L.tDetailSub],
+      ["chapterTitleTranslateEnabled", L.tChapter, L.tChapterSub],
+      ["swarmTranslateEnabled", L.tSwarm, L.tSwarmSub],
+      ["voiceSummaryTranslateEnabled", L.tVoiceSummary, L.tVoiceSummarySub]
+    ]);
+
+    // Target language selector (defaults to Follow System / Auto)
     const langRow = document.createElement("div");
     langRow.className = "mgy-ai-row";
     const langLeft = document.createElement("div");
@@ -3956,6 +4458,9 @@
       ["it", "Italiano (it)"],
       ["pl", "Polski (pl)"],
       ["ar", "العربية (ar)"],
+      ["uk", "Українська (uk)"],
+      ["he", "עברית (he)"],
+      ["ms", "Bahasa Melayu (ms)"],
       ["tr", "Türkçe (tr)"],
       ["en", "English (en)"]
     ].forEach(([val, label]) => {
@@ -3972,12 +4477,12 @@
         state.cache.clear();
         scheduleDomScan();
         if (typeof window.__mgyFlashCenterSyncPill === "function") {
-          window.__mgyFlashCenterSyncPill(IS_EN ? "Synced" : IS_TR ? "Eşitlendi" : IS_VI ? "Đã đồng bộ" : IS_KO ? "동기화됨" : IS_PT_BR ? "Sincronizado" : IS_RU ? "Синхронизировано" : IS_ES ? "Sincronizado" : IS_DE ? "Synchronisiert" : IS_FR ? "Synchronisé" : IS_ID ? "Tersinkron" : IS_TH ? "ซิงค์แล้ว" : IS_IT ? "Sincronizzato" : IS_PL ? "Zsynchronizowano" : IS_AR ? "تمت المزامنة" : IS_JA ? "同期済み" : IS_ZH_HANT ? "已同步" : "已同步", false);
+          window.__mgyFlashCenterSyncPill(IS_EN ? "Synced" : IS_TR ? "Eşitlendi" : IS_VI ? "Đã đồng bộ" : IS_KO ? "동기화됨" : IS_PT_BR ? "Sincronizado" : IS_RU ? "Синхронизировано" : IS_ES ? "Sincronizado" : IS_DE ? "Synchronisiert" : IS_FR ? "Synchronisé" : IS_ID ? "Tersinkron" : IS_TH ? "ซิงค์แล้ว" : IS_IT ? "Sincronizzato" : IS_PL ? "Zsynchronizowano" : IS_AR ? "تمت المزامنة" : IS_UK ? "Синхронізовано" : IS_HE ? "סונכרן" : IS_MS ? "Disegerakkan" : IS_JA ? "同期済み" : IS_ZH_HANT ? "已同步" : "已同步", false);
         }
       } catch (_) {
         langSel.value = prevLang;
         if (typeof window.__mgyFlashCenterSyncPill === "function") {
-          window.__mgyFlashCenterSyncPill(IS_EN ? "Save failed" : IS_TR ? "Kaydetme başarısız" : IS_VI ? "Lưu thất bại" : IS_KO ? "저장 실패" : IS_PT_BR ? "Falha ao salvar" : IS_RU ? "Ошибка сохранения" : IS_ES ? "Error al guardar" : IS_DE ? "Speichern fehlgeschlagen" : IS_FR ? "Échec de l'enregistrement" : IS_ID ? "Gagal menyimpan" : IS_TH ? "บันทึกไม่สำเร็จ" : IS_IT ? "Salvataggio non riuscito" : IS_PL ? "Zapisywanie nie powiodło się" : IS_AR ? "فشل الحفظ" : IS_JA ? "保存失敗" : IS_ZH_HANT ? "儲存失敗" : "保存失败", true);
+          window.__mgyFlashCenterSyncPill(IS_EN ? "Save failed" : IS_TR ? "Kaydetme başarısız" : IS_VI ? "Lưu thất bại" : IS_KO ? "저장 실패" : IS_PT_BR ? "Falha ao salvar" : IS_RU ? "Ошибка сохранения" : IS_ES ? "Error al guardar" : IS_DE ? "Speichern fehlgeschlagen" : IS_FR ? "Échec de l'enregistrement" : IS_ID ? "Gagal menyimpan" : IS_TH ? "บันทึกไม่สำเร็จ" : IS_IT ? "Salvataggio non riuscito" : IS_PL ? "Zapisywanie nie powiodło się" : IS_AR ? "فشل الحفظ" : IS_UK ? "Помилка збереження" : IS_HE ? "השמירה נכשלה" : IS_MS ? "Gagal menyimpan" : IS_JA ? "保存失敗" : IS_ZH_HANT ? "儲存失敗" : "保存失败", true);
         }
       }
     });
@@ -3986,152 +4491,126 @@
     card1.appendChild(langRow);
     body.appendChild(card1);
 
-    // 2. Engine Card (Supports independent Translation vs Next-Prompt engine configuration without resetting scroll)
+    // 2. Translation Engine Card (defaults to following primary AI Assist engine)
     const card2 = document.createElement("div");
     card2.className = "mgy-ai-card";
     body.appendChild(card2);
+    renderEngineCardInto(card2, "translate", body);
+  }
 
-    function renderEngineCard() {
-      card2.textContent = "";
-      const card2Header = document.createElement("div");
-      card2Header.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;";
-      card2Header.innerHTML = `<div style="font-weight:600;font-size:12.5px;opacity:0.8;">${escHtml(L.secEngine)}</div>`;
+  function renderEngineCardInto(card2, target, rootBody) {
+    const isTr = target === "translate";
+    card2.textContent = "";
+    const card2Header = document.createElement("div");
+    card2Header.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;";
+    card2Header.innerHTML = `<div style="font-weight:600;font-size:12.5px;opacity:0.8;">${escHtml(isTr ? L2.secTranslateEngine : L2.secAssistEngine)}</div>`;
+    card2.appendChild(card2Header);
 
-      const targetTabs = document.createElement("div");
-      targetTabs.className = "mgy-ai-chips";
-      [
-        ["translate", L.engineTabTranslate],
-        ["next_prompt", L.engineTabNextPrompt]
-      ].forEach(([tKey, tLabel]) => {
-        const tb = document.createElement("button");
-        tb.type = "button";
-        tb.className = "mgy-ai-chip" + (state.engineTarget === tKey ? " active" : "");
-        tb.textContent = tLabel;
-        tb.addEventListener("click", () => {
-          if (state.engineTarget === tKey) return;
-          state.engineTarget = tKey;
-          state.pendingClearKey = false;
-          renderEngineCard();
-        });
-        targetTabs.appendChild(tb);
+    const baseProviders = state.providers.length ? state.providers : [
+      { id: "openai", name: IS_EN ? "OpenAI-Compatible API" : (IS_TR ? "OpenAI Uyumlu API" : (IS_VI ? "API tương thích OpenAI" : (IS_KO ? "OpenAI 호환 API" : (IS_PT_BR ? "API compatível com OpenAI" : (IS_RU ? "OpenAI-совместимый API" : (IS_ES ? "API compatible con OpenAI" : (IS_DE ? "OpenAI-kompatible API" : (IS_FR ? "API compatible OpenAI" : (IS_ID ? "API Kompatibel OpenAI" : (IS_TH ? "API ที่รองรับ OpenAI" : (IS_IT ? "API compatibile OpenAI" : (IS_PL ? "API zgodne z OpenAI" : (IS_AR ? "واجهة API متوافقة مع OpenAI" : (IS_UK ? "OpenAI-сумісний API" : (IS_HE ? "API תואם OpenAI" : (IS_MS ? "API Serasi OpenAI" : (IS_JA ? "OpenAI 互換 API" : (IS_ZH_HANT ? "OpenAI 相容介面" : "OpenAI 兼容接口")))))))))))))))))), defaultBaseUrl: "https://api.openai.com/v1", defaultModel: "gpt-6-luna", requiresApiKey: true, supportsModelFetch: true, endpointPresets: [
+        { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", defaultModel: "deepseek-flash" }
+      ] },
+      { id: "builtin", name: IS_EN ? "Antigravity Built-in" : (IS_TR ? "Antigravity Dahili" : (IS_VI ? "Antigravity tích hợp" : (IS_KO ? "Antigravity 기본 내장" : (IS_PT_BR ? "Antigravity Integrado" : (IS_RU ? "Встроенный Antigravity" : (IS_ES ? "Antigravity integrado" : (IS_DE ? "Antigravity Integriert" : (IS_FR ? "Antigravity intégré" : (IS_ID ? "Antigravity Bawaan" : (IS_TH ? "Antigravity ในตัว" : (IS_IT ? "Antigravity integrato" : (IS_PL ? "Wbudowany Antigravity" : (IS_AR ? "Antigravity المدمج" : (IS_UK ? "Вбудований Antigravity" : (IS_HE ? "Antigravity מובנה" : (IS_MS ? "Antigravity Terbina Dalam" : (IS_JA ? "Antigravity 内蔵" : (IS_ZH_HANT ? "Antigravity 內建" : "Antigravity 内置")))))))))))))))))), defaultModel: "gemini-3.5-flash-lite", requiresApiKey: false, notice: L.builtinNotice }
+    ];
+    const providers = isTr
+      ? [{ id: "inherit", name: L2.optFollowAssist, requiresApiKey: false }].concat(baseProviders)
+      : baseProviders;
+
+    let curMode = isTr
+      ? (state.prefs.translateEngineMode || "inherit").toLowerCase()
+      : (state.prefs.engineMode || "openai").toLowerCase();
+    const provSel = document.createElement("select");
+    provSel.className = "mgy-ai-select";
+    providers.forEach((p) => {
+      const o = document.createElement("option");
+      o.value = p.id;
+      o.textContent = p.name || p.id;
+      provSel.appendChild(o);
+    });
+    provSel.value = providers.some((p) => p.id === curMode) ? curMode : (isTr ? "inherit" : "openai");
+
+    const activeEffectiveLabel = effectiveEngineDisplayLabel(isTr);
+    const provRow = document.createElement("div");
+    provRow.innerHTML = `<div class="mgy-ai-sub" style="margin-bottom:4px;display:flex;justify-content:space-between;gap:8px;"><span>${escHtml(L.provider)}</span><span style="opacity:0.85;">${escHtml(activeEffectiveLabel)}</span></div>`;
+    provRow.appendChild(provSel);
+    card2.appendChild(provRow);
+
+    const followNoticeBox = document.createElement("div");
+    followNoticeBox.style.cssText = "display:none;flex-direction:column;gap:8px;padding:10px 12px;border-radius:8px;border:1px solid rgba(99,102,241,0.32);background:rgba(99,102,241,0.09);color:inherit;font-size:12px;line-height:1.5;";
+    card2.appendChild(followNoticeBox);
+
+    const builtinNoticeBox = document.createElement("div");
+    builtinNoticeBox.id = "mgy-ai-builtin-notice";
+    builtinNoticeBox.style.cssText = "display:none;padding:9px 11px;border-radius:8px;border:1px solid rgba(245,158,11,0.38);background:rgba(245,158,11,0.10);color:inherit;font-size:11.5px;line-height:1.5;";
+    card2.appendChild(builtinNoticeBox);
+
+    const customWrap = document.createElement("div");
+    customWrap.style.cssText = "display:flex;flex-direction:column;gap:10px;";
+
+    const presetsWrap = document.createElement("div");
+    const baseInput = document.createElement("input");
+    baseInput.className = "mgy-ai-input";
+    baseInput.value = isTr ? (state.prefs.translateCustomBaseUrl || "") : (state.prefs.customBaseUrl || "");
+    const keyInput = document.createElement("input");
+    keyInput.className = "mgy-ai-input";
+    keyInput.type = "password";
+    keyInput.autocomplete = "off";
+    const keyInfoRow = document.createElement("div");
+    keyInfoRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;font-size:11.5px;opacity:0.75;margin-top:4px;";
+    const modelInput = document.createElement("input");
+    modelInput.className = "mgy-ai-input";
+    modelInput.value = isTr ? (state.prefs.translateCustomModel || "") : (state.prefs.customModel || "");
+    const recChipsWrap = document.createElement("div");
+    recChipsWrap.className = "mgy-ai-chips";
+    recChipsWrap.style.cssText = "display:none;margin-top:8px;";
+    const remoteModelsWrap = document.createElement("div");
+    remoteModelsWrap.style.cssText = "display:none;flex-direction:column;gap:6px;margin-top:10px;padding:8px 10px;border-radius:8px;border:1px solid var(--mgy-border,rgba(148,163,184,0.18));background:var(--secondary,rgba(148,163,184,0.05));";
+
+    function syncModelChipActiveStates() {
+      const curModel = (modelInput.value || "").trim();
+      recChipsWrap.querySelectorAll("button[data-model-id]").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-model-id") === curModel);
       });
-      card2Header.appendChild(targetTabs);
-      card2.appendChild(card2Header);
-
-      const isNP = state.engineTarget === "next_prompt";
-      const baseProviders = state.providers.length ? state.providers : [
-        { id: "openai", name: IS_EN ? "OpenAI-Compatible API" : (IS_TR ? "OpenAI Uyumlu API" : (IS_VI ? "API tương thích OpenAI" : (IS_KO ? "OpenAI 호환 API" : (IS_PT_BR ? "API compatível com OpenAI" : (IS_RU ? "OpenAI-совместимый API" : (IS_ES ? "API compatible con OpenAI" : (IS_DE ? "OpenAI-kompatible API" : (IS_FR ? "API compatible OpenAI" : (IS_ID ? "API Kompatibel OpenAI" : (IS_TH ? "API ที่รองรับ OpenAI" : (IS_IT ? "API compatibile OpenAI" : (IS_PL ? "API zgodne z OpenAI" : (IS_AR ? "واجهة API متوافقة مع OpenAI" : (IS_JA ? "OpenAI 互換 API" : (IS_ZH_HANT ? "OpenAI 相容介面" : "OpenAI 兼容接口"))))))))))))))), defaultBaseUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini", requiresApiKey: true, supportsModelFetch: true, endpointPresets: [
-          { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", defaultModel: "deepseek-chat" }
-        ] },
-        { id: "builtin", name: IS_EN ? "Antigravity Built-in" : (IS_TR ? "Antigravity Dahili" : (IS_VI ? "Antigravity tích hợp" : (IS_KO ? "Antigravity 기본 내장" : (IS_PT_BR ? "Antigravity Integrado" : (IS_RU ? "Встроенный Antigravity" : (IS_ES ? "Antigravity integrado" : (IS_DE ? "Antigravity Integriert" : (IS_FR ? "Antigravity intégré" : (IS_ID ? "Antigravity Bawaan" : (IS_TH ? "Antigravity ในตัว" : (IS_IT ? "Antigravity integrato" : (IS_PL ? "Wbudowany Antigravity" : (IS_AR ? "Antigravity المدمج" : (IS_JA ? "Antigravity 内蔵" : (IS_ZH_HANT ? "Antigravity 內建" : "Antigravity 内置"))))))))))))))), defaultModel: "gemini-3.5-flash-lite", requiresApiKey: false, notice: L.builtinNotice }
-      ];
-      const providers = isNP
-        ? [{ id: "inherit", name: L.optInheritTranslate, requiresApiKey: false }].concat(baseProviders)
-        : baseProviders;
-
-      let curMode = isNP
-        ? (state.prefs.nextPromptEngineMode || "inherit").toLowerCase()
-        : (state.prefs.engineMode || "openai").toLowerCase();
-      const provSel = document.createElement("select");
-      provSel.className = "mgy-ai-select";
-      providers.forEach((p) => {
-        const o = document.createElement("option");
-        o.value = p.id;
-        o.textContent = p.name || p.id;
-        provSel.appendChild(o);
+      remoteModelsWrap.querySelectorAll("button[data-model-id]").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-model-id") === curModel);
       });
-      provSel.value = providers.some((p) => p.id === curMode) ? curMode : (isNP ? "inherit" : "openai");
+    }
 
-      const activeEffectiveLabel = effectiveEngineDisplayLabel(isNP);
-      const provRow = document.createElement("div");
-      provRow.innerHTML = `<div class="mgy-ai-sub" style="margin-bottom:4px;display:flex;justify-content:space-between;gap:8px;"><span>${escHtml(L.provider)}</span><span style="opacity:0.85;">${escHtml(activeEffectiveLabel)}</span></div>`;
-      provRow.appendChild(provSel);
-      card2.appendChild(provRow);
+    function currentSpec() {
+      return providers.find((p) => p.id === provSel.value) || providers[0];
+    }
 
-      const builtinNoticeBox = document.createElement("div");
-      builtinNoticeBox.id = "mgy-ai-builtin-notice";
-      builtinNoticeBox.style.cssText = "display:none;padding:9px 11px;border-radius:8px;border:1px solid rgba(245,158,11,0.38);background:rgba(245,158,11,0.10);color:inherit;font-size:11.5px;line-height:1.5;";
-      card2.appendChild(builtinNoticeBox);
-
-      const customWrap = document.createElement("div");
-      customWrap.style.cssText = "display:flex;flex-direction:column;gap:10px;";
-
-      const presetsWrap = document.createElement("div");
-      const baseInput = document.createElement("input");
-      baseInput.className = "mgy-ai-input";
-      baseInput.value = isNP ? (state.prefs.nextPromptCustomBaseUrl || "") : (state.prefs.customBaseUrl || "");
-      const keyInput = document.createElement("input");
-      keyInput.className = "mgy-ai-input";
-      keyInput.type = "password";
-      keyInput.autocomplete = "off";
-      const keyInfoRow = document.createElement("div");
-      keyInfoRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;font-size:11.5px;opacity:0.75;margin-top:4px;";
-      const modelInput = document.createElement("input");
-      modelInput.className = "mgy-ai-input";
-      modelInput.value = isNP ? (state.prefs.nextPromptCustomModel || "") : (state.prefs.customModel || "");
-      const recChipsWrap = document.createElement("div");
-      recChipsWrap.className = "mgy-ai-chips";
-      recChipsWrap.style.cssText = "display:none;margin-top:8px;";
-      const remoteModelsWrap = document.createElement("div");
-      remoteModelsWrap.style.cssText = "display:none;flex-direction:column;gap:6px;margin-top:10px;padding:8px 10px;border-radius:8px;border:1px solid var(--mgy-border,rgba(148,163,184,0.18));background:var(--secondary,rgba(148,163,184,0.05));";
-
-      function syncModelChipActiveStates() {
-        const curModel = (modelInput.value || "").trim();
-        recChipsWrap.querySelectorAll("button[data-model-id]").forEach((btn) => {
-          btn.classList.toggle("active", btn.getAttribute("data-model-id") === curModel);
-        });
-        remoteModelsWrap.querySelectorAll("button[data-model-id]").forEach((btn) => {
-          btn.classList.toggle("active", btn.getAttribute("data-model-id") === curModel);
-        });
+    function originSlotKeyFor(modeId, rawUrl) {
+      const m = String(modeId || "").trim().toLowerCase();
+      if (!m || m === "builtin" || m === "inherit") return "";
+      const sp = providers.find((p) => p.id === m);
+      const eff = String(rawUrl || "").trim() || (sp && sp.defaultBaseUrl) || "";
+      if (!eff) return "";
+      try {
+        const u = new URL(eff);
+        let port = u.port;
+        if ((u.protocol === "https:" && port === "443") || (u.protocol === "http:" && port === "80")) port = "";
+        const rawHost = u.hostname.toLowerCase();
+        const host = rawHost.includes(":") && !rawHost.startsWith("[") ? "[" + rawHost + "]" : rawHost;
+        return m + "|" + u.protocol + "//" + host + (port ? ":" + port : "");
+      } catch (_) {
+        return "";
       }
+    }
 
-      function currentSpec() {
-        return providers.find((p) => p.id === provSel.value) || providers[0];
-      }
-
-      function originSlotKeyFor(modeId, rawUrl) {
-        const m = String(modeId || "").trim().toLowerCase();
-        if (!m || m === "builtin" || m === "inherit") return "";
-        const sp = providers.find((p) => p.id === m);
-        const eff = String(rawUrl || "").trim() || (sp && sp.defaultBaseUrl) || "";
-        if (!eff) return "";
-        try {
-          const u = new URL(eff);
-          let port = u.port;
-          if ((u.protocol === "https:" && port === "443") || (u.protocol === "http:" && port === "80")) port = "";
-          const rawHost = u.hostname.toLowerCase();
-          const host = rawHost.includes(":") && !rawHost.startsWith("[") ? "[" + rawHost + "]" : rawHost;
-          return m + "|" + u.protocol + "//" + host + (port ? ":" + port : "");
-        } catch (_) {
-          return "";
-        }
-      }
-
-      function savedProfileFor(modeId) {
-        const m = String(modeId || "").trim().toLowerCase();
-        if (!m || m === "builtin" || m === "inherit") return null;
-        if (isNP) {
-          const activeNP = String(state.prefs.nextPromptEngineMode || "").trim().toLowerCase();
-          if (activeNP === m) {
-            const u = String(state.prefs.nextPromptCustomBaseUrl || "").trim();
-            const mod = String(state.prefs.nextPromptCustomModel || "").trim();
-            if (u || mod) return { baseUrl: u, model: mod };
-          }
-          const npp = state.nextPromptProviderProfiles && state.nextPromptProviderProfiles[m];
-          if (npp && (String(npp.baseUrl || "").trim() || String(npp.model || "").trim())) {
-            return { baseUrl: String(npp.baseUrl || "").trim(), model: String(npp.model || "").trim() };
-          }
-          const pp = state.providerProfiles && state.providerProfiles[m];
-          if (pp && (String(pp.baseUrl || "").trim() || String(pp.model || "").trim())) {
-            return { baseUrl: String(pp.baseUrl || "").trim(), model: String(pp.model || "").trim() };
-          }
-          return null;
-        }
-        const activeMode = String(state.prefs.engineMode || "").trim().toLowerCase() || "openai";
-        if (activeMode === m) {
-          const u = String(state.prefs.customBaseUrl || "").trim();
-          const mod = String(state.prefs.customModel || "").trim();
+    function savedProfileFor(modeId) {
+      const m = String(modeId || "").trim().toLowerCase();
+      if (!m || m === "builtin" || m === "inherit") return null;
+      if (isTr) {
+        const activeTr = String(state.prefs.translateEngineMode || "").trim().toLowerCase();
+        if (activeTr === m) {
+          const u = String(state.prefs.translateCustomBaseUrl || "").trim();
+          const mod = String(state.prefs.translateCustomModel || "").trim();
           if (u || mod) return { baseUrl: u, model: mod };
+        }
+        const tpp = state.translateProviderProfiles && state.translateProviderProfiles[m];
+        if (tpp && (String(tpp.baseUrl || "").trim() || String(tpp.model || "").trim())) {
+          return { baseUrl: String(tpp.baseUrl || "").trim(), model: String(tpp.model || "").trim() };
         }
         const pp = state.providerProfiles && state.providerProfiles[m];
         if (pp && (String(pp.baseUrl || "").trim() || String(pp.model || "").trim())) {
@@ -4139,369 +4618,411 @@
         }
         return null;
       }
+      const activeMode = String(state.prefs.engineMode || "").trim().toLowerCase() || "openai";
+      if (activeMode === m) {
+        const u = String(state.prefs.customBaseUrl || "").trim();
+        const mod = String(state.prefs.customModel || "").trim();
+        if (u || mod) return { baseUrl: u, model: mod };
+      }
+      const pp = state.providerProfiles && state.providerProfiles[m];
+      if (pp && (String(pp.baseUrl || "").trim() || String(pp.model || "").trim())) {
+        return { baseUrl: String(pp.baseUrl || "").trim(), model: String(pp.model || "").trim() };
+      }
+      return null;
+    }
 
-      function savedSlotProfileFor(modeId, rawUrl) {
-        const slot = originSlotKeyFor(modeId, rawUrl);
-        if (!slot) return null;
-        const channelProf = savedProfileFor(modeId);
-        if (channelProf && originSlotKeyFor(modeId, channelProf.baseUrl) === slot) {
-          return channelProf;
+    function savedSlotProfileFor(modeId, rawUrl) {
+      const slot = originSlotKeyFor(modeId, rawUrl);
+      if (!slot) return null;
+      const channelProf = savedProfileFor(modeId);
+      if (channelProf && originSlotKeyFor(modeId, channelProf.baseUrl) === slot) {
+        return channelProf;
+      }
+      const sp = state.slotProfiles && state.slotProfiles[slot];
+      if (sp && (String(sp.baseUrl || "").trim() || String(sp.model || "").trim())) {
+        return { baseUrl: String(sp.baseUrl || "").trim(), model: String(sp.model || "").trim() };
+      }
+      return null;
+    }
+
+    function currentSavedMaskedKey(spec) {
+      if (!spec || spec.id === "builtin" || spec.id === "inherit") return "";
+      const slot = originSlotKeyFor(spec.id, baseInput.value);
+      const slots = state.savedKeySlots || {};
+      if (slot && slots[slot]) return slots[slot];
+      if (Object.keys(slots).length === 0) {
+        if (isTr && state.translateHasCustomApiKey) {
+          const activeTr = String(state.prefs.translateEngineMode || "").trim().toLowerCase();
+          if (activeTr === spec.id && slot && slot === originSlotKeyFor(activeTr, state.prefs.translateCustomBaseUrl)) {
+            return state.translateMaskedApiKey || "";
+          }
+        } else if (!isTr && state.hasCustomApiKey) {
+          const activeMode = String(state.prefs.engineMode || "").trim().toLowerCase() || "openai";
+          if (activeMode === spec.id && slot && slot === originSlotKeyFor(activeMode, state.prefs.customBaseUrl)) {
+            return state.maskedApiKey || "";
+          }
         }
-        const sp = state.slotProfiles && state.slotProfiles[slot];
-        if (sp && (String(sp.baseUrl || "").trim() || String(sp.model || "").trim())) {
-          return { baseUrl: String(sp.baseUrl || "").trim(), model: String(sp.model || "").trim() };
+      }
+      return "";
+    }
+
+    function syncCustomFields(fromProviderChange) {
+      const spec = currentSpec();
+      const isInherit = !!(isTr && spec && spec.id === "inherit");
+      const isBuiltin = !!(spec && spec.id === "builtin");
+
+      if (isInherit) {
+        followNoticeBox.style.display = "flex";
+        followNoticeBox.textContent = "";
+        const msgEl = document.createElement("div");
+        msgEl.textContent = state.available ? L2.followActiveHint : L2.followUnsetHint;
+        followNoticeBox.appendChild(msgEl);
+        if (!state.available) {
+          followNoticeBox.style.borderColor = "rgba(245,158,11,0.38)";
+          followNoticeBox.style.background = "rgba(245,158,11,0.10)";
+          const goBtn = document.createElement("button");
+          goBtn.type = "button";
+          goBtn.className = "mgy-ai-btn primary";
+          goBtn.style.alignSelf = "flex-start";
+          goBtn.textContent = L2.goAssistEngineBtn;
+          goBtn.addEventListener("click", () => {
+            if (typeof window.__mgyOpenSettingsCenter === "function" && !state.modalOpen) {
+              window.__mgyOpenSettingsCenter("ai");
+            } else {
+              state.activeTab = "assist";
+              renderModalBody(rootBody);
+            }
+          });
+          followNoticeBox.appendChild(goBtn);
+        } else {
+          followNoticeBox.style.borderColor = "rgba(99,102,241,0.30)";
+          followNoticeBox.style.background = "rgba(99,102,241,0.08)";
         }
-        return null;
+      } else {
+        followNoticeBox.style.display = "none";
       }
 
-      function currentSavedMaskedKey(spec) {
-        if (!spec || spec.id === "builtin" || spec.id === "inherit") return "";
-        const slot = originSlotKeyFor(spec.id, baseInput.value);
-        const slots = state.savedKeySlots || {};
-        if (slot && slots[slot]) return slots[slot];
-        if (Object.keys(slots).length === 0) {
-          if (isNP && state.nextPromptHasCustomApiKey) {
-            const activeNP = String(state.prefs.nextPromptEngineMode || "").trim().toLowerCase();
-            if (activeNP === spec.id && slot && slot === originSlotKeyFor(activeNP, state.prefs.nextPromptCustomBaseUrl)) {
-              return state.nextPromptMaskedApiKey || "";
+      if (isBuiltin) {
+        builtinNoticeBox.textContent = (spec && spec.notice) || L.builtinNotice;
+        builtinNoticeBox.style.display = "block";
+      } else {
+        builtinNoticeBox.style.display = "none";
+      }
+      const isNonCustom = !spec || spec.id === "builtin" || spec.id === "inherit";
+      customWrap.style.display = isNonCustom ? "none" : "flex";
+      if (isNonCustom) return;
+      if (fromProviderChange) {
+        const saved = savedProfileFor(spec.id);
+        baseInput.value = (saved && saved.baseUrl) ? saved.baseUrl : (spec.defaultBaseUrl || "");
+        modelInput.value = (saved && saved.model) ? saved.model : (spec.defaultModel || "");
+        keyInput.value = "";
+        state.pendingClearKey = false;
+        remoteModelsWrap.textContent = "";
+        remoteModelsWrap.style.display = "none";
+      }
+      baseInput.placeholder = spec.defaultBaseUrl || "";
+      const savedMasked = !state.pendingClearKey ? currentSavedMaskedKey(spec) : "";
+      keyInput.placeholder = savedMasked ? (L.apiKeySaved + savedMasked) : (spec.keyPlaceholder || "API Key");
+      modelInput.placeholder = spec.defaultModel || "";
+
+      presetsWrap.textContent = "";
+      if (Array.isArray(spec.endpointPresets) && spec.endpointPresets.length) {
+        presetsWrap.style.display = "block";
+        const lbl = document.createElement("div");
+        lbl.className = "mgy-ai-sub";
+        lbl.style.marginBottom = "4px";
+        lbl.textContent = L.presets;
+        presetsWrap.appendChild(lbl);
+        const chips = document.createElement("div");
+        chips.className = "mgy-ai-chips";
+        spec.endpointPresets.forEach((ep) => {
+          const c = document.createElement("button");
+          c.type = "button";
+          c.className = "mgy-ai-chip" + ((baseInput.value || "").trim().toLowerCase() === (ep.baseUrl || "").trim().toLowerCase() ? " active" : "");
+          c.textContent = ep.label;
+          c.addEventListener("click", () => {
+            const slotSaved = savedSlotProfileFor(spec.id, ep.baseUrl);
+            baseInput.value = (slotSaved && slotSaved.baseUrl) ? slotSaved.baseUrl : ep.baseUrl;
+            const restoredModel = (slotSaved && slotSaved.model) ? slotSaved.model : (ep.defaultModel || "");
+            if (restoredModel) {
+              modelInput.value = restoredModel;
             }
-          } else if (!isNP && state.hasCustomApiKey) {
-            const activeMode = String(state.prefs.engineMode || "").trim().toLowerCase() || "openai";
-            if (activeMode === spec.id && slot && slot === originSlotKeyFor(activeMode, state.prefs.customBaseUrl)) {
-              return state.maskedApiKey || "";
+            keyInput.value = "";
+            state.pendingClearKey = false;
+            remoteModelsWrap.textContent = "";
+            remoteModelsWrap.style.display = "none";
+            syncCustomFields(false);
+          });
+          chips.appendChild(c);
+        });
+        presetsWrap.appendChild(chips);
+      } else {
+        presetsWrap.style.display = "none";
+      }
+
+      keyInfoRow.textContent = "";
+      if (savedMasked) {
+        keyInfoRow.style.display = "flex";
+        const s = document.createElement("span");
+        s.textContent = L.apiKeySaved + savedMasked;
+        const clr = document.createElement("button");
+        clr.type = "button";
+        clr.className = "mgy-ai-chip";
+        clr.textContent = L.apiKeyClear;
+        clr.addEventListener("click", () => {
+          state.pendingClearKey = true;
+          keyInput.value = "";
+          syncCustomFields(false);
+        });
+        keyInfoRow.appendChild(s);
+        keyInfoRow.appendChild(clr);
+      } else {
+        keyInfoRow.style.display = "none";
+      }
+
+      recChipsWrap.textContent = "";
+      if (Array.isArray(spec.recommendedModels) && spec.recommendedModels.length) {
+        recChipsWrap.style.display = "flex";
+        spec.recommendedModels.forEach((mId) => {
+          const c = document.createElement("button");
+          c.type = "button";
+          c.setAttribute("data-model-id", mId);
+          c.className = "mgy-ai-chip" + (modelInput.value.trim() === mId ? " active" : "");
+          c.textContent = mId;
+          c.addEventListener("click", () => {
+            modelInput.value = mId;
+            syncModelChipActiveStates();
+          });
+          recChipsWrap.appendChild(c);
+        });
+      } else {
+        recChipsWrap.style.display = "none";
+      }
+      syncModelChipActiveStates();
+    }
+
+    const baseGroup = document.createElement("div");
+    baseGroup.innerHTML = `<div class="mgy-ai-sub" style="margin-bottom:4px;">${escHtml(L.baseUrl)}</div>`;
+    baseGroup.appendChild(baseInput);
+
+    const keyGroup = document.createElement("div");
+    keyGroup.innerHTML = `<div class="mgy-ai-sub" style="margin-bottom:4px;">${escHtml(L.apiKey)}</div>`;
+    keyGroup.appendChild(keyInput);
+    keyGroup.appendChild(keyInfoRow);
+
+    let baseInputTimer = null;
+    baseInput.addEventListener("input", () => {
+      remoteModelsWrap.textContent = "";
+      remoteModelsWrap.style.display = "none";
+      if (baseInputTimer) clearTimeout(baseInputTimer);
+      baseInputTimer = setTimeout(() => {
+        baseInputTimer = null;
+        syncCustomFields(false);
+      }, 180);
+    });
+    modelInput.addEventListener("input", () => {
+      syncModelChipActiveStates();
+    });
+
+    const modelGroup = document.createElement("div");
+    const modelHdr = document.createElement("div");
+    modelHdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;";
+    modelHdr.innerHTML = `<span class="mgy-ai-sub" style="margin-top:0;">${escHtml(L.modelId)}</span>`;
+    const fetchBtn = document.createElement("button");
+    fetchBtn.type = "button";
+    fetchBtn.className = "mgy-ai-chip";
+    fetchBtn.textContent = L.fetchModels;
+    fetchBtn.addEventListener("click", async () => {
+      fetchBtn.disabled = true;
+      fetchBtn.textContent = L.fetching;
+      remoteModelsWrap.textContent = "";
+      remoteModelsWrap.style.display = "none";
+      try {
+        const res = await fetch("/gateway/ai-assist/models", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            engineMode: provSel.value,
+            customBaseUrl: baseInput.value.trim(),
+            customApiKey: keyInput.value.trim()
+          })
+        });
+        const data = await res.json();
+        const models = Array.isArray(data.models) ? data.models : [];
+        remoteModelsWrap.style.display = "flex";
+        if (data.error) {
+          remoteModelsWrap.innerHTML = `<span style="color:var(--mgy-red,#f87171);font-size:11.5px;">${escHtml(data.error)}</span>`;
+        } else if (!models.length) {
+          remoteModelsWrap.innerHTML = `<span class="mgy-ai-sub" style="margin-top:0;">${IS_EN ? "No models returned" : (IS_TR ? "Model dönmedi" : (IS_VI ? "Không có mô hình nào trả về" : (IS_KO ? "반환된 모델 없음" : (IS_PT_BR ? "Nenhum modelo retornado" : (IS_RU ? "Модели не найдены" : (IS_ES ? "No se devolvieron modelos" : (IS_DE ? "Keine Modelle zurückgegeben" : (IS_FR ? "Aucun modèle renvoyé" : (IS_ID ? "Tidak ada model dikembalikan" : (IS_TH ? "ไม่พบโมเดลที่ส่งกลับ" : (IS_IT ? "Nessun modello restituito" : (IS_PL ? "Nie zwrócono żadnych modeli" : (IS_AR ? "لم يتم إرجاع أي نماذج" : (IS_UK ? "Моделі не знайдено" : (IS_HE ? "לא הוחזרו מודלים" : (IS_MS ? "Tiada model dikembalikan" : (IS_JA ? "モデルが返されませんでした" : (IS_ZH_HANT ? "未傳回模型" : "未返回模型"))))))))))))))))))}</span>`;
+        } else {
+          const shown = models.slice(0, 60);
+          const cap = document.createElement("div");
+          cap.className = "mgy-ai-sub";
+          cap.style.cssText = "margin-top:0;font-size:11px;opacity:0.72;";
+          cap.textContent = IS_EN
+            ? `Fetched models (${models.length})`
+            : (IS_TR ? `Alınan modeller (${models.length})` : (IS_VI ? `Mô hình đã lấy (${models.length})` : (IS_KO ? `가져온 모델 (${models.length})` : (IS_PT_BR ? `Modelos obtidos (${models.length})` : (IS_RU ? `Загруженные модели (${models.length})` : (IS_ES ? `Modelos obtenidos (${models.length})` : (IS_DE ? `Abgerufene Modelle (${models.length})` : (IS_FR ? `Modèles récupérés (${models.length})` : (IS_ID ? `Model diambil (${models.length})` : (IS_TH ? `ดึงโมเดลแล้ว (${models.length})` : (IS_IT ? `Modelli recuperati (${models.length})` : (IS_PL ? `Pobrane modele (${models.length})` : (IS_AR ? `النماذج المجلوبة (${models.length})` : (IS_UK ? `Отримані моделі (${models.length})` : (IS_HE ? `מודלים שנטענו (${models.length})` : (IS_MS ? `Model diambil (${models.length})` : (IS_JA ? `取得したモデル (${models.length})` : (IS_ZH_HANT ? `已取得的模型 (${models.length})` : `已获取的模型 (${models.length})`))))))))))))))))));
+          const listBox = document.createElement("div");
+          listBox.className = "mgy-ai-chips";
+          listBox.style.cssText = "max-height:132px;overflow-y:auto;padding-top:2px;";
+          shown.forEach((m) => {
+            const c = document.createElement("button");
+            c.type = "button";
+            c.setAttribute("data-model-id", m.id);
+            c.className = "mgy-ai-chip" + (modelInput.value.trim() === m.id ? " active" : "");
+            c.textContent = m.id;
+            c.addEventListener("click", () => {
+              modelInput.value = m.id;
+              syncModelChipActiveStates();
+            });
+            listBox.appendChild(c);
+          });
+          remoteModelsWrap.appendChild(cap);
+          remoteModelsWrap.appendChild(listBox);
+        }
+      } catch (err) {
+        remoteModelsWrap.style.display = "flex";
+        remoteModelsWrap.innerHTML = `<span style="color:var(--mgy-red,#f87171);font-size:11.5px;">${escHtml(err.message)}</span>`;
+      } finally {
+        fetchBtn.disabled = false;
+        fetchBtn.textContent = L.fetchModels;
+      }
+    });
+    modelHdr.appendChild(fetchBtn);
+    modelGroup.appendChild(modelHdr);
+    modelGroup.appendChild(modelInput);
+    modelGroup.appendChild(recChipsWrap);
+    modelGroup.appendChild(remoteModelsWrap);
+
+    customWrap.appendChild(presetsWrap);
+    customWrap.appendChild(baseGroup);
+    customWrap.appendChild(keyGroup);
+    customWrap.appendChild(modelGroup);
+    card2.appendChild(customWrap);
+
+    provSel.addEventListener("change", () => syncCustomFields(true));
+    syncCustomFields(false);
+
+    // Actions row + result feedback
+    const feedback = document.createElement("div");
+    feedback.style.cssText = "font-size:12px;line-height:1.45;min-height:18px;";
+
+    const actRow = document.createElement("div");
+    actRow.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "mgy-ai-btn primary";
+    saveBtn.textContent = L.saveBtn;
+    saveBtn.addEventListener("click", async () => {
+      saveBtn.disabled = true;
+      feedback.textContent = "";
+      try {
+        const mode = provSel.value;
+        let patch;
+        if (isTr) {
+          const isNonCustom = mode === "inherit" || mode === "builtin";
+          patch = {
+            translateEngineMode: mode === "inherit" ? "" : mode
+          };
+          if (!isNonCustom) {
+            patch.translateCustomBaseUrl = baseInput.value.trim();
+            patch.translateCustomModel = modelInput.value.trim();
+            if (state.pendingClearKey) {
+              patch.translateCustomApiKey = "";
+            } else if (keyInput.value.trim()) {
+              patch.translateCustomApiKey = keyInput.value.trim();
+            }
+          }
+        } else {
+          patch = {
+            engineMode: mode
+          };
+          if (mode !== "builtin") {
+            patch.customBaseUrl = baseInput.value.trim();
+            patch.customModel = modelInput.value.trim();
+            if (state.pendingClearKey) {
+              patch.customApiKey = "";
+            } else if (keyInput.value.trim()) {
+              patch.customApiKey = keyInput.value.trim();
             }
           }
         }
-        return "";
+        await savePrefsPatch(patch);
+        state.pendingClearKey = false;
+        keyInput.value = "";
+        if (isTr || !String(state.prefs.translateEngineMode || "").trim()) state.cache.clear();
+        syncCustomFields(false);
+        const effName = isTr ? state.translateModelName : state.modelName;
+        feedback.style.color = "var(--mgy-green,#22c55e)";
+        feedback.textContent = "✓ " + L.savedOk + (effName ? (" (" + effName + ")") : "");
+        if (typeof window.__mgyFlashCenterSyncPill === "function") {
+          window.__mgyFlashCenterSyncPill(IS_EN ? "Synced" : IS_TR ? "Eşitlendi" : IS_VI ? "Đã đồng bộ" : IS_KO ? "동기화됨" : IS_PT_BR ? "Sincronizado" : IS_RU ? "Синхронизировано" : IS_ES ? "Sincronizado" : IS_DE ? "Synchronisiert" : IS_FR ? "Synchronisé" : IS_ID ? "Tersinkron" : IS_TH ? "ซิงค์แล้ว" : IS_IT ? "Sincronizzato" : IS_PL ? "Zsynchronizowano" : IS_AR ? "تمت المزامنة" : IS_UK ? "Синхронізовано" : IS_HE ? "סונכרן" : IS_MS ? "Disegerakkan" : IS_JA ? "同期済み" : IS_ZH_HANT ? "已同步" : "已同步", false);
+        }
+        if (isTr) scheduleDomScan();
+      } catch (err) {
+        feedback.style.color = "var(--mgy-red,#f87171)";
+        feedback.textContent = "✗ " + err.message;
+      } finally {
+        saveBtn.disabled = false;
       }
+    });
 
-      function syncCustomFields(fromProviderChange) {
-        const spec = currentSpec();
-        const isBuiltin = !!(spec && spec.id === "builtin");
-        if (isBuiltin) {
-          builtinNoticeBox.textContent = (spec && spec.notice) || L.builtinNotice;
-          builtinNoticeBox.style.display = "block";
-        } else {
-          builtinNoticeBox.style.display = "none";
-        }
-        const isNonCustom = !spec || spec.id === "builtin" || spec.id === "inherit";
-        customWrap.style.display = isNonCustom ? "none" : "flex";
-        if (isNonCustom) return;
-        if (fromProviderChange) {
-          const saved = savedProfileFor(spec.id);
-          baseInput.value = (saved && saved.baseUrl) ? saved.baseUrl : (spec.defaultBaseUrl || "");
-          modelInput.value = (saved && saved.model) ? saved.model : (spec.defaultModel || "");
-          keyInput.value = "";
-          state.pendingClearKey = false;
-          remoteModelsWrap.textContent = "";
-          remoteModelsWrap.style.display = "none";
-        }
-        baseInput.placeholder = spec.defaultBaseUrl || "";
-        const savedMasked = !state.pendingClearKey ? currentSavedMaskedKey(spec) : "";
-        keyInput.placeholder = savedMasked ? (L.apiKeySaved + savedMasked) : (spec.keyPlaceholder || "API Key");
-        modelInput.placeholder = spec.defaultModel || "";
-
-        presetsWrap.textContent = "";
-        if (Array.isArray(spec.endpointPresets) && spec.endpointPresets.length) {
-          presetsWrap.style.display = "block";
-          const lbl = document.createElement("div");
-          lbl.className = "mgy-ai-sub";
-          lbl.style.marginBottom = "4px";
-          lbl.textContent = L.presets;
-          presetsWrap.appendChild(lbl);
-          const chips = document.createElement("div");
-          chips.className = "mgy-ai-chips";
-          spec.endpointPresets.forEach((ep) => {
-            const c = document.createElement("button");
-            c.type = "button";
-            c.className = "mgy-ai-chip" + ((baseInput.value || "").trim().toLowerCase() === (ep.baseUrl || "").trim().toLowerCase() ? " active" : "");
-            c.textContent = ep.label;
-            c.addEventListener("click", () => {
-              const slotSaved = savedSlotProfileFor(spec.id, ep.baseUrl);
-              baseInput.value = (slotSaved && slotSaved.baseUrl) ? slotSaved.baseUrl : ep.baseUrl;
-              const restoredModel = (slotSaved && slotSaved.model) ? slotSaved.model : (ep.defaultModel || "");
-              if (restoredModel) {
-                modelInput.value = restoredModel;
-              }
-              keyInput.value = "";
-              state.pendingClearKey = false;
-              remoteModelsWrap.textContent = "";
-              remoteModelsWrap.style.display = "none";
-              syncCustomFields(false);
-            });
-            chips.appendChild(c);
-          });
-          presetsWrap.appendChild(chips);
-        } else {
-          presetsWrap.style.display = "none";
-        }
-
-        keyInfoRow.textContent = "";
-        if (savedMasked) {
-          keyInfoRow.style.display = "flex";
-          const s = document.createElement("span");
-          s.textContent = L.apiKeySaved + savedMasked;
-          const clr = document.createElement("button");
-          clr.type = "button";
-          clr.className = "mgy-ai-chip";
-          clr.textContent = L.apiKeyClear;
-          clr.addEventListener("click", () => {
-            state.pendingClearKey = true;
-            keyInput.value = "";
-            syncCustomFields(false);
-          });
-          keyInfoRow.appendChild(s);
-          keyInfoRow.appendChild(clr);
-        } else {
-          keyInfoRow.style.display = "none";
-        }
-
-        recChipsWrap.textContent = "";
-        if (Array.isArray(spec.recommendedModels) && spec.recommendedModels.length) {
-          recChipsWrap.style.display = "flex";
-          spec.recommendedModels.forEach((mId) => {
-            const c = document.createElement("button");
-            c.type = "button";
-            c.setAttribute("data-model-id", mId);
-            c.className = "mgy-ai-chip" + (modelInput.value.trim() === mId ? " active" : "");
-            c.textContent = mId;
-            c.addEventListener("click", () => {
-              modelInput.value = mId;
-              syncModelChipActiveStates();
-            });
-            recChipsWrap.appendChild(c);
-          });
-        } else {
-          recChipsWrap.style.display = "none";
-        }
-        syncModelChipActiveStates();
-      }
-
-      const baseGroup = document.createElement("div");
-      baseGroup.innerHTML = `<div class="mgy-ai-sub" style="margin-bottom:4px;">${escHtml(L.baseUrl)}</div>`;
-      baseGroup.appendChild(baseInput);
-
-      const keyGroup = document.createElement("div");
-      keyGroup.innerHTML = `<div class="mgy-ai-sub" style="margin-bottom:4px;">${escHtml(L.apiKey)}</div>`;
-      keyGroup.appendChild(keyInput);
-      keyGroup.appendChild(keyInfoRow);
-
-      let baseInputTimer = null;
-      baseInput.addEventListener("input", () => {
-        remoteModelsWrap.textContent = "";
-        remoteModelsWrap.style.display = "none";
-        if (baseInputTimer) clearTimeout(baseInputTimer);
-        baseInputTimer = setTimeout(() => {
-          baseInputTimer = null;
-          syncCustomFields(false);
-        }, 180);
-      });
-      modelInput.addEventListener("input", () => {
-        syncModelChipActiveStates();
-      });
-
-      const modelGroup = document.createElement("div");
-      const modelHdr = document.createElement("div");
-      modelHdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;";
-      modelHdr.innerHTML = `<span class="mgy-ai-sub" style="margin-top:0;">${escHtml(L.modelId)}</span>`;
-      const fetchBtn = document.createElement("button");
-      fetchBtn.type = "button";
-      fetchBtn.className = "mgy-ai-chip";
-      fetchBtn.textContent = L.fetchModels;
-      fetchBtn.addEventListener("click", async () => {
-        fetchBtn.disabled = true;
-        fetchBtn.textContent = L.fetching;
-        remoteModelsWrap.textContent = "";
-        remoteModelsWrap.style.display = "none";
-        try {
-          const res = await fetch("/gateway/ai-assist/models", {
+    const testBtn = document.createElement("button");
+    testBtn.type = "button";
+    testBtn.className = "mgy-ai-btn";
+    testBtn.textContent = isTr ? L.testBtn : L2.testAssistBtn;
+    testBtn.addEventListener("click", async () => {
+      testBtn.disabled = true;
+      testBtn.textContent = L.testing;
+      feedback.style.color = "inherit";
+      feedback.textContent = "";
+      const t0 = performance.now();
+      try {
+        if (!isTr) {
+          const res = await fetch("/gateway/ai-assist/prefs", {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              engineMode: provSel.value,
-              customBaseUrl: baseInput.value.trim(),
-              customApiKey: keyInput.value.trim()
-            })
+            body: JSON.stringify({ testConnection: true, testTarget: "assist" })
           });
           const data = await res.json();
-          const models = Array.isArray(data.models) ? data.models : [];
-          remoteModelsWrap.style.display = "flex";
-          if (data.error) {
-            remoteModelsWrap.innerHTML = `<span style="color:var(--mgy-red,#f87171);font-size:11.5px;">${escHtml(data.error)}</span>`;
-          } else if (!models.length) {
-            remoteModelsWrap.innerHTML = `<span class="mgy-ai-sub" style="margin-top:0;">${IS_EN ? "No models returned" : (IS_TR ? "Model dönmedi" : (IS_VI ? "Không có mô hình nào trả về" : (IS_KO ? "반환된 모델 없음" : (IS_PT_BR ? "Nenhum modelo retornado" : (IS_RU ? "Модели не найдены" : (IS_ES ? "No se devolvieron modelos" : (IS_DE ? "Keine Modelle zurückgegeben" : (IS_FR ? "Aucun modèle renvoyé" : (IS_ID ? "Tidak ada model dikembalikan" : (IS_TH ? "ไม่พบโมเดลที่ส่งกลับ" : (IS_IT ? "Nessun modello restituito" : (IS_PL ? "Nie zwrócono żadnych modeli" : (IS_AR ? "لم يتم إرجاع أي نماذج" : (IS_JA ? "モデルが返されませんでした" : (IS_ZH_HANT ? "未傳回模型" : "未返回模型")))))))))))))))}</span>`;
+          applyStatusPayload(data);
+          const ms = data.testLatencyMs || Math.round(performance.now() - t0);
+          if (data.testOk) {
+            feedback.style.color = "var(--mgy-green,#22c55e)";
+            feedback.textContent = `✓ (${ms}ms) ${data.testMessage || state.modelName || "OK"}`;
           } else {
-            const shown = models.slice(0, 60);
-            const cap = document.createElement("div");
-            cap.className = "mgy-ai-sub";
-            cap.style.cssText = "margin-top:0;font-size:11px;opacity:0.72;";
-            cap.textContent = IS_EN
-              ? `Fetched models (${models.length})`
-              : (IS_TR ? `Alınan modeller (${models.length})` : (IS_VI ? `Mô hình đã lấy (${models.length})` : (IS_KO ? `가져온 모델 (${models.length})` : (IS_PT_BR ? `Modelos obtidos (${models.length})` : (IS_RU ? `Загруженные модели (${models.length})` : (IS_ES ? `Modelos obtenidos (${models.length})` : (IS_DE ? `Abgerufene Modelle (${models.length})` : (IS_FR ? `Modèles récupérés (${models.length})` : (IS_ID ? `Model diambil (${models.length})` : (IS_TH ? `ดึงโมเดลแล้ว (${models.length})` : (IS_IT ? `Modelli recuperati (${models.length})` : (IS_PL ? `Pobrane modele (${models.length})` : (IS_AR ? `النماذج المجلوبة (${models.length})` : (IS_JA ? `取得したモデル (${models.length})` : (IS_ZH_HANT ? `已取得的模型 (${models.length})` : `已获取的模型 (${models.length})`)))))))))))))));
-            const listBox = document.createElement("div");
-            listBox.className = "mgy-ai-chips";
-            listBox.style.cssText = "max-height:132px;overflow-y:auto;padding-top:2px;";
-            shown.forEach((m) => {
-              const c = document.createElement("button");
-              c.type = "button";
-              c.setAttribute("data-model-id", m.id);
-              c.className = "mgy-ai-chip" + (modelInput.value.trim() === m.id ? " active" : "");
-              c.textContent = m.id;
-              c.addEventListener("click", () => {
-                modelInput.value = m.id;
-                syncModelChipActiveStates();
-              });
-              listBox.appendChild(c);
-            });
-            remoteModelsWrap.appendChild(cap);
-            remoteModelsWrap.appendChild(listBox);
+            feedback.style.color = "var(--mgy-red,#f87171)";
+            feedback.textContent = `✗ (${ms}ms) ${data.testMessage || "Test failed"}`;
           }
-        } catch (err) {
-          remoteModelsWrap.style.display = "flex";
-          remoteModelsWrap.innerHTML = `<span style="color:var(--mgy-red,#f87171);font-size:11.5px;">${escHtml(err.message)}</span>`;
-        } finally {
-          fetchBtn.disabled = false;
-          fetchBtn.textContent = L.fetchModels;
-        }
-      });
-      modelHdr.appendChild(fetchBtn);
-      modelGroup.appendChild(modelHdr);
-      modelGroup.appendChild(modelInput);
-      modelGroup.appendChild(recChipsWrap);
-      modelGroup.appendChild(remoteModelsWrap);
-
-      customWrap.appendChild(presetsWrap);
-      customWrap.appendChild(baseGroup);
-      customWrap.appendChild(keyGroup);
-      customWrap.appendChild(modelGroup);
-      card2.appendChild(customWrap);
-
-      provSel.addEventListener("change", () => syncCustomFields(true));
-      syncCustomFields(false);
-
-      // Actions row + result feedback
-      const feedback = document.createElement("div");
-      feedback.style.cssText = "font-size:12px;line-height:1.45;min-height:18px;";
-
-      const actRow = document.createElement("div");
-      actRow.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;";
-
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "mgy-ai-btn primary";
-      saveBtn.textContent = L.saveBtn;
-      saveBtn.addEventListener("click", async () => {
-        saveBtn.disabled = true;
-        feedback.textContent = "";
-        try {
-          const mode = provSel.value;
-          let patch;
-          if (isNP) {
-            const isNonCustom = mode === "inherit" || mode === "builtin";
-            patch = {
-              nextPromptEngineMode: mode === "inherit" ? "" : mode
-            };
-            if (!isNonCustom) {
-              patch.nextPromptCustomBaseUrl = baseInput.value.trim();
-              patch.nextPromptCustomModel = modelInput.value.trim();
-              if (state.pendingClearKey) {
-                patch.nextPromptCustomApiKey = "";
-              } else if (keyInput.value.trim()) {
-                patch.nextPromptCustomApiKey = keyInput.value.trim();
-              }
-            }
+        } else {
+          const sample = "Reading configuration files and verifying step translation.";
+          const out = await callTranslateAPI("desktop.settings_test", "thought", [{ id: "t1", text: sample }], true);
+          const ms = Math.round(performance.now() - t0);
+          const tr = out && out.t1;
+          if (tr) {
+            feedback.style.color = "var(--mgy-green,#22c55e)";
+            feedback.textContent = `✓ (${ms}ms · ${state.translateModelName || state.modelName || "engine"}) ${tr}`;
           } else {
-            patch = {
-              engineMode: mode
-            };
-            if (mode !== "builtin") {
-              patch.customBaseUrl = baseInput.value.trim();
-              patch.customModel = modelInput.value.trim();
-              if (state.pendingClearKey) {
-                patch.customApiKey = "";
-              } else if (keyInput.value.trim()) {
-                patch.customApiKey = keyInput.value.trim();
-              }
-            }
+            feedback.style.color = "var(--mgy-orange,#f59e0b)";
+            feedback.textContent = `(${ms}ms) ${L.noTranslationReturned}`;
           }
-          await savePrefsPatch(patch);
-          state.pendingClearKey = false;
-          keyInput.value = "";
-          if (!isNP) state.cache.clear();
-          syncCustomFields(false);
-          const effName = isNP ? state.nextPromptModelName : state.modelName;
-          feedback.style.color = "var(--mgy-green,#22c55e)";
-          feedback.textContent = "✓ " + L.savedOk + (effName ? (" (" + effName + ")") : "");
-          if (typeof window.__mgyFlashCenterSyncPill === "function") {
-            window.__mgyFlashCenterSyncPill(IS_EN ? "Synced" : IS_TR ? "Eşitlendi" : IS_VI ? "Đã đồng bộ" : IS_KO ? "동기화됨" : IS_PT_BR ? "Sincronizado" : IS_RU ? "Синхронизировано" : IS_ES ? "Sincronizado" : IS_DE ? "Synchronisiert" : IS_FR ? "Synchronisé" : IS_ID ? "Tersinkron" : IS_TH ? "ซิงค์แล้ว" : IS_IT ? "Sincronizzato" : IS_PL ? "Zsynchronizowano" : IS_AR ? "تمت المزامنة" : IS_JA ? "同期済み" : IS_ZH_HANT ? "已同步" : "已同步", false);
-          }
-          if (!isNP) scheduleDomScan();
-        } catch (err) {
-          feedback.style.color = "var(--mgy-red,#f87171)";
-          feedback.textContent = "✗ " + err.message;
-        } finally {
-          saveBtn.disabled = false;
         }
-      });
+      } catch (err) {
+        feedback.style.color = "var(--mgy-red,#f87171)";
+        feedback.textContent = "✗ " + err.message;
+      } finally {
+        testBtn.disabled = false;
+        testBtn.textContent = isTr ? L.testBtn : L2.testAssistBtn;
+      }
+    });
 
-      const testBtn = document.createElement("button");
-      testBtn.type = "button";
-      testBtn.className = "mgy-ai-btn";
-      testBtn.textContent = isNP ? L.testPromptBtn : L.testBtn;
-      testBtn.addEventListener("click", async () => {
-        testBtn.disabled = true;
-        testBtn.textContent = L.testing;
-        feedback.style.color = "inherit";
-        feedback.textContent = "";
-        const t0 = performance.now();
-        try {
-          if (isNP) {
-            const res = await fetch("/gateway/ai-assist/prefs", {
-              method: "POST",
-              credentials: "same-origin",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ testConnection: true, testTarget: "next_prompt" })
-            });
-            const data = await res.json();
-            applyStatusPayload(data);
-            const ms = data.testLatencyMs || Math.round(performance.now() - t0);
-            if (data.testOk) {
-              feedback.style.color = "var(--mgy-green,#22c55e)";
-              feedback.textContent = `✓ (${ms}ms) ${data.testMessage || state.nextPromptModelName || "OK"}`;
-            } else {
-              feedback.style.color = "var(--mgy-red,#f87171)";
-              feedback.textContent = `✗ (${ms}ms) ${data.testMessage || "Test failed"}`;
-            }
-          } else {
-            const sample = "Reading configuration files and verifying step translation.";
-            const out = await callTranslateAPI("desktop.settings_test", "thought", [{ id: "t1", text: sample }], true);
-            const ms = Math.round(performance.now() - t0);
-            const tr = out && out.t1;
-            if (tr) {
-              feedback.style.color = "var(--mgy-green,#22c55e)";
-              feedback.textContent = `✓ (${ms}ms · ${state.modelName || "engine"}) ${tr}`;
-            } else {
-              feedback.style.color = "var(--mgy-orange,#f59e0b)";
-              feedback.textContent = `(${ms}ms) ${L.noTranslationReturned}`;
-            }
-          }
-        } catch (err) {
-          feedback.style.color = "var(--mgy-red,#f87171)";
-          feedback.textContent = "✗ " + err.message;
-        } finally {
-          testBtn.disabled = false;
-          testBtn.textContent = isNP ? L.testPromptBtn : L.testBtn;
-        }
-      });
-
-      actRow.appendChild(saveBtn);
-      actRow.appendChild(testBtn);
-      card2.appendChild(actRow);
-      card2.appendChild(feedback);
-    }
-
-    renderEngineCard();
+    actRow.appendChild(saveBtn);
+    actRow.appendChild(testBtn);
+    card2.appendChild(actRow);
+    card2.appendChild(feedback);
   }
 
   async function savePrefsPatch(patch) {
@@ -4529,7 +5050,7 @@
       scheduleDomScan();
     }
     const sub = document.getElementById("mgy-ai-active-engine-sub");
-    if (sub) sub.textContent = effectiveEngineDisplayLabel(false) + " · " + effectiveTargetLang();
+    if (sub) sub.textContent = effectiveEngineDisplayLabel(state.activeTab === "translate") + (!IS_EN && state.activeTab === "translate" ? (" · " + effectiveTargetLang()) : "");
     try { window.dispatchEvent(new CustomEvent("mgy-ai-prefs-updated", { detail: state.prefs })); } catch (_) {}
   }
 
@@ -4628,7 +5149,7 @@
           const item = document.createElement("div");
           item.className = "mgy-ai-log-item";
           const stClass = e.status === "ok" || e.status === "fallback_ok" ? "ok" : (e.status === "cache_hit" ? "cache" : (e.status === "error" ? "err" : "skip"));
-          const timeStr = e.timestamp ? new Date(e.timestamp).toLocaleTimeString() : "";
+          const timeStr = e.timestamp ? new Date(e.timestamp).toLocaleTimeString(IS_RTL ? "en-GB" : undefined) : "";
           const metaParts = [
             e.client || "gateway",
             e.model || e.provider || "",
@@ -4848,6 +5369,42 @@
     cancel: "إلغاء",
     emptyErr: "يرجى إدخال اسم المجلد.",
     failed: "فشل إنشاء المجلد."
+  } : IS_UK ? {
+    btn: "Нова тека",
+    pickerBtn: "+ Нова тека тут",
+    parentLabel: "Батьківська тека",
+    nameLabel: "Назва нової теки",
+    namePh: "напр., my-new-project",
+    createAndAdd: "Створити й додати",
+    createAndSelect: "Створити й обрати",
+    creating: "Створення...",
+    cancel: "Скасувати",
+    emptyErr: "Введіть назву теки.",
+    failed: "Не вдалося створити теку."
+  } : IS_HE ? {
+    btn: "תיקייה חדשה",
+    pickerBtn: "+ תיקייה חדשה כאן",
+    parentLabel: "תיקיית אב",
+    nameLabel: "שם התיקייה החדשה",
+    namePh: "לדוגמה: my-new-project",
+    createAndAdd: "צור והוסף",
+    createAndSelect: "צור ובחר",
+    creating: "יוצר...",
+    cancel: "ביטול",
+    emptyErr: "יש להזין שם תיקייה.",
+    failed: "יצירת התיקייה נכשלה."
+  } : IS_MS ? {
+    btn: "Folder Baharu",
+    pickerBtn: "+ Folder baharu di sini",
+    parentLabel: "Folder induk",
+    nameLabel: "Nama folder baharu",
+    namePh: "cth. my-new-project",
+    createAndAdd: "Cipta & Tambah",
+    createAndSelect: "Cipta & Pilih",
+    creating: "Mencipta...",
+    cancel: "Batal",
+    emptyErr: "Sila masukkan nama folder.",
+    failed: "Gagal mencipta folder."
   } : IS_JA ? {
     btn: "新規フォルダ",
     pickerBtn: "+ この場所に新規フォルダを作成",
@@ -5010,7 +5567,7 @@
     const panel = document.createElement("div");
     panel.setAttribute("data-mgy-new-folder-panel", "1");
     panel.setAttribute("data-mgy-ai-ui", "1");
-    if (IS_AR) panel.setAttribute("dir", "rtl");
+    if (IS_RTL) panel.setAttribute("dir", "rtl");
     panel.style.cssText = "display:none;flex-direction:column;gap:8px;padding:10px 12px;border-top:1px solid rgba(148,163,184,0.2);background:rgba(148,163,184,0.06);font-size:12px;";
     panel.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:4px;">
@@ -5409,6 +5966,7 @@
 
     // Periodically refresh quota bar countdowns when visible (avoid redundant full trajectory dumps)
     setInterval(() => {
+      pruneDetachedDomTracking();
       if (document.visibilityState === "visible") {
         checkCascadeNavigationForTitleSync();
         if (Date.now() - quotaState.lastFetchedAt > 180000) {

@@ -99,6 +99,8 @@ type SummaryEnrichmentStore struct {
 	flushTimer  *time.Timer
 	customPath  string
 	loadFlights flightGroup[struct{}]
+	flushMu     sync.Mutex
+	flushedVer  uint64
 }
 
 // Version returns a monotonically increasing counter bumped whenever enrichment state changes.
@@ -229,6 +231,7 @@ func (s *SummaryEnrichmentStore) Flush() error {
 		return nil
 	}
 	path := s.resolvePathLocked()
+	ver := s.version
 	s.dirty = false
 	snap := summaryEnrichmentDiskSnapshot{
 		Version: summaryEnrichmentDiskVersion,
@@ -241,7 +244,7 @@ func (s *SummaryEnrichmentStore) Flush() error {
 
 	markDirty := func() {
 		s.mu.Lock()
-		s.dirty = true
+		s.scheduleFlushLocked()
 		s.mu.Unlock()
 	}
 
@@ -250,7 +253,18 @@ func (s *SummaryEnrichmentStore) Flush() error {
 		markDirty()
 		return err
 	}
-	if err := writeFileAtomic(path, raw, 0600); err != nil {
+
+	s.flushMu.Lock()
+	if ver > 0 && ver <= s.flushedVer {
+		s.flushMu.Unlock()
+		return nil
+	}
+	err = writeFileAtomic(path, raw, 0600)
+	if err == nil && ver > s.flushedVer {
+		s.flushedVer = ver
+	}
+	s.flushMu.Unlock()
+	if err != nil {
 		markDirty()
 		return err
 	}
@@ -259,6 +273,10 @@ func (s *SummaryEnrichmentStore) Flush() error {
 
 // ResetForTest clears in-memory entries and optionally redirects persistence to a temp file.
 func (s *SummaryEnrichmentStore) ResetForTest(customPath string) {
+	s.flushMu.Lock()
+	s.flushedVer = 0
+	s.flushMu.Unlock()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.flushTimer != nil {
@@ -490,8 +508,13 @@ func (s *SummaryEnrichmentStore) evictOldestLocked(count int) {
 
 // Invalidate removes a cascade's cached enrichment after an explicit mutation or deletion.
 func (s *SummaryEnrichmentStore) Invalidate(cid string) {
+	_ = s.InvalidateReported(cid)
+}
+
+// InvalidateReported removes a cascade's cached enrichment and reports whether an entry existed.
+func (s *SummaryEnrichmentStore) InvalidateReported(cid string) bool {
 	if cid == "" {
-		return
+		return false
 	}
 	s.ensureLoaded()
 	s.mu.Lock()
@@ -501,7 +524,9 @@ func (s *SummaryEnrichmentStore) Invalidate(cid string) {
 		delete(s.entries, cid)
 		s.version++
 		s.scheduleFlushLocked()
+		return true
 	}
+	return false
 }
 
 // isSummaryExecutorError reports whether Antigravity's summary metadata explicitly records that
